@@ -23,6 +23,11 @@ on:
         required: false
         default: '20'
         type: string
+      read_execution:
+        description: Optional existing execution name to inspect logs without running
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: read
@@ -46,33 +51,47 @@ jobs:
       - uses: google-github-actions/setup-gcloud@v2
       - name: Execute janus-intelligence-mart (ai-insight-v2)
         run: |
-          ENV_VARS="^@^MART_OPERATION=ai-insight-v2@AI_SYNTHESIS_ENABLED=${{ inputs.ai_synthesis_enabled }}@INSIGHT_V2_MAX_SYMBOLS=${{ inputs.max_symbols }}"
-          if [[ -n "${{ inputs.symbols }}" ]]; then
-            ENV_VARS="${ENV_VARS}@INSIGHT_V2_SYMBOLS=${{ inputs.symbols }}"
+          if [[ -n "${{ inputs.read_execution }}" ]]; then
+            EXEC_NAME="${{ inputs.read_execution }}"
+            EXEC_EXIT=0
+          else
+            ENV_VARS="^@^MART_OPERATION=ai-insight-v2@AI_SYNTHESIS_ENABLED=${{ inputs.ai_synthesis_enabled }}@INSIGHT_V2_MAX_SYMBOLS=${{ inputs.max_symbols }}"
+            if [[ -n "${{ inputs.symbols }}" ]]; then
+              ENV_VARS="${ENV_VARS}@INSIGHT_V2_SYMBOLS=${{ inputs.symbols }}"
+            fi
+            if [[ -n "${{ inputs.as_of_date }}" ]]; then
+              ENV_VARS="${ENV_VARS}@INSIGHT_V2_AS_OF_DATE=${{ inputs.as_of_date }}"
+            fi
+            set +e
+            gcloud run jobs execute janus-intelligence-mart \
+              --project=gen-lang-client-0593591102 \
+              --region=us-central1 \
+              --update-env-vars="${ENV_VARS}" \
+              --tasks=1 --task-timeout=10m --wait
+            EXEC_EXIT=$?
+            set -e
+            EXEC_NAME=$(gcloud run jobs executions list \
+              --job=janus-intelligence-mart \
+              --project=gen-lang-client-0593591102 \
+              --region=us-central1 \
+              --limit=1 --format='value(name)')
           fi
-          if [[ -n "${{ inputs.as_of_date }}" ]]; then
-            ENV_VARS="${ENV_VARS}@INSIGHT_V2_AS_OF_DATE=${{ inputs.as_of_date }}"
-          fi
-          set +e
-          gcloud run jobs execute janus-intelligence-mart \
-            --project=gen-lang-client-0593591102 \
-            --region=us-central1 \
-            --update-env-vars="${ENV_VARS}" \
-            --tasks=1 --task-timeout=10m --wait
-          EXEC_EXIT=$?
-          set -e
-          EXEC_NAME=$(gcloud run jobs executions list \
-            --job=janus-intelligence-mart \
-            --project=gen-lang-client-0593591102 \
-            --region=us-central1 \
-            --limit=1 --format='value(name)')
-          echo "Latest execution: ${EXEC_NAME} (exit=${EXEC_EXIT})"
+          echo "Execution: ${EXEC_NAME} (exit=${EXEC_EXIT})"
           gcloud logging read \
             "resource.type=\"cloud_run_job\" AND resource.labels.job_name=\"janus-intelligence-mart\" AND labels.\"run.googleapis.com/execution_name\"=\"${EXEC_NAME}\"" \
             --project=gen-lang-client-0593591102 \
-            --limit=50 --format='value(textPayload)' | tee /tmp/ai-insight-v2-receipt.log
-          SUMMARY_LINE=$(grep -E '"operation": "ai-insight-v2"|"error_code":' /tmp/ai-insight-v2-receipt.log | tail -n 1 || true)
-          echo "::notice title=ai-insight-v2-receipt::exec=${EXEC_NAME} exit=${EXEC_EXIT} ${SUMMARY_LINE}"
+            --limit=30 --format='json(textPayload,jsonPayload)' | tee /tmp/ai-insight-v2-receipt.log
+          COMPACT=$(python3 -c '
+import json, sys
+rows = json.load(open("/tmp/ai-insight-v2-receipt.log"))
+msgs = []
+for r in rows:
+    t = r.get("textPayload") or (r.get("jsonPayload") or {}).get("message") or ""
+    if t:
+        msgs.append(t.strip())
+print(" | ".join(msgs[-5:])[:900])
+')
+          echo "::notice title=ai-insight-v2-receipt::exec=${EXEC_NAME} exit=${EXEC_EXIT} ${COMPACT}"
           exit ${EXEC_EXIT}
       - name: Upload batch receipt
         if: always()
