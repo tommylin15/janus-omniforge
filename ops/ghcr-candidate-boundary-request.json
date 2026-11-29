@@ -1,10 +1,10 @@
 {
   "intent": "verify-ghcr-candidate-boundary",
-  "sha": "3412e4ae23240b0e1e975284d8baf0b52c85ff84",
+  "sha": "603b7ec1d8695d8ca206d62d0211ed90d6daad4e",
   "scope": "read-only",
   "no_gcp_mutation": true,
-  "purpose": "2026-11-29 AI-REF GeminiInsightCaller + ai-insight-v2 batch (RecentEvent fix, 3412e4ae)：Release #46223625206 與 0% Candidate #46224100147 PASS；驗證既有 OAuth、個人策略、Owner/Admin/MCP 與公開行情邊界；不切流、不改 Jobs/Scheduler/PG/IAM 或 Owner 資料。",
-  "request_attempt": 80,
+  "purpose": "2026-11-29 AI-REF GeminiInsightCaller + ai-insight-v2 batch (PreviousInsight fix, 603b7ec1)：Release #46226496304 與 0% Candidate #46226891638 PASS；驗證既有 OAuth、個人策略、Owner/Admin/MCP 與公開行情邊界；不切流、不改 Jobs/Scheduler/PG/IAM 或 Owner 資料。",
+  "request_attempt": 81,
   "personal_strategy_access_check": true,
   "market_index_quote_check": true
 }
