@@ -53,21 +53,27 @@ jobs:
           if [[ -n "${{ inputs.as_of_date }}" ]]; then
             ENV_VARS="${ENV_VARS}@INSIGHT_V2_AS_OF_DATE=${{ inputs.as_of_date }}"
           fi
+          set +e
           gcloud run jobs execute janus-intelligence-mart \
             --project=gen-lang-client-0593591102 \
             --region=us-central1 \
             --update-env-vars="${ENV_VARS}" \
             --tasks=1 --task-timeout=10m --wait
+          EXEC_EXIT=$?
+          set -e
           EXEC_NAME=$(gcloud run jobs executions list \
             --job=janus-intelligence-mart \
             --project=gen-lang-client-0593591102 \
             --region=us-central1 \
             --limit=1 --format='value(name)')
-          echo "Latest execution: ${EXEC_NAME}"
+          echo "Latest execution: ${EXEC_NAME} (exit=${EXEC_EXIT})"
           gcloud logging read \
             "resource.type=\"cloud_run_job\" AND resource.labels.job_name=\"janus-intelligence-mart\" AND labels.\"run.googleapis.com/execution_name\"=\"${EXEC_NAME}\"" \
             --project=gen-lang-client-0593591102 \
             --limit=50 --format='value(textPayload)' | tee /tmp/ai-insight-v2-receipt.log
+          SUMMARY_LINE=$(grep -E '"operation": "ai-insight-v2"|"error_code":' /tmp/ai-insight-v2-receipt.log | tail -n 1 || true)
+          echo "::notice title=ai-insight-v2-receipt::exec=${EXEC_NAME} exit=${EXEC_EXIT} ${SUMMARY_LINE}"
+          exit ${EXEC_EXIT}
       - name: Upload batch receipt
         if: always()
         uses: actions/upload-artifact@v4

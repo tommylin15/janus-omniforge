@@ -206,9 +206,8 @@ def _load_target_universe(connection: Any, explicit_symbols: Sequence[str], limi
         rows = connection.execute(
             """SELECT sm.symbol, COALESCE(sm.market, 'TWSE') AS market,
                       COALESCE(sm.name, sm.symbol) AS stock_name,
-                      COALESCE(ip.instrument_kind, 'EQUITY') AS instrument_kind
+                      'EQUITY' AS instrument_kind
                FROM control.stock_master sm
-               LEFT JOIN control.official_instrument_identity_provenance ip ON ip.symbol = sm.symbol
                WHERE sm.symbol = ANY(%s) AND sm.enabled
                ORDER BY sm.symbol""",
             (list(explicit_symbols),),
@@ -428,23 +427,20 @@ def run_ai_insight_v2_batch(
         return _execute(connection)
 
     import psycopg
+    from .runtime import _settings
 
     load_postgres_bundle(
         "JANUS_MART_POSTGRES_BUNDLE",
         {
-            "host": ("SERVING_DB_HOST", "PGHOST"),
-            "port": ("SERVING_DB_PORT", "PGPORT"),
-            "name": ("SERVING_DB_NAME", "PGDATABASE"),
-            "user": ("SERVING_DB_USER", "PGUSER"),
-            "password": ("SERVING_DB_PASSWORD", "PGPASSWORD"),
+            "PUBLICATION_DB_PASSWORD": ("mart_publication_password", "publication_password"),
         },
     )
+    settings = _settings("PUBLICATION_DB")
     with psycopg.connect(
-        host=os.environ["SERVING_DB_HOST"],
-        port=int(os.environ.get("SERVING_DB_PORT", "5432")),
-        dbname=os.environ["SERVING_DB_NAME"],
-        user=os.environ["SERVING_DB_USER"],
-        password=os.environ["SERVING_DB_PASSWORD"],
+        host=settings["host"],
+        dbname=settings["name"],
+        user=settings["user"],
+        password=settings["password"],
         sslmode=os.environ.get("PUBLICATION_DB_SSLMODE", "require"),
         connect_timeout=5,
     ) as conn:
