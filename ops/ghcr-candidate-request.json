@@ -1,12 +1,12 @@
 {
   "intent": "dev-api-zero-traffic",
-  "sha": "3412e4ae23240b0e1e975284d8baf0b52c85ff84",
+  "sha": "603b7ec1d8695d8ca206d62d0211ed90d6daad4e",
   "digest": "",
-  "release_run": "46223625206",
+  "release_run": "46226496304",
   "promotion": false,
   "scope": "janus-api-only",
   "allow_service_traffic_promotion": false,
   "allow_job_image_update": false,
-  "purpose": "2026-11-29 AI-REF GeminiInsightCaller + ai-insight-v2 batch (RecentEvent fix, 3412e4ae)：完整 Release #46223625206 PASS；部署既有 Dev API 0% Candidate，保留現役 100% 及 Jobs/Scheduler/PG/IAM/Owner；為 Jobs Rollout 前置驗證。",
-  "request_attempt": 87
+  "purpose": "2026-11-29 AI-REF GeminiInsightCaller + ai-insight-v2 batch (PreviousInsight fix, 603b7ec1)：完整 Release #46226496304 PASS；部署既有 Dev API 0% Candidate，保留現役 100% 及 Jobs/Scheduler/PG/IAM/Owner；為 Jobs Rollout 前置驗證。",
+  "request_attempt": 88
 }
