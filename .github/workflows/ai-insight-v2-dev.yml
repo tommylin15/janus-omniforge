@@ -46,12 +46,12 @@ jobs:
       - uses: google-github-actions/setup-gcloud@v2
       - name: Execute janus-intelligence-mart (ai-insight-v2)
         run: |
-          ENV_VARS="MART_OPERATION=ai-insight-v2,AI_SYNTHESIS_ENABLED=${{ inputs.ai_synthesis_enabled }},INSIGHT_V2_MAX_SYMBOLS=${{ inputs.max_symbols }}"
+          ENV_VARS="^@^MART_OPERATION=ai-insight-v2@AI_SYNTHESIS_ENABLED=${{ inputs.ai_synthesis_enabled }}@INSIGHT_V2_MAX_SYMBOLS=${{ inputs.max_symbols }}"
           if [[ -n "${{ inputs.symbols }}" ]]; then
-            ENV_VARS="${ENV_VARS},INSIGHT_V2_SYMBOLS=${{ inputs.symbols }}"
+            ENV_VARS="${ENV_VARS}@INSIGHT_V2_SYMBOLS=${{ inputs.symbols }}"
           fi
           if [[ -n "${{ inputs.as_of_date }}" ]]; then
-            ENV_VARS="${ENV_VARS},INSIGHT_V2_AS_OF_DATE=${{ inputs.as_of_date }}"
+            ENV_VARS="${ENV_VARS}@INSIGHT_V2_AS_OF_DATE=${{ inputs.as_of_date }}"
           fi
           gcloud run jobs execute janus-intelligence-mart \
             --project=gen-lang-client-0593591102 \
