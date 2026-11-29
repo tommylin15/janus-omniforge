@@ -353,9 +353,10 @@ def run_ai_insight_v2_batch(
             prev_refs = [
                 PreviousInsight(
                     insight_id=ins.insight_id,
-                    title=ins.title,
+                    category=ins.category,
+                    headline=ins.headline,
                     state=ins.state,
-                    as_of_date=cached.as_of_date,
+                    as_of=cached.as_of_date,
                 )
                 for ins in (cached.primary_insights[:3] if cached else [])
             ]

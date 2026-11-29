@@ -144,9 +144,10 @@ class _FakeCursor:
 
 
 class _FakeConnection:
-    def __init__(self) -> None:
+    def __init__(self, *, existing_snapshot: dict | None = None) -> None:
         self.upserted: list[tuple[object, ...]] = []
         self.committed = False
+        self._existing_snapshot = existing_snapshot
 
     def execute(self, sql: str, params=()):
         if "FROM control.ai_insight_v2_target_symbols()" in sql:
@@ -168,7 +169,7 @@ class _FakeConnection:
                 )
             return _FakeCursor([])
         if "FROM control.stock_insight_v2_snapshots" in sql:
-            return _FakeCursor([])
+            return _FakeCursor([(self._existing_snapshot,)] if self._existing_snapshot else [])
         if "INSERT INTO control.stock_insight_v2_snapshots" in sql:
             self.upserted.append(params)
             return _FakeCursor([])
@@ -196,6 +197,14 @@ def test_ai_insight_v2_batch_writes_snapshots_without_leaking_private_fields(mon
     payload_str = str(conn.upserted[0][-1])
     assert "owner_id" not in payload_str
     assert "average_cost" not in payload_str
+
+    # 第二日已有快照時，應正確組裝 PreviousInsight 且不因欄位名稱錯誤而失敗
+    existing = json.loads(str(conn.upserted[0][-1]))
+    monkeypatch.setenv("INSIGHT_V2_AS_OF_DATE", "2026-11-29")
+    conn2 = _FakeConnection(existing_snapshot=existing)
+    receipt2 = run_ai_insight_v2_batch(connection=conn2)
+    assert receipt2["status"] == "succeeded"
+    assert receipt2["symbols_processed"] == 1
 
 
 def test_migration_082_files_and_allowlists_registered() -> None:
