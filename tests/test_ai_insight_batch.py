@@ -160,6 +160,12 @@ class _FakeConnection:
                         ({"trade_date": "2026-11-27", "close": 1040.0},),
                     ]
                 )
+            if dataset == "events":
+                return _FakeCursor(
+                    [
+                        ({"event_type": "mops_notice", "title": "公告測試", "summary": "重訊摘要", "as_of_date": "2026-11-28"},),
+                    ]
+                )
             return _FakeCursor([])
         if "FROM control.stock_insight_v2_snapshots" in sql:
             return _FakeCursor([])

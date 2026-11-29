@@ -180,6 +180,7 @@ def _build_facts_and_events(
             ev_date = date.fromisoformat(ev_date_raw)
         except ValueError:
             ev_date = as_of_date
+        ev_published_at = datetime(ev_date.year, ev_date.month, ev_date.day, tzinfo=TAIPEI_TZ)
         ev_id = f"event:{symbol}:{idx}:{ev_date.isoformat()}"
         recent_events.append(
             RecentEvent(
@@ -188,8 +189,8 @@ def _build_facts_and_events(
                 title=title[:120],
                 summary=summary,
                 source_name=str(ev.get("source_name") or "MOPS"),
-                as_of=ev_date,
-                llm_input_allowed=True,
+                published_at=ev_published_at,
+                source_url=ev.get("source_url"),
                 deep_link="janus://stock/events",
             )
         )
