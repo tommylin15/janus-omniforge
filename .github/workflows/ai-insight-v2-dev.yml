@@ -1,0 +1,78 @@
+name: Run dev AI insight v2 batch
+
+on:
+  workflow_dispatch:
+    inputs:
+      symbols:
+        description: Optional comma-separated symbols (empty = de-identified watchlist/holdings union)
+        required: false
+        default: '2330,2317,2882'
+        type: string
+      as_of_date:
+        description: Optional as-of date (YYYY-MM-DD, empty = today Asia/Taipei)
+        required: false
+        default: ''
+        type: string
+      ai_synthesis_enabled:
+        description: Enable Gemini synthesis (false = deterministic_fallback only)
+        required: false
+        default: 'true'
+        type: string
+      max_symbols:
+        description: Bounded symbol limit per run
+        required: false
+        default: '20'
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: janus-dev-runtime-writers
+  cancel-in-progress: false
+
+jobs:
+  run-batch:
+    runs-on: ubuntu-latest
+    environment: dev
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_CI_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - name: Execute janus-intelligence-mart (ai-insight-v2)
+        run: |
+          ENV_VARS="MART_OPERATION=ai-insight-v2,AI_SYNTHESIS_ENABLED=${{ inputs.ai_synthesis_enabled }},INSIGHT_V2_MAX_SYMBOLS=${{ inputs.max_symbols }}"
+          if [[ -n "${{ inputs.symbols }}" ]]; then
+            ENV_VARS="${ENV_VARS},INSIGHT_V2_SYMBOLS=${{ inputs.symbols }}"
+          fi
+          if [[ -n "${{ inputs.as_of_date }}" ]]; then
+            ENV_VARS="${ENV_VARS},INSIGHT_V2_AS_OF_DATE=${{ inputs.as_of_date }}"
+          fi
+          gcloud run jobs execute janus-intelligence-mart \
+            --project=gen-lang-client-0593591102 \
+            --region=us-central1 \
+            --update-env-vars="${ENV_VARS}" \
+            --tasks=1 --task-timeout=10m --wait
+          EXEC_NAME=$(gcloud run jobs executions list \
+            --job=janus-intelligence-mart \
+            --project=gen-lang-client-0593591102 \
+            --region=us-central1 \
+            --limit=1 --format='value(name)')
+          echo "Latest execution: ${EXEC_NAME}"
+          gcloud logging read \
+            "resource.type=\"cloud_run_job\" AND resource.labels.job_name=\"janus-intelligence-mart\" AND labels.\"run.googleapis.com/execution_name\"=\"${EXEC_NAME}\"" \
+            --project=gen-lang-client-0593591102 \
+            --limit=50 --format='value(textPayload)' | tee /tmp/ai-insight-v2-receipt.log
+      - name: Upload batch receipt
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ai-insight-v2-dev-receipt
+          path: /tmp/ai-insight-v2-receipt.log
+          if-no-files-found: ignore
+          retention-days: 14

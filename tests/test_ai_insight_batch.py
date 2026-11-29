@@ -1,0 +1,206 @@
+"""離線單元測試：GeminiInsightCaller、intelligence-mart ai-insight-v2 批次與 082 Migration。"""
+from __future__ import annotations
+
+import io
+import json
+from pathlib import Path
+
+import pytest
+
+from intelligence_mart.ai_insight_batch import run_ai_insight_v2_batch
+from packages.ai_insight_engine import (
+    DailyLLMBudget,
+    GeminiCallResult,
+    GeminiInsightCaller,
+    synthesize_stock_insight,
+)
+from packages.ai_insight_contracts import (
+    AIAnalysisInput,
+    AnalysisMeta,
+    DeterministicFact,
+    DeterministicReview,
+    ExternalEstimates,
+)
+
+
+class _FakeHTTPResponse(io.BytesIO):
+    def __enter__(self) -> "_FakeHTTPResponse":
+        return self
+
+    def __exit__(self, *_args: object) -> None:
+        self.close()
+
+
+def _sample_input(symbol: str = "2330.TW") -> AIAnalysisInput:
+    from datetime import date
+
+    return AIAnalysisInput(
+        meta=AnalysisMeta(
+            canonical_symbol=symbol,
+            company_name="台積電",
+            market="TWSE",
+            security_type="common_stock",
+            as_of_date=date(2026, 11, 28),
+            price_as_of_date=date(2026, 11, 28),
+            session="post_market",
+        ),
+        deterministic_review=DeterministicReview(review_status="OK", triggered_rules=[]),
+        deterministic_facts=[
+            DeterministicFact(
+                evidence_id="fact:price:2330:close:2026-11-28",
+                category="price",
+                metric="close_price",
+                label="收盤價",
+                value=1050.0,
+                display_value="1,050.00 元",
+                currency="TWD",
+                source_name="TWSE/TPEx",
+                as_of=date(2026, 11, 28),
+                deep_link="janus://stock/price",
+            )
+        ],
+        recent_events=[],
+        external_estimates=ExternalEstimates(status="not_covered"),
+        previous_insights=[],
+    )
+
+
+def test_gemini_insight_caller_extracts_text_and_usage_metadata() -> None:
+    captured: dict[str, object] = {}
+
+    def fake_opener(request, timeout=60):  # type: ignore[no-untyped-def]
+        captured["url"] = request.full_url
+        captured["api_key"] = request.headers.get("X-goog-api-key")
+        captured["body"] = json.loads(request.data.decode("utf-8"))
+        reply = {
+            "candidates": [
+                {"content": {"parts": [{"text": '{"summary_30s":{"headline":"t","one_liner":"o","key_change":"k"},"primary_insights":[],"secondary_insights":[]}'}]}}
+            ],
+            "usageMetadata": {
+                "promptTokenCount": 321,
+                "candidatesTokenCount": 89,
+                "totalTokenCount": 410,
+            },
+        }
+        return _FakeHTTPResponse(json.dumps(reply).encode("utf-8"))
+
+    caller = GeminiInsightCaller(api_key="test-key", opener=fake_opener)
+    result = caller("sys", "usr", "gemini-hydrogen")
+    assert result.prompt_tokens == 321
+    assert result.candidates_tokens == 89
+    assert result.total_tokens == 410
+    assert captured["url"] == "https://generativelanguage.googleapis.com/v1beta/models/gemini-hydrogen:generateContent"
+    assert captured["api_key"] == "test-key"
+    assert captured["body"]["generationConfig"]["responseMimeType"] == "application/json"
+
+
+def test_synthesize_stock_insight_records_actual_gemini_tokens() -> None:
+    draft_json = json.dumps(
+        {
+            "summary_30s": {
+                "current_state": "台積電收盤 1,050.00 元。",
+                "key_delta": "今日收盤價為 1,050.00 元。",
+                "top_watch": "觀察下一個交易日量價表現。",
+            },
+            "primary_insights": [
+                {
+                    "previous_id": None,
+                    "statement_type": "ai_synthesis",
+                    "category": "price",
+                    "state": "new",
+                    "rank_reason": "price_volume_anomaly",
+                    "headline": "收盤價維持 1,050.00 元",
+                    "meaning": None,
+                    "next_check": "觀察下一個交易日量價表現。",
+                    "invalidation_condition": "若後續收盤跌破 1,050.00 元則重新檢視。",
+                    "evidence_ids": ["fact:price:2330:close:2026-11-28"],
+                }
+            ],
+        },
+        ensure_ascii=False,
+    )
+    budget = DailyLLMBudget(max_calls=10, max_tokens=10_000)
+
+    def fake_caller(_sys: str, _usr: str, _model: str) -> GeminiCallResult:
+        return GeminiCallResult(text=draft_json, prompt_tokens=500, candidates_tokens=120, total_tokens=620)
+
+    insight = synthesize_stock_insight(_sample_input(), llm_caller=fake_caller, budget=budget)
+    assert insight.generation_meta.mode == "ai_synthesis"
+    assert budget.used_calls == 1
+    assert budget.used_prompt_tokens == 500
+    assert budget.used_candidates_tokens == 120
+    assert budget.used_tokens == 620
+
+
+class _FakeCursor:
+    def __init__(self, rows=None):
+        self._rows = rows or []
+
+    def fetchall(self):
+        return self._rows
+
+    def fetchone(self):
+        return self._rows[0] if self._rows else None
+
+
+class _FakeConnection:
+    def __init__(self) -> None:
+        self.upserted: list[tuple[object, ...]] = []
+        self.committed = False
+
+    def execute(self, sql: str, params=()):
+        if "FROM control.ai_insight_v2_target_symbols()" in sql:
+            return _FakeCursor([("2330", "TWSE", "台積電", "EQUITY")])
+        if "FROM control.stock_serving_recent" in sql:
+            dataset = params[0]
+            if dataset == "ohlcv":
+                return _FakeCursor(
+                    [
+                        ({"trade_date": "2026-11-28", "close": 1050.0},),
+                        ({"trade_date": "2026-11-27", "close": 1040.0},),
+                    ]
+                )
+            return _FakeCursor([])
+        if "FROM control.stock_insight_v2_snapshots" in sql:
+            return _FakeCursor([])
+        if "INSERT INTO control.stock_insight_v2_snapshots" in sql:
+            self.upserted.append(params)
+            return _FakeCursor([])
+        return _FakeCursor([])
+
+    def commit(self) -> None:
+        self.committed = True
+
+
+def test_ai_insight_v2_batch_writes_snapshots_without_leaking_private_fields(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("INSIGHT_V2_AS_OF_DATE", "2026-11-28")
+    monkeypatch.delenv("INSIGHT_V2_SYMBOLS", raising=False)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+
+    conn = _FakeConnection()
+    receipt = run_ai_insight_v2_batch(connection=conn)
+
+    assert receipt["status"] == "succeeded"
+    assert receipt["symbols_processed"] == 1
+    assert receipt["fallback_count"] == 1
+    assert receipt["llm_calls"] == 0
+    assert conn.committed is True
+    assert len(conn.upserted) == 1
+    assert conn.upserted[0][0] == "2330.TW"
+    payload_str = str(conn.upserted[0][-1])
+    assert "owner_id" not in payload_str
+    assert "average_cost" not in payload_str
+
+
+def test_migration_082_files_and_allowlists_registered() -> None:
+    root = Path(__file__).resolve().parents[1]
+    sql_082 = (root / "infra/postgres/migrations/082_ai_insight_v2_mart_access.sql").read_text(encoding="utf-8")
+    sql_down = (root / "infra/postgres/migrations/rollback/082_ai_insight_v2_mart_access_down.sql").read_text(encoding="utf-8")
+    bootstrap = (root / "scripts/gcp/analysis_schema_bootstrap.py").read_text(encoding="utf-8")
+    workflow = (root / ".github/workflows/serving-schema-migration-dev.yml").read_text(encoding="utf-8")
+
+    assert "control.ai_insight_v2_target_symbols()" in sql_082
+    assert "GRANT SELECT, INSERT, UPDATE ON control.stock_insight_v2_snapshots TO janus_mart_publication;" in sql_082
+    assert "082_ai_insight_v2_mart_access" in sql_down
+    assert "082_ai_insight_v2_mart_access" in bootstrap
+    assert "082_ai_insight_v2_mart_access" in workflow

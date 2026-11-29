@@ -7,6 +7,7 @@ import json
 import os
 import re
 from typing import Any, Callable, Sequence
+from urllib.request import Request, urlopen
 
 from pydantic import ValidationError
 
@@ -76,13 +77,107 @@ class DailyLLMBudget:
     max_tokens: int = 500_000
     used_calls: int = 0
     used_tokens: int = 0
+    used_prompt_tokens: int = 0
+    used_candidates_tokens: int = 0
 
     def can_spend(self, estimated_tokens: int = 0) -> bool:
         return (self.used_calls + 1) <= self.max_calls and (self.used_tokens + estimated_tokens) <= self.max_tokens
 
-    def record(self, tokens: int = 0) -> None:
+    def record(
+        self,
+        tokens: int = 0,
+        *,
+        prompt_tokens: int = 0,
+        candidates_tokens: int = 0,
+    ) -> None:
         self.used_calls += 1
         self.used_tokens += max(0, tokens)
+        self.used_prompt_tokens += max(0, prompt_tokens)
+        self.used_candidates_tokens += max(0, candidates_tokens)
+
+
+@dataclass(frozen=True)
+class GeminiCallResult:
+    """Gemini API 單次呼叫回傳文字與實際 Token 用量。"""
+
+    text: str
+    prompt_tokens: int = 0
+    candidates_tokens: int = 0
+    total_tokens: int = 0
+
+
+class GeminiInsightCaller:
+    """透過 Google Generative Language API 呼叫核准之 Gemini 模型（預設 Gemini Hydrogen）。"""
+
+    def __init__(
+        self,
+        *,
+        api_key: str,
+        timeout_seconds: int = 60,
+        opener: Callable[..., Any] = urlopen,
+    ) -> None:
+        self.api_key = api_key.strip()
+        self.timeout_seconds = max(5, min(180, int(timeout_seconds)))
+        self.opener = opener
+
+    @classmethod
+    def from_environment(cls) -> "GeminiInsightCaller":
+        timeout_raw = os.getenv("JANUS_LLM_TIMEOUT_SECONDS", "60").strip()
+        timeout = int(timeout_raw) if timeout_raw.isdigit() else 60
+        return cls(
+            api_key=os.environ.get("GEMINI_API_KEY", ""),
+            timeout_seconds=timeout,
+        )
+
+    def is_configured(self) -> bool:
+        return bool(self.api_key)
+
+    def __call__(self, system_prompt: str, user_prompt: str, model_id: str) -> GeminiCallResult:
+        if not self.api_key:
+            raise RuntimeError("GEMINI_API_KEY is not configured")
+        clean_model = model_id.strip()
+        if not clean_model or "/" in clean_model:
+            raise ValueError("invalid Gemini model_id")
+        endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{clean_model}:generateContent"
+        payload = {
+            "systemInstruction": {"parts": [{"text": system_prompt}]},
+            "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
+            "generationConfig": {
+                "responseMimeType": "application/json",
+                "responseJsonSchema": LLMInsightDraft.model_json_schema(),
+                "temperature": 0,
+            },
+        }
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        request = Request(
+            endpoint,
+            data=body,
+            method="POST",
+            headers={
+                "Content-Type": "application/json",
+                "x-goog-api-key": self.api_key,
+            },
+        )
+        with self.opener(request, timeout=self.timeout_seconds) as response:
+            raw = response.read(262_144)
+        document = json.loads(raw)
+        candidates = document.get("candidates") or []
+        if not candidates:
+            raise ValueError("Gemini response missing candidates")
+        parts = ((candidates[0].get("content") or {}).get("parts")) or []
+        text = "".join(str(part.get("text", "")) for part in parts if isinstance(part, dict)).strip()
+        if not text:
+            raise ValueError("Gemini response missing text")
+        usage = document.get("usageMetadata") or {}
+        prompt_tokens = int(usage.get("promptTokenCount") or 0)
+        candidates_tokens = int(usage.get("candidatesTokenCount") or 0)
+        total_tokens = int(usage.get("totalTokenCount") or (prompt_tokens + candidates_tokens))
+        return GeminiCallResult(
+            text=text,
+            prompt_tokens=prompt_tokens,
+            candidates_tokens=candidates_tokens,
+            total_tokens=total_tokens,
+        )
 
 
 def build_user_prompt(input_data: AIAnalysisInput) -> str:
@@ -334,7 +429,7 @@ def synthesize_stock_insight(
     input_data: AIAnalysisInput,
     *,
     cached_insight: StockInsightV2 | None = None,
-    llm_caller: Callable[[str, str, str], str] | None = None,
+    llm_caller: Callable[[str, str, str], str | GeminiCallResult] | None = None,
     budget: DailyLLMBudget | None = None,
     generated_at: datetime | None = None,
     source_status: str = "available",
@@ -378,9 +473,23 @@ def synthesize_stock_insight(
     model_id = get_llm_model_id()
     user_prompt = build_user_prompt(input_data)
     try:
-        raw_output = llm_caller(SYSTEM_PROMPT_V2_1_0, user_prompt, model_id)
+        call_result = llm_caller(SYSTEM_PROMPT_V2_1_0, user_prompt, model_id)
+        if isinstance(call_result, GeminiCallResult):
+            raw_output = call_result.text
+            prompt_tokens = call_result.prompt_tokens
+            candidates_tokens = call_result.candidates_tokens
+            total_tokens = call_result.total_tokens or (prompt_tokens + candidates_tokens)
+        else:
+            raw_output = str(call_result)
+            prompt_tokens = max(1, len(user_prompt) // 4)
+            candidates_tokens = max(1, len(raw_output) // 4)
+            total_tokens = prompt_tokens + candidates_tokens
         if budget is not None:
-            budget.record(tokens=max(1, (len(user_prompt) + len(raw_output)) // 4))
+            budget.record(
+                tokens=total_tokens,
+                prompt_tokens=prompt_tokens,
+                candidates_tokens=candidates_tokens,
+            )
     except Exception:
         if budget is not None:
             budget.record(tokens=0)
