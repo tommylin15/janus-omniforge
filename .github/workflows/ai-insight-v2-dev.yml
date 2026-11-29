@@ -82,15 +82,15 @@ jobs:
             --project=gen-lang-client-0593591102 \
             --limit=30 --format='json(textPayload,jsonPayload)' | tee /tmp/ai-insight-v2-receipt.log
           COMPACT=$(python3 -c '
-import json, sys
-rows = json.load(open("/tmp/ai-insight-v2-receipt.log"))
-msgs = []
-for r in rows:
-    t = r.get("textPayload") or (r.get("jsonPayload") or {}).get("message") or ""
-    if t:
-        msgs.append(t.strip())
-print(" | ".join(msgs[-5:])[:900])
-')
+          import json
+          rows = json.load(open("/tmp/ai-insight-v2-receipt.log"))
+          msgs = []
+          for r in rows:
+              t = r.get("textPayload") or (r.get("jsonPayload") or {}).get("message") or ""
+              if t:
+                  msgs.append(t.strip())
+          print(" | ".join(msgs[-5:])[:900])
+          ')
           echo "::notice title=ai-insight-v2-receipt::exec=${EXEC_NAME} exit=${EXEC_EXIT} ${COMPACT}"
           exit ${EXEC_EXIT}
       - name: Upload batch receipt
