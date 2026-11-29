@@ -77,21 +77,32 @@ jobs:
               --limit=1 --format='value(name)')
           fi
           echo "Execution: ${EXEC_NAME} (exit=${EXEC_EXIT})"
+          set +e
           gcloud logging read \
-            "resource.type=\"cloud_run_job\" AND resource.labels.job_name=\"janus-intelligence-mart\" AND labels.\"run.googleapis.com/execution_name\"=\"${EXEC_NAME}\"" \
+            "resource.type=\"cloud_run_job\" AND labels.\"run.googleapis.com/execution_name\"=\"${EXEC_NAME}\"" \
             --project=gen-lang-client-0593591102 \
-            --limit=30 --format='json(textPayload,jsonPayload)' | tee /tmp/ai-insight-v2-receipt.log
+            --limit=50 --format=json > /tmp/ai-insight-v2-receipt.log 2> /tmp/ai-insight-v2-stderr.log
+          LOG_EXIT=$?
+          set -e
           COMPACT=$(python3 -c '
           import json
-          rows = json.load(open("/tmp/ai-insight-v2-receipt.log"))
+          try:
+              rows = json.load(open("/tmp/ai-insight-v2-receipt.log"))
+          except Exception as exc:
+              rows = []
           msgs = []
           for r in rows:
-              t = r.get("textPayload") or (r.get("jsonPayload") or {}).get("message") or ""
-              if t:
-                  msgs.append(t.strip())
-          print(" | ".join(msgs[-5:])[:900])
+              jp = r.get("jsonPayload")
+              tp = r.get("textPayload")
+              if isinstance(jp, dict):
+                  msgs.append(json.dumps(jp, ensure_ascii=False))
+              elif tp:
+                  msgs.append(str(tp).strip())
+          err = open("/tmp/ai-insight-v2-stderr.log").read().strip()
+          out = " | ".join(msgs[-5:]) if msgs else f"no_logs stderr={err}"
+          print(out[:900])
           ')
-          echo "::notice title=ai-insight-v2-receipt::exec=${EXEC_NAME} exit=${EXEC_EXIT} ${COMPACT}"
+          echo "::notice title=ai-insight-v2-receipt::exec=${EXEC_NAME} exit=${EXEC_EXIT} log_exit=${LOG_EXIT} ${COMPACT}"
           exit ${EXEC_EXIT}
       - name: Upload batch receipt
         if: always()
