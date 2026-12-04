@@ -1,12 +1,12 @@
 {
   "intent": "dev-api-zero-traffic",
-  "sha": "603b7ec1d8695d8ca206d62d0211ed90d6daad4e",
+  "sha": "3f557fe2de04084b4df8174574b0fca1b2f9759a",
   "digest": "",
-  "release_run": "46226496304",
+  "release_run": "47242053701",
   "promotion": false,
   "scope": "janus-api-only",
   "allow_service_traffic_promotion": false,
   "allow_job_image_update": false,
-  "purpose": "2026-11-29 AI-REF GeminiInsightCaller + ai-insight-v2 batch (PreviousInsight fix, 603b7ec1)：完整 Release #46226496304 PASS；部署既有 Dev API 0% Candidate，保留現役 100% 及 Jobs/Scheduler/PG/IAM/Owner；為 Jobs Rollout 前置驗證。",
-  "request_attempt": 88
+  "purpose": "2026-12-04 mcp-oauth strict client_id to redirect_uri mapping (3f557fe2)：完整 Release #47242053701 PASS；部署 0% Candidate 並更新 mcp-oauth/mcp-adapter tags。",
+  "request_attempt": 89
 }
