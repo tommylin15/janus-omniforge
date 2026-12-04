@@ -249,6 +249,10 @@ class McpOAuthTests(unittest.TestCase):
             "http://127.0.0.1:59164/call%62ack", "http://127.0.0.1:59164/callback\n",
         )
         pairs = [(CODEX_CLIENT_ID, callback) for callback in callbacks]
+        pairs += [
+            (CODEX_CLIENT_ID, MCP_REDIRECT_URI),
+            (CODEX_CLIENT_ID, "https://chatgpt.com/connector/oauth/test"),
+        ]
         pairs += [(client, "http://127.0.0.1:59164/callback") for client in
                   (MCP_CLIENT_ID, "https://chatgpt.com/oauth/other/client.json", "https://evil.test/client.json")]
         for client, callback in pairs:
@@ -435,6 +439,8 @@ class McpOAuthTests(unittest.TestCase):
             "https://evil.test/oauth-callback",
             "https://antigravity.google/oauth-callback?next=evil",
             "http://127.0.0.1:59164/callback",
+            "http://127.0.0.1:59164/oauth/callback",
+            "http://localhost:54321/oauth/callback",
         ):
             with self.subTest(bad_redirect=bad_redirect), self.assertRaises(HTTPException):
                 self.oauth.begin_authorization({

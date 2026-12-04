@@ -436,8 +436,7 @@ class McpOAuth:
 
     def _valid_client(self, value: str) -> bool:
         return (
-            value == MCP_CLIENT_ID
-            or value == ANTIGRAVITY_CLIENT_ID
+            value in {MCP_CLIENT_ID, ANTIGRAVITY_CLIENT_ID}
             or (value.startswith("https://chatgpt.com/oauth/") and value.endswith("/client.json"))
             or bool(self._registered_redirects(value))
         )
@@ -446,12 +445,16 @@ class McpOAuth:
         if client_id.startswith("janus-dcr."):
             return value in self._registered_redirects(client_id) and self._google_client_redirect(value)
         if client_id == ANTIGRAVITY_CLIENT_ID:
-            return self._google_client_redirect(value)
-        if value == MCP_REDIRECT_URI or (value.startswith("https://chatgpt.com/connector/oauth/") and "?" not in value and "#" not in value):
-            return True
-        # Codex listens on an OS-selected port; never allow arbitrary localhost URLs.
-        callback = re.fullmatch(r"http://127\.0\.0\.1:([1-9][0-9]{0,4})/callback", value)
-        return client_id == CODEX_CLIENT_ID and callback is not None and int(callback.group(1)) <= 65535
+            return value == ANTIGRAVITY_REDIRECT_URI
+        if client_id == CODEX_CLIENT_ID:
+            # Codex listens on an OS-selected port; never allow arbitrary localhost URLs.
+            callback = re.fullmatch(r"http://127\.0\.0\.1:([1-9][0-9]{0,4})/callback", value)
+            return callback is not None and int(callback.group(1)) <= 65535
+        if client_id == MCP_CLIENT_ID or (client_id.startswith("https://chatgpt.com/oauth/") and client_id.endswith("/client.json")):
+            return value == MCP_REDIRECT_URI or (
+                value.startswith("https://chatgpt.com/connector/oauth/") and "?" not in value and "#" not in value
+            )
+        return False
 
     @staticmethod
     def _valid_challenge(value: str) -> bool:
