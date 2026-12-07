@@ -1,0 +1,242 @@
+name: Ops Dev Readback (L150 Kbar, L189 ETF Sync, L39 Gemini Bundle Metadata)
+
+on:
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: janus-dev-verification
+  cancel-in-progress: false
+
+jobs:
+  readback:
+    runs-on: ubuntu-latest
+    environment: dev
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_CI_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - name: L189 Cloud Logging natural ETF sync readback
+        run: |
+          python3 - <<'PY'
+          import json
+          import subprocess
+
+          project = "gen-lang-client-0593591102"
+          queries = [
+              'resource.type="cloud_run_job" AND resource.labels.job_name="janus-ingestion-core" AND (jsonPayload.operation="unified-collection" OR textPayload:"etf_catalog")',
+              'resource.type="cloud_run_job" AND (textPayload:"etf_catalog" OR jsonPayload.etf_catalog:*)',
+          ]
+          seen = set()
+          records = []
+          for q in queries:
+              proc = subprocess.run(
+                  ["gcloud", "logging", "read", q, f"--project={project}", "--freshness=30d", "--limit=50", "--format=json"],
+                  capture_output=True, text=True, timeout=60,
+              )
+              if proc.returncode != 0:
+                  records.append({"query": q, "error": f"gcloud_exit_{proc.returncode}"})
+                  continue
+              for entry in json.loads(proc.stdout or "[]"):
+                  ins_id = entry.get("insertId") or (entry.get("timestamp"), entry.get("labels", {}).get("run.googleapis.com/execution_name"))
+                  if ins_id in seen:
+                      continue
+                  seen.add(ins_id)
+                  payload = entry.get("jsonPayload")
+                  if not isinstance(payload, dict):
+                      tp = entry.get("textPayload") or ""
+                      try:
+                          payload = json.loads(tp) if tp.strip().startswith("{") else {"raw_has_etf_catalog": "etf_catalog" in tp}
+                      except Exception:
+                          payload = {"raw_has_etf_catalog": "etf_catalog" in tp}
+                  records.append({
+                      "timestamp": entry.get("timestamp"),
+                      "execution_name": (entry.get("labels") or {}).get("run.googleapis.com/execution_name"),
+                      "operation": payload.get("operation") if isinstance(payload, dict) else None,
+                      "status": payload.get("status") if isinstance(payload, dict) else None,
+                      "etf_catalog": payload.get("etf_catalog") if isinstance(payload, dict) else None,
+                  })
+          records.sort(key=lambda x: str(x.get("timestamp") or ""), reverse=True)
+          with open("/tmp/l189-logs.json", "w", encoding="utf-8") as f:
+              json.dump({"count": len(records), "entries": records[:20]}, f, indent=2, ensure_ascii=False)
+          print(f"l189_log_entries={len(records)}")
+          PY
+
+      - name: L150 + L189 Read-Only PostgreSQL readback
+        run: |
+          python3 scripts/gcp/ops_readback_l150_l189.py --output /tmp/db-readback.json
+
+      - name: L39 gemini-key-bundle and janus-intelligence-mart metadata (no secret values)
+        run: |
+          python3 - <<'PY'
+          import json
+          import subprocess
+
+          project = "gen-lang-client-0593591102"
+          region = "us-central1"
+          out = {}
+
+          # 1. Describe janus-intelligence-mart job metadata (env names & secretKeyRef only, NO plain values)
+          proc = subprocess.run(
+              ["gcloud", "run", "jobs", "describe", "janus-intelligence-mart",
+               f"--project={project}", f"--region={region}", "--format=json"],
+              capture_output=True, text=True, timeout=45,
+          )
+          if proc.returncode == 0:
+              job = json.loads(proc.stdout)
+              tmpl = job.get("template", {}).get("template", {})
+              containers = tmpl.get("containers", [])
+              c0 = containers[0] if containers else {}
+              envs = []
+              for e in c0.get("env", []):
+                  ref = (e.get("valueSource") or {}).get("secretKeyRef")
+                  if ref:
+                      envs.append({"name": e.get("name"), "secret": ref.get("secret"), "version": ref.get("version")})
+                  else:
+                      envs.append({"name": e.get("name"), "has_inline_value": "value" in e})
+              out["janus_intelligence_mart"] = {
+                  "serviceAccount": tmpl.get("serviceAccount"),
+                  "image": c0.get("image"),
+                  "env_metadata": envs,
+              }
+          else:
+              out["janus_intelligence_mart"] = {"error": f"gcloud_exit_{proc.returncode}"}
+
+          # 2. List secret names in project (resource names only)
+          proc = subprocess.run(
+              ["gcloud", "secrets", "list", f"--project={project}", "--format=value(name)"],
+              capture_output=True, text=True, timeout=45,
+          )
+          secret_names = []
+          if proc.returncode == 0:
+              secret_names = sorted(line.strip().rsplit("/", 1)[-1] for line in proc.stdout.splitlines() if line.strip())
+              out["project_secret_names"] = secret_names
+          else:
+              out["project_secret_names"] = {"error": f"gcloud_exit_{proc.returncode}"}
+
+          # 3. Inspect metadata + IAM + key-names-only for gemini-key-bundle, janus-runtime-bundle, and any gemini/key secrets
+          targets = ["gemini-key-bundle", "janus-runtime-bundle"]
+          for name in secret_names:
+              if any(tok in name.lower() for tok in ("gemini", "hydrogen", "key-bundle")) and name not in targets:
+                  targets.append(name)
+
+          secret_meta = {}
+          for sname in targets:
+              entry = {}
+              desc = subprocess.run(
+                  ["gcloud", "secrets", "describe", sname, f"--project={project}", "--format=json"],
+                  capture_output=True, text=True, timeout=30,
+              )
+              if desc.returncode == 0:
+                  d = json.loads(desc.stdout)
+                  entry["exists"] = True
+                  entry["name"] = d.get("name")
+                  entry["createTime"] = d.get("createTime")
+              else:
+                  entry["exists"] = False
+                  entry["describe_exit"] = desc.returncode
+
+              pol = subprocess.run(
+                  ["gcloud", "secrets", "get-iam-policy", sname, f"--project={project}", "--format=json"],
+                  capture_output=True, text=True, timeout=30,
+              )
+              if pol.returncode == 0:
+                  p = json.loads(pol.stdout)
+                  entry["iam_bindings"] = [
+                      {"role": b.get("role"), "members": sorted(b.get("members", []))}
+                      for b in p.get("bindings", [])
+                  ]
+              else:
+                  entry["iam_policy_exit"] = pol.returncode
+
+              acc = subprocess.run(
+                  ["gcloud", "secrets", "versions", "access", "latest", f"--secret={sname}", f"--project={project}"],
+                  capture_output=True, text=True, timeout=30,
+              )
+              if acc.returncode == 0:
+                  # Parse ONLY in memory; NEVER output values or value lengths!
+                  raw_text = acc.stdout
+                  try:
+                      parsed = json.loads(raw_text)
+                      if isinstance(parsed, dict):
+                          entry["payload_shape"] = {
+                              "accessible_by_ci": True,
+                              "is_json_object": True,
+                              "top_level_keys": sorted(str(k) for k in parsed.keys()),
+                              "nested_shapes": {
+                                  str(k): (sorted(str(nk) for nk in v.keys()) if isinstance(v, dict) else type(v).__name__)
+                                  for k, v in parsed.items()
+                              },
+                          }
+                      else:
+                          entry["payload_shape"] = {
+                              "accessible_by_ci": True,
+                              "is_json_object": False,
+                              "json_type": type(parsed).__name__,
+                          }
+                  except json.JSONDecodeError:
+                      entry["payload_shape"] = {
+                          "accessible_by_ci": True,
+                          "is_json_object": False,
+                          "plain_text": True,
+                      }
+              else:
+                  entry["payload_shape"] = {
+                      "accessible_by_ci": False,
+                      "access_exit": acc.returncode,
+                  }
+              secret_meta[sname] = entry
+
+          out["secrets"] = secret_meta
+          with open("/tmp/l39-metadata.json", "w", encoding="utf-8") as f:
+              json.dump(out, f, indent=2, ensure_ascii=False)
+          print("l39_metadata_collected=true")
+          PY
+
+      - name: Combine readback JSON and emit summary notice
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          combined = {}
+          for key, path in (
+              ("l189_logs", Path("/tmp/l189-logs.json")),
+              ("db_readback", Path("/tmp/db-readback.json")),
+              ("l39_metadata", Path("/tmp/l39-metadata.json")),
+          ):
+              if path.exists():
+                  combined[key] = json.loads(path.read_text(encoding="utf-8"))
+              else:
+                  combined[key] = {"missing": True}
+
+          Path("/tmp/ops-readback.json").write_text(
+              json.dumps(combined, indent=2, ensure_ascii=False) + "\n",
+              encoding="utf-8",
+          )
+          l150_sum = combined.get("db_readback", {}).get("l150", {}).get("operational_session_kbars_summary", {})
+          l189_state = combined.get("db_readback", {}).get("l189", {}).get("etf_catalog_sync_state", [])
+          gkb = combined.get("l39_metadata", {}).get("secrets", {}).get("gemini-key-bundle", {})
+          print(
+              "::notice title=ops-readback-summary::"
+              f"kbars={l150_sum} etf_state={l189_state} gemini_key_bundle_exists={gkb.get('exists')} "
+              f"keys={gkb.get('payload_shape', {}).get('top_level_keys')}"
+          )
+          PY
+
+      - name: Upload ops readback artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ops-dev-readback-l150-l189-l39
+          path: /tmp/ops-readback.json
+          retention-days: 14
