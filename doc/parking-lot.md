@@ -3,11 +3,21 @@
 > **2026-10-24 研究精簡決策優先**：本文涉及獨立資料稽核、逐來源補證、全歷史 PIT／精確時間校準、例行週月稽核及自然驗收等待的要求已取消，不再是待辦或發布前置。依 [研究精簡政策](spec/research-simplification.md)，保留必要日期／單位、基本防洩漏與操作安全；歷史證據不改判 PASS。
 
 
-更新：2026-10-25
+更新：2026-12-07
 
 用途：保存目前**不做**、不計入專案未完成度、也不應阻塞 foreground／completion 的構想、未來可能需求與已接受缺口。
 
 這不是 active backlog。只有使用者日後明確決定「要做」，項目才重新移回 [`todo.md`](todo.md) 並取得明確順序與 acceptance；不得因本文件存在就自行開工。
+
+
+<a id="ps-uat-deferred-2026-12-07"></a>
+
+## 2026-12-07｜個人策略與四時段報告 `PS-UAT`（暫緩移出 Active TODO）
+
+- **狀態**：`DEFERRED_BY_OWNER` / `NOT_VERIFIED`（2026-12-07 使用者明確指示暫緩移出 [`todo.md`](todo.md)；非驗收通過，不冒充 `PASS`）。
+- **既有已部署範圍（保留不動）**：Dev `/app/` 已部署個人策略獨立分頁（`apps/user_app/lib/personal_strategy.dart`，自 `f08a1b72` 起預設僅限 Admin Email 可見）、S/A/B/C 觀察池管理（`final_watchlist.dart`）與 OmniAgent Gateway（`gemini-3.5-flash-lite`）背景 Worker；草稿保存收據見 [personal-strategy-draft-gateway-2026-11-02.md](archive/personal-strategy-draft-gateway-2026-11-02.md)。
+- **未驗證與限制保留**：實際點選「產出個人策略並生效」與四時段報告（盤前／盤中／盤後／週六）端到端生成、以及付費版 API Key / 模型切換均未執行（`NOT_VERIFIED`）；背景 Worker 不支援 Google Search / grounding，且 snapshot 仍讀舊 `private.specialist_product`（尚未整合 2026-11-23 `StockInsightV2`）。
+- **重啟條件**：日後若使用者決定重啟個人策略與四時段報告實機驗收，再將 `PS-UAT` 移回 [`todo.md`](todo.md)。
 
 
 <a id="future-stages"></a>

@@ -219,11 +219,11 @@
 詳細證據與限制見 [Operations](spec/operations-and-testing.md)。本項不重開已由使用者確認完成的七檔行情 UAT。
 
 
-## P1｜個人策略、S/A/B/C與四時段報告｜部署已上線／待使用者操作驗收（2026-10-31）
+## P1｜個人策略、S/A/B/C與四時段報告｜工程已部署／PS-UAT 暫緩移出 Active TODO（2026-12-07）
 
 本工項已完成定向測試、071 migration、GHCR 映像發布、0% 候選驗證與 100% 流量正式切換。目前 API 正式環境變數已啟用 `PERSONAL_STRATEGY_ENABLED=true`、`PERSONAL_RESEARCH_API_APPROVED=true`、`PERSONAL_RESEARCH_FLASH_MODELS=gemini-3.5-flash-lite`（策略 Worker 依使用者更正走 OmniAgent gateway 固定 Lite 路由）。
 
-最新修復（2026-11-02）：參數草稿保存／跨分頁重開讀回與 OmniAgent gateway 接線已發布，source `5fdcdd92`、revision `janus-api-00650-koz`；[保存與 gateway 收據](archive/personal-strategy-draft-gateway-2026-11-02.md)、[前輪表單收據](archive/personal-strategy-settings-2026-11-02.md)。已結案工程移至收據；下方 **PS-UAT** 仍保留真實生成／四報告驗收，不以無模型連通通過取代。
+最新修復（2026-11-02）：參數草稿保存／跨分頁重開讀回與 OmniAgent gateway 接線已發布，source `5fdcdd92`、revision `janus-api-00650-koz`；[保存與 gateway 收據](archive/personal-strategy-draft-gateway-2026-11-02.md)、[前輪表單收據](archive/personal-strategy-settings-2026-11-02.md)。已結案工程移至收據；原 **PS-UAT**（真實生成／四報告驗收）依使用者 2026-12-07 指示暫緩移至 [Parking Lot](parking-lot.md#ps-uat-deferred-2026-12-07)（`DEFERRED_BY_OWNER` / `NOT_VERIFIED`），不以無模型連通通過取代。
 
 - [x] PS-DOC：需求、三學派來源／適配、TradingAgents有限借鑑、AI實作與驗收指示。
 - [x] PS-01-IMPL：PG策略版本／週額度、五選項、風險預覽、背景生成、私人原文種子與匯出程式。
@@ -239,9 +239,9 @@
   - 0% Candidate 部署：[#41209182824](https://github.com/tommylin15/janus-omniforge/actions/runs/41209182824) PASS，帶入環境變數設定。
   - Auth Boundary 檢驗：[#41209343742](https://github.com/tommylin15/janus-omniforge/actions/runs/41209343742) PASS，OAuth/私密 API 阻絕/Build ID 驗證通過。
   - 100% API Promotion：[#41209428593](https://github.com/tommylin15/janus-omniforge/actions/runs/41209428593) PASS，已切換至正式環境，先前回復版本安全保留。
-- [ ] PS-UAT：由使用者於前端正式網頁（/app/）實機登入驗收個人策略頁、S/A/B/C 分類、四時段報告生成功能。等完全上線確認後，再依指示切換付費版 API key 與模型。
+- **PS-UAT（2026-12-07 依使用者指示暫緩移出 Active TODO；狀態：`DEFERRED_BY_OWNER` / `NOT_VERIFIED`）**：已移入 [Parking Lot](parking-lot.md#ps-uat-deferred-2026-12-07)。前端個人策略頁、S/A/B/C 分類與四時段報告實機生成驗收未執行，不冒充 PASS；既有已上線程式與草稿保存收據保留，待日後使用者明確重啟時再移回。
 
-下一入口：**PS-UAT**，由使用者進行正式頁面操作驗收。PS-VERIFY／PS-DEPLOY 收據如上；完整日線策略訊號、種子未解析規則與 Google 搜尋呈現／型號相容性限制詳 WI，不假稱已驗證。
+目前 Active TODO 已無此項待辦；**PS-UAT** 已暫緩移入 [Parking Lot](parking-lot.md#ps-uat-deferred-2026-12-07)（`DEFERRED_BY_OWNER / NOT_VERIFIED`）。PS-VERIFY／PS-DEPLOY 收據如上；完整日線策略訊號、種子未解析規則與 Google 搜尋呈現／型號相容性限制詳 WI，不假稱已驗證。
 
 ## P0｜Owner 七檔持股行情與損益｜使用者完整 UAT CLOSED／PASS（2026-10-30）
 
