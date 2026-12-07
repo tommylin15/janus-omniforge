@@ -1,7 +1,13 @@
 name: Ops Dev Readback (L150 Kbar, L189 ETF Sync, L39 Gemini Bundle Metadata)
 
 on:
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: diagnose-l189-l39 or full-readback
+        required: false
+        default: 'diagnose-l189-l39'
+        type: string
 
 permissions:
   contents: read
@@ -25,6 +31,7 @@ jobs:
       - uses: google-github-actions/setup-gcloud@v2
 
       - name: L189 Cloud Logging natural ETF sync readback
+        if: inputs.mode == 'full-readback'
         run: |
           python3 - <<'PY'
           import json
@@ -71,10 +78,12 @@ jobs:
           PY
 
       - name: L150 + L189 Read-Only PostgreSQL readback
+        if: inputs.mode == 'full-readback'
         run: |
           python3 scripts/gcp/ops_readback_l150_l189.py --output /tmp/db-readback.json
 
       - name: L39 gemini-key-bundle and janus-intelligence-mart metadata (no secret values)
+        if: inputs.mode == 'full-readback'
         run: |
           python3 - <<'PY'
           import json
@@ -211,7 +220,7 @@ jobs:
           PY
 
       - name: Emit L150 + L189 DB readback notices
-        if: always()
+        if: always() && inputs.mode == 'full-readback'
         run: |
           python3 - <<'PY'
           import json
@@ -231,7 +240,7 @@ jobs:
           PY
 
       - name: Emit L189 Logs + L39 Metadata notices
-        if: always()
+        if: always() && inputs.mode == 'full-readback'
         run: |
           python3 - <<'PY'
           import json
@@ -254,7 +263,7 @@ jobs:
           PY
 
       - name: Combine readback JSON
-        if: always()
+        if: always() && inputs.mode == 'full-readback'
         run: |
           python3 - <<'PY'
           import json
@@ -277,10 +286,46 @@ jobs:
           )
           PY
 
+      - name: Run Stage B1 read-only diagnostic (L189 + L39)
+        if: inputs.mode != 'full-readback'
+        run: |
+          python3 scripts/gcp/ops_diagnose_l189_l39.py --output /tmp/diag-l189-l39.json
+
+      - name: Emit Stage B1 diagnostic notices
+        if: always() && inputs.mode != 'full-readback'
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          def emit_chunks(prefix, obj):
+              text = json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
+              size = 3000
+              parts = [text[i:i+size] for i in range(0, max(1, len(text)), size)]
+              total = min(len(parts), 12)
+              for idx, part in enumerate(parts[:12], 1):
+                  print(f"::notice title={prefix}-{idx}of{total}::{part}")
+
+          diag_path = Path("/tmp/diag-l189-l39.json")
+          data = json.loads(diag_path.read_text(encoding="utf-8")) if diag_path.exists() else {"missing": True}
+          emit_chunks("diag-jobs", {
+              "jobs": data.get("jobs"),
+              "recent_ingestion_executions": data.get("recent_ingestion_executions"),
+          })
+          emit_chunks("diag-l189", data.get("l189_diag", {"missing": True}))
+          l39_payload = data.get("l39_diag", {"missing": True})
+          if data.get("fatal_error"):
+              l39_payload = {"fatal_error": data["fatal_error"], "l39_diag": l39_payload}
+          emit_chunks("diag-l39", l39_payload)
+          PY
+
       - name: Upload ops readback artifact
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: ops-dev-readback-l150-l189-l39
-          path: /tmp/ops-readback.json
+          path: |
+            /tmp/diag-l189-l39.json
+            /tmp/ops-readback.json
+          if-no-files-found: ignore
           retention-days: 7
