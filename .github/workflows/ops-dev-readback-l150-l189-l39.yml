@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: diagnose-l189-l39, probe-tpex-etf, jobs-baseline, controlled-etf-sync, or full-readback
+        description: diagnose-l189-l39, probe-tpex-etf, jobs-baseline, controlled-etf-sync, probe-daily-failure, or full-readback
         required: false
         default: 'diagnose-l189-l39'
         type: string
@@ -391,6 +391,75 @@ jobs:
               print(f"::notice title=etf-sync-{idx}of{len(parts)}::{part}")
           PY
 
+      - name: Run Stage D1 read-only daily failure probe
+        if: inputs.mode == 'probe-daily-failure'
+        run: |
+          python3 scripts/gcp/ops_diagnose_l189_l39.py --mode probe-daily-failure --output /tmp/probe-daily-failure.json
+
+      - name: Emit Stage D1 DB and logs notices
+        if: always() && inputs.mode == 'probe-daily-failure'
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          def emit_chunks(prefix, obj):
+              text = json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
+              size = 3000
+              parts = [text[i:i+size] for i in range(0, max(1, len(text)), size)]
+              for idx, part in enumerate(parts[:10], 1):
+                  print(f"::notice title={prefix}-{idx}of{len(parts)}::{part}")
+
+          p = Path("/tmp/probe-daily-failure.json")
+          data = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {"missing": True}
+          pdf = data.get("probe_daily_failure") if isinstance(data.get("probe_daily_failure"), dict) else {}
+          db_payload = pdf.get("db", {"missing": True})
+          if data.get("fatal_error"):
+              db_payload = {"fatal_error": data["fatal_error"], "db": db_payload}
+          emit_chunks("daily-db", db_payload)
+          emit_chunks("daily-logs", data.get("recent_logs", {"missing": True}))
+          PY
+
+      - name: Emit Stage D1 stock supplement notices
+        if: always() && inputs.mode == 'probe-daily-failure'
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          def emit_chunks(prefix, obj):
+              text = json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
+              size = 3000
+              parts = [text[i:i+size] for i in range(0, max(1, len(text)), size)]
+              for idx, part in enumerate(parts[:10], 1):
+                  print(f"::notice title={prefix}-{idx}of{len(parts)}::{part}")
+
+          p = Path("/tmp/probe-daily-failure.json")
+          data = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {"missing": True}
+          pdf = data.get("probe_daily_failure") if isinstance(data.get("probe_daily_failure"), dict) else {}
+          emit_chunks("daily-supp", pdf.get("stock_supplement", {"missing": True}))
+          PY
+
+      - name: Emit Stage D1 adapter probe notices
+        if: always() && inputs.mode == 'probe-daily-failure'
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          def emit_chunks(prefix, obj):
+              text = json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
+              size = 3000
+              parts = [text[i:i+size] for i in range(0, max(1, len(text)), size)]
+              for idx, part in enumerate(parts[:10], 1):
+                  print(f"::notice title={prefix}-{idx}of{len(parts)}::{part}")
+
+          p = Path("/tmp/probe-daily-failure.json")
+          data = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {"missing": True}
+          pdf = data.get("probe_daily_failure") if isinstance(data.get("probe_daily_failure"), dict) else {}
+          emit_chunks("daily-adapters", pdf.get("adapter_probes", {"missing": True}))
+          PY
+
       - name: Upload ops readback artifact
         if: always()
         uses: actions/upload-artifact@v4
@@ -401,6 +470,7 @@ jobs:
             /tmp/probe-tpex-etf.json
             /tmp/jobs-baseline.json
             /tmp/etf-sync.json
+            /tmp/probe-daily-failure.json
             /tmp/ops-readback.json
           if-no-files-found: ignore
           retention-days: 7
