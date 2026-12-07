@@ -38,13 +38,13 @@
 - [x] **第二波外部 API 授權與覆蓋率評估（`PLAN-06` / `AI-REF §7` 評估定案）**：已完成 [external-api-phase2-evaluation.md](spec/external-api-phase2-evaluation.md)。結論：個股線不採用 `FinBridge`、`MarketAux`、`Newsflash`（維持 `blocked_rights` / `not_covered`），`OpenFIGI` 列免付費備援（TWSE/TPEx 共用 `exchCode: "TT"`，本機 VM 直連逾時 `NOT_VERIFIED`）；總經看板推薦 `Currency-api`（實測 `HTTP 200` 含 `TWD`）與 `FRED`（免費 Key 120 req/min），不採用 `Frankfurter`（實測不含 `TWD`）與 `Econdb`（實測 `401`）。
 - [ ] **後續選配｜Gemini Hydrogen 實機批次接線、Dev 實庫降級驗證 PASS；真實 `GEMINI_API_KEY` Token 實測收據待驗（`NOT_VERIFIED`）**：已完成 `GeminiInsightCaller`（`packages/ai_insight_engine.py`）、`MART_OPERATION=ai-insight-v2` 批次管線（`jobs/intelligence-mart/intelligence_mart/ai_insight_batch.py`）、Dev PostgreSQL Migration `082_ai_insight_v2_mart_access`（Run [#46217294478](https://github.com/tommylin15/janus-omniforge/actions/runs/46217294478) PASS）及手動流程 `.github/workflows/ai-insight-v2-dev.yml`；固定來源 SHA `603b7ec1d8695d8ca206d62d0211ed90d6daad4e` 已完成 Full Release [#46226496304](https://github.com/tommylin15/janus-omniforge/actions/runs/46226496304) → 0% Candidate [#46226891638](https://github.com/tommylin15/janus-omniforge/actions/runs/46226891638) → Auth Boundary [#46227003454](https://github.com/tommylin15/janus-omniforge/actions/runs/46227003454) → 四支盤後 Jobs Rollout [#46227097061](https://github.com/tommylin15/janus-omniforge/actions/runs/46227097061) PASS。實機觸發 `ai-insight-v2-dev.yml`（Run [#46228668549](https://github.com/tommylin15/janus-omniforge/actions/runs/46228668549)，`symbols=""` 走 `control.ai_insight_v2_target_symbols()` 去識別聯集）成功完成並寫入 `control.stock_insight_v2_snapshots`（`exec=janus-intelligence-mart-9xx6m`、`symbols_processed=3`、`2317.TW`/`2330.TW`/`2882.TW` 全數 `source_status=available`、`review_status=OK`、`mode=deterministic_fallback`、`duration_ms=1536`）。因 Dev `janus-intelligence-mart` 尚未綁定 `GEMINI_API_KEY`（`gemini_configured: false`、`llm_calls: 0`、`total_tokens: 0`），待於 GCP Secret Manager / Cloud Run Job 綁定 `GEMINI_API_KEY` 並確認 `JANUS_LLM_MODEL` 後重跑 `ai-insight-v2-dev.yml` 即可取得真實 Token 費用收據。
 
-## 2026-11-11｜新用戶零資料首次使用｜工程／Dev Live PASS；新 Google 帳號真人 UAT 待驗
+## 2026-11-11｜新用戶零資料首次使用｜工程／Dev Live PASS；Owner UAT 已回報完成（2026-12-07）
 
 - [x] **根因及修復**：交易新增時 Flutter Autocomplete 空查詢原本直接回傳空選單，後端 `/api/v1/me/journal/instruments?q=` 亦拒絕空字串；現在可先顯示最多 20 筆有效 TWSE／TPEx 共同股票名冊，再依名稱／代號縮小搜尋，查詢失敗明確顯示，不需先有持股、關注或交易。持股總資產卡增加「設定現金／調整現金」及空持股「新增第一筆交易」入口；現金讀取最新 `cash_version` 後以 Owner/CAS/Idempotency 寫入，首次版本 0 合法，沒有預填假餘額。Flutter 新戶回歸發現並修正現金視窗 `TextEditingController` 過早 dispose 的真實問題。
 - [x] **回歸／完整 Release**：Flutter 零現金首次儲存、空持股入口、第一筆股票選取情境與既有全量 analyze／widget／Web build、Python 全量測試 PASS；四元件不可變 GHCR image／匿名 digest 讀回 [#43047426258](https://github.com/tommylin15/janus-omniforge/actions/runs/43047426258) PASS。固定現役 source **`aaef41171804a4f51d80608e282cc04982c0c0de`**。此前 #43030521831／#43030521663 的舊測試契約失敗、#43043579043 真實 Dialog 控制器失效、#43045533033 舊 skopeo 契約失敗、#43046264622 readback Job 漏 checkout 均保留失敗紀錄；完成修正與整套 Release 重驗後始確認 PASS。CI 的 Ubuntu Pillow／skopeo apt DNS 依賴改由已提交品牌資產檢查／公開 OCI digest 驗證，保留來源 SHA 與標籤核對。
 - [x] **Dev API-only 100% 與獨立 Live**：0% Candidate [#43048394140](https://github.com/tommylin15/janus-omniforge/actions/runs/43048394140) PASS → OAuth／Owner／Admin／MCP 負向權限與公開行情 parity [#43048751516](https://github.com/tommylin15/janus-omniforge/actions/runs/43048751516) PASS → 既有 Dev API 可逆 100% [#43048993502](https://github.com/tommylin15/janus-omniforge/actions/runs/43048993502) PASS → 獨立唯讀 Live [#43049349108](https://github.com/tommylin15/janus-omniforge/actions/runs/43049349108) `API_LIVE_READBACK_PASS`。現役單一 100% Ready、`/app/build-id.txt` 與固定 source 一致、GHCR digest、公開市場行情及未登入 Owner fence 均有真實收據；前版 `0fab0e9c43fe59a18e1f39cf02112959c7e61ab3` 保留 rollback；不改 Jobs／Scheduler／PG／IAM／Owner 帳本或新增付費資源。
 - **新帳號其餘功能盤點（靜態實作與既有測試，非真人 UAT）**：Google OIDC `resolve_user` 首次自動建立 owner-scoped `private.users`；關注股空清單新增，持股／交易／股利預覽與入帳依 Owner 控制；投資風險屬性和券商費率支援 version 0；筆記、個股詳情、個人策略、零持股紀錄／報表需保留真實空態及缺值，不可造假已實現損益。上述其餘首次儲存／顯示 **尚無真正全新 Google 帳號端到端正向收據**。
-- [ ] **唯一剩餘 Owner 真人 UAT**：以真正沒有交易／關注／現金的新 Google 帳號登入 [Dev Live App](https://janus-api-2oo7qbkd5q-uc.a.run.app/app/)，確認股票下拉與 2330 名稱搜尋、首筆交易試算／確認儲存、首次現金設定／再次調整與讀回、關注新增、投資設定與空報表。沒有本人 Google OAuth 登入／實際私有資料寫入讀回憑證前，狀態維持 `NEW_ACCOUNT_AUTHENTICATED_UAT=NOT_VERIFIED`；**工程發布與公開 Live 判定 `PASS`，不等於新帳號全功能人工驗收已完成**。
+- [x] **Owner 真人 UAT 已回報完成（2026-12-07）**：使用者於 2026-12-07 明確回覆「1.新用戶零資料首次使用 ,驗收OK」，據此記為 **USER_REPORTED_PASS** 結案。**邊界聲明**：未附獨立新帳號 Google OAuth 寫入／讀回機器收據或畫面截圖，該等細部機器證據仍為 `UNKNOWN`，不將口頭驗收延伸為自動化機器讀回證明。
 
 ## 2026-11-11｜已實現損益「待更新」與紀錄頁延遲（工程／Dev 100%／獨立 Live PASS；Owner 本人驗收完成）
 
@@ -62,62 +62,62 @@
 - [x] **2026-11-11 Owner 手機 UAT（使用者回報）**：使用者在前輪要求於 Dev App 檢查「今日 3231」與「關注 5876」後回覆「完成」，據此記錄兩張圖的本人操作驗收完成；既有 CI／100% API 發布／公開行情 Live 證據獨立保存。**沒有單獨的每分鐘 PG Kbar row count、回補前後筆數、全 270 分鐘覆蓋率或兩輪刷新逐筆紀錄**，仍為 UNKNOWN，不將主觀 UAT 擴大成全面資料涵蓋證明。
 
 
-## 2026-11-10｜今日盤中分鐘缺口與長期大盤摘要（工程／Dev 100%／獨立 Live PASS；Owner UAT 待驗）
+## 2026-11-10｜今日盤中分鐘缺口與長期大盤摘要（工程／Dev 100%／獨立 Live PASS；Owner UAT 已回報完成（2026-12-07））
 
 - [x] **CODE／UI**：Kbar 回補資格改為真實分鐘時間槽，檢查盤初／內部／末段缺口，不再僅看85%總量；保留PG 30分鐘冷卻、每檔每日3次與60秒行情不抓歷史Kbar。Flutter新增「重查缺口」（前端5分鐘防連按）；長期首屏加入最新正式收盤、比較日漲跌點數／百分比、融資與法人日期摘要，內嵌長明細表改成按需底層明細，重試失敗來源可按「更新資料」，無本人追蹤改顯示狀態而非整塊消失。沒有新資源／migration／行情來源／Jobs／Scheduler／IAM／Owner 資料變更。
 - [x] **全量 CI／不可變 Release**：Python 2,179 PASS、Flutter analyze／tests／Web build及四 GHCR digest [#42794861330](https://github.com/tommylin15/janus-omniforge/actions/runs/42794861330) PASS，固定原始碼 `ac9e0309302248eabcc8d7a6553d479cacf2f828`。第一次 Release [#42793337045](https://github.com/tommylin15/janus-omniforge/actions/runs/42793337045) 因舊 mock 仍使用總量 query 而 FAIL，已修正並以新版全量驗收通過；歷史FAIL不塗改。
 - [x] **既有 Dev 100% 切流**：0% Candidate [#42795775968](https://github.com/tommylin15/janus-omniforge/actions/runs/42795775968) PASS → OAuth／Owner／Admin／MCP／市場報價 parity [#42796075164](https://github.com/tommylin15/janus-omniforge/actions/runs/42796075164) PASS → 可回復 API-only 100% [#42796276597](https://github.com/tommylin15/janus-omniforge/actions/runs/42796276597) PASS，原現役 `6a61ca534bb19b6298e4a62bc22f700f4bd525c2` 留作 rollback。
 - [x] **獨立 Live 讀回**：[ #42796710267 ](https://github.com/tommylin15/janus-omniforge/actions/runs/42796710267) `API_LIVE_READBACK_PASS`；單一 active 100% Ready、build-id 精確等於上述 SHA、不可變 digest、公開行情 HTTP 200、匿名 Owner／Admin 拒絕、GCP mutation 0。加權指數正式歷史 30 期；官方融資 10 期（截至2026-11-09）、法人3類（資料日2026-11-10）、兩者 available；完整缺失或需重查的分鐘不假補，User App 已正式切流。
-- [ ] **Owner 手機視覺／真盤中正向 UAT**：在 [Dev App](https://janus-api-2oo7qbkd5q-uc.a.run.app/app/) 登入，確認長期圖原灰色大空間已消失、收盤摘要／明細／融資／法人可見；下次盤中以2327與TAIEX檢查重查前後實際 Kbar 缺口，未取得仍合法斷線。沒有本次真人登入與逐分鐘PG讀回證據，不把此項寫成PASS。**工程發布與公共 Runtime驗收已結案，Owner UAT為唯一剩餘使用者操作驗收。**
+- [x] **Owner 手機視覺／真盤中正向 UAT（2026-12-07 使用者回報 PASS）**：使用者於 2026-12-07 明確回覆「3.今日頁盤中即時行情、Shioaji Singleflight 與雙 Tab 表現 ,驗收OK」，記為 **USER_REPORTED_PASS** 結案。**邊界聲明**：未附逐分鐘 PG Kbar 筆數對照機器讀回或畫面截圖，獨立逐分鐘 PG row count 仍為 `UNKNOWN`。
 
-## 2026-11-10｜持股四欄對齊避免重疊（依手機截圖；Dev 工程與 Runtime PASS）
+## 2026-11-10｜持股四欄對齊避免重疊（依手機截圖；Dev 工程、Runtime 與 Owner UAT PASS（2026-12-07））
 
 - [x] **UI／測試**：手機持股四欄「股票／現價／當日損益／總損益」沿用 25:23:25:27 同比例；表頭、主數字和副資訊改為共用橫列對齊，內容欄左右各保留 3px，成本與每股當日增減（%）不再視覺貼合。名稱 16.5px、現價 19px、股數 12px、成本 11.5px、當日增減 12px；長數字在各欄自行等比縮放，維持紅漲綠跌及現有財務數字，未改 API、Owner 或計算。Flutter 全量分析、widgets、Web build [#42757584970](https://github.com/tommylin15/janus-omniforge/actions/runs/42757584970) PASS，含 390px 密集大額與 320px 放大字體、相鄰欄間距幾何測試。
 - [x] **Release 與 Dev Runtime**：固定四 GHCR Release [#42757920981](https://github.com/tommylin15/janus-omniforge/actions/runs/42757920981) PASS（真實來源 `6a61ca534bb19b6298e4a62bc22f700f4bd525c2`）；Dev 0% Candidate [#42759310235](https://github.com/tommylin15/janus-omniforge/actions/runs/42759310235) PASS → OAuth／Owner／Admin／MCP 與公開行情 parity [#42759529462](https://github.com/tommylin15/janus-omniforge/actions/runs/42759529462) PASS → 可回復 API-only 100% [#42780637407](https://github.com/tommylin15/janus-omniforge/actions/runs/42780637407) PASS → 獨立唯讀 runtime [#42780879663](https://github.com/tommylin15/janus-omniforge/actions/runs/42780879663) `API_LIVE_READBACK_PASS`：現役 100%、build-id 精確相等、公開行情 200 且非空、匿名 Owner 拒絕、`gcp_mutations=0`。前版 `d7df1aa4f21427d99b0fb024c5cb502e381fb118` 保留回復；未更動 Jobs／Scheduler／PG／IAM／Owner 資料。
-- [ ] **Owner 本人手機目視**：登入 [Dev App](https://janus-api-2oo7qbkd5q-uc.a.run.app/app/) 確認成本及當日增減不再擠在一起、長金額和股數無裁切；無真人登入視覺收據，維持 NOT_VERIFIED。工程與獨立 Runtime 結案不等待新手機截圖。
+- [x] **Owner 本人手機目視（2026-12-07 使用者回報 PASS）**：使用者於 2026-12-07 明確回覆「4.手機 UI 字級與持股四欄視覺排版  ,驗收OK」，記為 **USER_REPORTED_PASS** 結案（未附新手機截圖，截圖留存為 `UNKNOWN`）。
 
 
-## 2026-11-10｜首頁大盤漲跌摘要＋持股當日增減數無符號（Dev 已發布）
+## 2026-11-10｜首頁大盤漲跌摘要＋持股當日增減數無符號（Dev 已發布；Owner UAT PASS（2026-12-07））
 
 - [x] **CODE／UI**：今日大盤摘要可直接看 TAIEX 指數、同日漲跌點數及百分比；同筆報價前收、報價時間／狀態或具日期來源的前一正式 Core 收盤才可計算，缺值不可造漲跌。持股總損益百分比移除尾隨「參考」；當日損益 18px 金額下方改為 **13px 每股當日漲跌數（幅度%）**，例如 `1.50（1.25%）`，兩個量均不出現 `+`/`−`、只以台股紅漲綠跌、平盤中性色區分。持股四欄改頂端對齊，保留非即時 Tooltip 及原損益計算。詳見 [UI 契約](ui/user-app.md)。
 - [x] **Flutter 全量測試／正式 Release**：Flutter analyze、widget tests（上漲／下跌顏色、同排、缺值、大盤可信前收、漲跌點數與百分比）及 Web build [#42754292599](https://github.com/tommylin15/janus-omniforge/actions/runs/42754292599) PASS；selective CI [#42754292310](https://github.com/tommylin15/janus-omniforge/actions/runs/42754292310) PASS；Python＋Flutter＋四 GHCR 固定映像／digest [#42754592473](https://github.com/tommylin15/janus-omniforge/actions/runs/42754592473) PASS，實際不可變 Release source SHA `d7df1aa4f21427d99b0fb024c5cb502e381fb118`。
 - [x] **Dev 切流與 Live 收據**：0% 候選 [#42755286361](https://github.com/tommylin15/janus-omniforge/actions/runs/42755286361) PASS → OAuth／Owner／Admin／MCP 及公開行情 parity [#42755482662](https://github.com/tommylin15/janus-omniforge/actions/runs/42755482662) PASS → API-only 可回復 100% [#42755637698](https://github.com/tommylin15/janus-omniforge/actions/runs/42755637698) PASS → 獨立唯讀 [#42755780823](https://github.com/tommylin15/janus-omniforge/actions/runs/42755780823) `API_LIVE_READBACK_PASS`：現役 100%、`/app/build-id.txt` 對應固定 SHA、公開行情 HTTP 200 且非空、匿名 Owner 拒絕、`gcp_mutations=0`。舊版本 `219b6a1e85c5d5ee5b57a53d57a42b0b25f2198c` 保留 rollback，無批次／Scheduler／PG／IAM／Owner 寫入。
-- [ ] **Owner 手機視覺 UAT**：本人登入 [Janus Dev App](https://janus-api-2oo7qbkd5q-uc.a.run.app/app/) 目視大盤點數／百分比是否首屏可讀、持股負向 `1.50（1.25%）` 是否綠色且無負號、正向紅色是否清楚；無本人登入視覺證據，仍為 NOT_VERIFIED。
+- [x] **Owner 手機視覺 UAT（2026-12-07 使用者回報 PASS）**：使用者於 2026-12-07 明確回覆「4.手機 UI 字級與持股四欄視覺排版  ,驗收OK」，記為 **USER_REPORTED_PASS** 結案（未附實機截圖，視覺截圖留存為 `UNKNOWN`）。
 
 
-## 2026-11-10｜持股股數／損益字級、首頁分鐘圖柔和與資訊上移（已發布，Owner 手機 UAT 待驗）
+## 2026-11-10｜持股股數／損益字級、首頁分鐘圖柔和與資訊上移（已發布，Owner 手機 UAT 已回報完成（2026-12-07））
 
 - [x] **UI/CODE／SPEC**：持股清單股票欄取消重複代號、僅顯示完整股數，長股數在欄內等比縮放；當日／總損益金額與百分比 Text 同 18px 並保留紅綠色、四欄同排。今日與關注共用分鐘圖線寬 2.7→1.7px、只對真實連續分鐘段增加淡底與細輔助線；最新／觀測最高／觀測最低價、時間及幅度移到圖上方，支援點擊／滑動選擇、短暫真實新分鐘點強調；資料缺口與量能來源仍如實呈現，冗長技術說明預設收合；沒有更改 Shioaji/行情輪詢。已更新 [UI 契約](ui/user-app.md)。
 - [x] **Flutter 測試與 Release**：長股數 FittedBox viewport test 修正初版測錯 intrinsic Text width 的斷言；新增 390px／長股數／損益同字級／圖上方三項數字與資料說明收合等 widget tests。Flutter 全量分析、測試、Web build [#42749454063](https://github.com/tommylin15/janus-omniforge/actions/runs/42749454063) PASS；固定 Python＋Flutter＋四 GHCR 映像＋digest [#42749743428](https://github.com/tommylin15/janus-omniforge/actions/runs/42749743428) PASS。發布實際 head SHA `219b6a1e85c5d5ee5b57a53d57a42b0b25f2198c`。
 - [x] **Dev 0% → Auth/行情 → 100% → 獨立 Runtime PASS**：0% Candidate [#42750587323](https://github.com/tommylin15/janus-omniforge/actions/runs/42750587323) PASS，權限與行情 parity [#42750805643](https://github.com/tommylin15/janus-omniforge/actions/runs/42750805643) PASS，API-only 100% [#42750939949](https://github.com/tommylin15/janus-omniforge/actions/runs/42750939949) PASS，獨立唯讀 [#42751111497](https://github.com/tommylin15/janus-omniforge/actions/runs/42751111497) API_LIVE_READBACK_PASS：現役 100%、build-id 精確對應固定 SHA、公開行情 200、未登入 Owner 受拒、gcp_mutations=0；保留舊版 `dcfaed5d5912172223f9f334ea1fede7deb5a125` rollback。第 1 次 Candidate [#42750456512](https://github.com/tommylin15/janus-omniforge/actions/runs/42750456512) 因誤用文件 commit SHA 而被安全 gate 阻擋、未切流，已修正至真實 Release head SHA 並完整重驗，並未放寬 gate。
-- [ ] **Owner 手機視覺 UAT**：本人登入 [Dev App](https://janus-api-2oo7qbkd5q-uc.a.run.app/app/) 確認股數完整、不顯示代號、損益金額與百分比易讀、今日走勢較細且高低最新資訊免下捲查找、觀測缺口不被假線補齊。此項未有真人畫面證據，不宣稱已驗收。
+- [x] **Owner 手機視覺 UAT（2026-12-07 使用者回報 PASS）**：使用者於 2026-12-07 明確回覆「3.今日頁盤中即時行情、Shioaji Singleflight 與雙 Tab 表現 ,驗收OK」與「4.手機 UI 字級與持股四欄視覺排版  ,驗收OK」，記為 **USER_REPORTED_PASS** 結案（未附實機截圖，畫面證據留存為 `UNKNOWN`）。
 - **不在本次範圍**：不改 Jobs／Scheduler／PG／IAM／Owner 帳本／模型數字／報價來源或增加付費 GCP。
 
 
-## 2026-11-10｜持股清單改回同排四欄（本輪優先）
+## 2026-11-10｜持股清單改回同排四欄（本輪優先；Owner 手機 UAT PASS（2026-12-07））
 
 - [x] **UI/CODE**：覆蓋前版上下分層卡，每檔改為「股票｜現價｜當日損益｜總損益」同一橫列；主要數字 17–20px，股數／成本／報酬率留在各欄的小字下方，保留原始精確值、漲跌停柔和底色、缺值與點入個股；不新增橫向捲動。已寫入 Flutter main，主程式 [70ea247](https://github.com/tommylin15/janus-omniforge/commit/70ea2475002078485629a3faa000f0e727555511)。
 - [x] **全量 CI／Release**：390px 同排幾何與 320px 放大字體 regression test，Flutter 靜態分析／test／Web build [#42741643378](https://github.com/tommylin15/janus-omniforge/actions/runs/42741643378) PASS；固定來源 `dcfaed5d5912172223f9f334ea1fede7deb5a125`，Python／Flutter／四個 GHCR digest [Release #42741975318](https://github.com/tommylin15/janus-omniforge/actions/runs/42741975318) 全 PASS。
 - [x] **Dev 100% 切流與獨立 Live PASS**：固定 0% Candidate [#42744305103](https://github.com/tommylin15/janus-omniforge/actions/runs/42744305103) → OAuth／Owner／Admin／MCP／公開盤中行情 parity [#42744533202](https://github.com/tommylin15/janus-omniforge/actions/runs/42744533202) → 可回復 API-only 100% [#42744710766](https://github.com/tommylin15/janus-omniforge/actions/runs/42744710766) → 獨立唯讀 Runtime [#42744905355](https://github.com/tommylin15/janus-omniforge/actions/runs/42744905355) 全 PASS。現役單一 100% Ready、GHCR immutable digest／build-id 對應 `dcfaed5d5912172223f9f334ea1fede7deb5a125`，公開股價 200、未登入 Owner 隔離、GCP/Owner mutation=0。保留前版 `2b7e50d83cd3cb6d9f5d4f12fdc0d7b0e64a1547` 回復入口；Jobs、Scheduler、DB、IAM 未變。**工程切流與獨立線上驗收完成**。
-- [ ] **Owner 手機驗收**：新版本 Dev 上線後確認單檔四欄同排及較大字級無數字遺漏或不必要斷行；保持正常垂直捲動。
+- [x] **Owner 手機驗收（2026-12-07 使用者回報 PASS）**：使用者於 2026-12-07 明確回覆「4.手機 UI 字級與持股四欄視覺排版  ,驗收OK」，記為 **USER_REPORTED_PASS** 結案（未附實機截圖，畫面證據留存為 `UNKNOWN`）。
 
 
-## 2026-11-10｜手機大字級與單檔資訊聚焦（已發布，待 Owner 畫面 UAT）
+## 2026-11-10｜手機大字級與單檔資訊聚焦（已發布，Owner 畫面 UAT 已回報完成（2026-12-07））
 
 - [x] **CODE／SPEC**：今日單一含 ETF 選股器、次要大盤圖按需、分鐘與買賣五檔共用切換區；關注圖表優先／管理下沉；持股大字卡（後續已由本頁上方 2026-11-10 同排四欄新版覆蓋）。**正常捲動保留**，僅改善資訊優先級，詳細見 [User UI](ui/user-app.md)。
 - [x] **Flutter 全量與固定 Release**：[Flutter #42738741651](https://github.com/tommylin15/janus-omniforge/actions/runs/42738741651) PASS；固定 2b7e50d83cd3cb6d9f5d4f12fdc0d7b0e64a1547 的四映像 [GHCR #42738969612](https://github.com/tommylin15/janus-omniforge/actions/runs/42738969612) PASS。
 - [x] **Dev Candidate → Auth/行情 → API-only 100% → 唯讀 Live**：[0% #42739680653](https://github.com/tommylin15/janus-omniforge/actions/runs/42739680653)、[Boundary #42739933792](https://github.com/tommylin15/janus-omniforge/actions/runs/42739933792) attempt 2、[Promote #42740369550](https://github.com/tommylin15/janus-omniforge/actions/runs/42740369550)、[Readback #42740540025](https://github.com/tommylin15/janus-omniforge/actions/runs/42740540025) 全 PASS；未更動 Jobs／Scheduler／PG／Owner 資料。
-- [ ] **唯一待驗 Owner 手機視覺 UAT**：登入 Dev App 驗證字級、390px 寬及系統放大字體、今日單檔選擇／ETF／走勢五檔切換、關注詳細資訊下移、持股資訊大字且仍可正常上下捲動。未實機確認前不宣稱 Owner UAT PASS。
+- [x] **Owner 手機視覺 UAT（2026-12-07 使用者回報 PASS）**：使用者於 2026-12-07 明確回覆「4.手機 UI 字級與持股四欄視覺排版  ,驗收OK」，記為 **USER_REPORTED_PASS** 結案（未附實機截圖，畫面證據留存為 `UNKNOWN`）。
 
 
-## P0｜今日首頁兩個 Tab 與自動縮放分時線（2026-11-06）
+## 已結案｜今日首頁兩個 Tab 與自動縮放分時線｜Owner UAT PASS（2026-11-06；2026-12-07 回報結案）
 
 - [x] **UI／CODE**：首頁上方固定「盤中變化／長期觀察」切換。盤中變化只放加權指數即時行情、09:00–13:30 分鐘圖、選股與單張個股分鐘圖、買賣五檔；長期觀察放 5／20／30 日官方收盤指數、融資近兩週、法人官方資金流、本人追蹤與研究狀態。只在進入長期 Tab 讀其 API；切回盤中才恢復原本有界 60 秒行情讀取，不建立另一組 Scheduler／批次。
 - [x] **分鐘圖動態軸**：上下 Y 軸不再以昨天收盤 ±10%／對稱幅度固定，而以當日已觀測價格最高、最低及經驗證的昨收 0% 為範圍，附加小量 padding、最小顯示區間防止放大噪音；X 軸固定 09:00–13:30、缺 K 棒不連假線、紅漲綠跌保留。
 - [x] **券商分鐘量來源 CODE**：僅從 Shioaji simulation-only 的真正 `api.kbars` `Volume` 欄位一路經 Proxy／API／版本化 migration 079 寫入 `control.operational_session_kbars.volume`，來源缺值保留 null。只在真 `shioaji_kbars` minute row 顯示圖下的量能柱，不拿 Quote 採樣數、委買五檔量、總成交量均分來填造。因券商單位未在現役資料契約核定，顯示「券商原始單位」而非假裝成交張數。
 - [x] **CI／Proxy／migration PASS**：Flutter 全量 [#42171993798](https://github.com/tommylin15/janus-omniforge/actions/runs/42171993798)、Shioaji simulation-only Proxy 部署 [#42171459704](https://github.com/tommylin15/janus-omniforge/actions/runs/42171459704)、PG migration 079 Dev 真執行／讀回 [#42171720754](https://github.com/tommylin15/janus-omniforge/actions/runs/42171720754)、完整 Python＋Flutter／4 GHCR digest Release [#42172490074](https://github.com/tommylin15/janus-omniforge/actions/runs/42172490074) 均 PASS，固定 source `1f18915c2a91222d009c65a171fb1c641c44642d`。早期 Release [#42172072665](https://github.com/tommylin15/janus-omniforge/actions/runs/42172072665) 因舊測試斷言 1 FAIL（其餘 2173 PASS），修正後全量重跑 PASS，歷史 FAIL 不改寫。
 - [x] **Dev API/App 發布／現役唯讀讀回 PASS**：0% Candidate [#42173114571](https://github.com/tommylin15/janus-omniforge/actions/runs/42173114571) → Auth／行情 parity [#42173332672](https://github.com/tommylin15/janus-omniforge/actions/runs/42173332672) → API-only 100% Promotion [#42173514753](https://github.com/tommylin15/janus-omniforge/actions/runs/42173514753) → 獨立 Runtime [#42173680941](https://github.com/tommylin15/janus-omniforge/actions/runs/42173680941) 全部 PASS：active 100%、build-id 固定 SHA `1f18915c2a91222d009c65a171fb1c641c44642d`、公開行情 200、Owner 匿名隔離、GCP mutation 0；保留 rollback、不變更 Jobs／Scheduler／IAM／Owner 資料。
-- [ ] **唯一待驗 Owner UAT（不冒充 full success）**：在 Android 真實登入今日頁切換兩 Tab、確認動態 Y 軸（昨收 0% 虛線）、分鐘真量有值時的量柱及缺值呈現。登入本人新介面正向尚無證據；已通過的 V5 五檔與 V6 分鐘回補無需重驗。
+- [x] **Owner UAT 已回報完成（2026-12-07）**：使用者於 2026-12-07 明確回覆「3.今日頁盤中即時行情、Shioaji Singleflight 與雙 Tab 表現 ,驗收OK」，記為 **USER_REPORTED_PASS** 結案（已通過的 V5 五檔與 V6 分鐘回補併同結案；未附實機截圖或機器讀回，仍為 `UNKNOWN`）。
 
 
 ## 已結案｜今日持股／大盤分鐘線缺口修復｜Owner UAT PASS（2026-11-06）
@@ -148,7 +148,7 @@
 - [x] **Dev 0%／OAuth＋行情→100% API-only／正式 Runtime**：[Candidate #41977604689](https://github.com/tommylin15/janus-omniforge/actions/runs/41977604689)、[Boundary #41977858776](https://github.com/tommylin15/janus-omniforge/actions/runs/41977858776)（當日 off-session 2330／TAIEX 正向、未登入 Owner/Admin 拒絕）、[100% Promotion #41978064187](https://github.com/tommylin15/janus-omniforge/actions/runs/41978064187)、[獨立 API build-id／GHCR／Public Runtime #41978285931](https://github.com/tommylin15/janus-omniforge/actions/runs/41978285931) 全部 PASS。沿用 rollback 舊 revision，不改 Jobs、Scheduler、IAM、Owner ledger。
 - [x] **歷史 1 分 K 回補｜Owner 正向操作 PASS（2026-11-06）**：使用者於已上線的既有 Dev Janus App 親自驗收並明確回報「驗收成功，有回補分鐘點」。這是正式 Owner 畫面能顯示歷史分鐘點回補的正向 UAT 收據，修正先前誤以 CI WIF `identity_token:CalledProcessError` 必然阻擋 Runtime 的判斷。受控資料路徑為 `Owner App → Janus API → IAM-private Shioaji Proxy /kbars → Shioaji simulation=True → control.operational_session_kbars`，不擴張 IAM、不新增排程或付費資源；保留 Kbar/即時觀測來源分離、三天保留、每檔 90 分鐘及日三次限額。前次 CI WIF 探針 [#41978756355](https://github.com/tommylin15/janus-omniforge/actions/runs/41978756355)、[#41978937184](https://github.com/tommylin15/janus-omniforge/actions/runs/41978937184) 仍維持歷史 FAIL，不因 Owner UAT 成功改寫。
 - [ ] **獨立 DB 讀回證據（非 Owner 功能結案阻擋）**：尚未取得本次驗收的 symbol/day、`status`、`saved` 數、獨立 Kbar 表的 rows before/after 與來源比例實際收據；Owner 已確認回補可見，但不可推論所有持股、TAIEX 或 270 分鐘皆已完整。後續若需要稽核或回補覆蓋率再做有界唯讀對照，不重啟已驗收的功能工程。
-- [ ] **Owner 行動版其餘交互 UAT｜PARTIAL（分鐘回補已 PASS）**：2026-11-06 使用者已證實歷史分鐘點成功補回，該項不再列待驗。橫向選股／ETF 展收／前後切換、唯一主圖、0% 前收、紅綠分段、最高最低與 60 秒連續更新尚未獲逐項口頭回報，勿延伸成全項 PASS。
+- [x] **Owner 行動版交互 UAT 已回報完成（2026-12-07）**：繼 2026-11-06 確認歷史分鐘點回補後，使用者於 2026-12-07 明確回覆「3.今日頁盤中即時行情、Shioaji Singleflight 與雙 Tab 表現 ,驗收OK」，記為 **USER_REPORTED_PASS** 結案（未附逐項畫面／分鐘覆蓋率機器收據，維持 `UNKNOWN`）。
 
 
 ## P0｜今日盤中進度圖 V3｜固定時段、0% 前收、漲紅跌綠、3 天保留（2026-11-05）
@@ -158,16 +158,16 @@
 - [x] **CI／整合固定映像**：首版 V3 全量 [#41954052815](https://github.com/tommylin15/janus-omniforge/actions/runs/41954052815) PASS；整合 0050 ETF 昨收、部分當日損益修復與 QuoteRouter 刷新後時間校準的最新版 [#41955809660](https://github.com/tommylin15/janus-omniforge/actions/runs/41955809660) 全量 Python＋Flutter＋四 GHCR digest PASS，固定來源 `c709505e6ed40383d7a8ea9abd1d83885264d391`。
 - [x] **Dev 0% Candidate／OAuth＋行情比較**：[#41956487907](https://github.com/tommylin15/janus-omniforge/actions/runs/41956487907) PASS；[#41956821613](https://github.com/tommylin15/janus-omniforge/actions/runs/41956821613) PASS，同日 2330 與 TAIEX 合法盤中報價、Owner 匿名負向權限保護。較早 V2 Candidate [#41947903015](https://github.com/tommylin15/janus-omniforge/actions/runs/41947903015) 的 `stale` 失敗已由新版讀取時鐘修正且候選比較通過，舊失敗保留歷史收據，不能宣稱舊版本 PASS。
 - [x] **Dev API-only 100% 切流＋Runtime 讀回**：[#41957458415](https://github.com/tommylin15/janus-omniforge/actions/runs/41957458415) PASS、[#41958036713](https://github.com/tommylin15/janus-omniforge/actions/runs/41958036713) PASS，正式來源 `c709505e6ed40383d7a8ea9abd1d83885264d391`、固定 digest、100% traffic、公開行情 200／真資料；Jobs、Scheduler 與 IAM 未變動，既有回復路徑保留。**不是 0% Candidate 狀態**。
-- [ ] **唯一 V3 剩餘驗收**：實際登入 Owner 今日頁，盤中 09:00–13:30 觀察 2 輪以上 60 秒刷新、個股卡與大盤線圖、0%／紅綠分段、觀測高低與來源日期；目前 CI/公開 Runtime 無 Owner authenticated positive，不得宣稱真人 UAT PASS。另記錄 TAIEX 3 天清理首次 PG row count 讀回（有資料才可判定）。
+- [x] **V3 Owner 盤中 UAT 已回報完成（2026-12-07）**：使用者於 2026-12-07 明確回覆「3.今日頁盤中即時行情、Shioaji Singleflight 與雙 Tab 表現 ,驗收OK」，記為 **USER_REPORTED_PASS** 結案。**邊界聲明**：TAIEX 3 天清理首次 PG row count 機器讀回及逐筆刷新紀錄尚未實測收集，仍維持 `UNKNOWN`，不冒充機器驗證 PASS。
 
-## 已切流，Owner／正式資料仍需驗收｜今日首頁 V2｜一般股優先、ETF 收合、融資兩週與法人金流（2026-11-05）
+## 已結案｜今日首頁 V2｜一般股優先、ETF 收合、融資兩週與法人金流｜Owner UAT PASS（2026-11-05；2026-12-07 回報結案）
 
 - [x] **SPEC／程式與 Flutter／Python tests**：持股一般股全列雙欄，ETF 下方收合；上市市場 TWSE MI_MARGN 近 10 個有資料交易日融資額／每日變動及 BFI82U 三大法人買賣超現金流／前日差額。[V2 SPEC](spec/today-live-home-2026-11-04.md)。Flutter [#41946245602](https://github.com/tommylin15/janus-omniforge/actions/runs/41946245602)、Python [#41946245596](https://github.com/tommylin15/janus-omniforge/actions/runs/41946245596) PASS。
 - [x] **同版發布／驗收**：已隨包含 V2+V3+0050 的 `c709505e6ed40383d7a8ea9abd1d83885264d391` 固定映像經 [全量 Release #41955809660](https://github.com/tommylin15/janus-omniforge/actions/runs/41955809660)、[0% Candidate #41956487907](https://github.com/tommylin15/janus-omniforge/actions/runs/41956487907)、[Auth Gate #41956821613](https://github.com/tommylin15/janus-omniforge/actions/runs/41956821613)、[API-only 100% 切流 #41957458415](https://github.com/tommylin15/janus-omniforge/actions/runs/41957458415)、[公開 Runtime 讀回 #41958036713](https://github.com/tommylin15/janus-omniforge/actions/runs/41958036713) 均 PASS。
-- [ ] **未取得 Owner 正向畫面／籌碼官方實際值讀回**：一般股完整列表與 ETF 收合、兩週融資天數與法人金額單位、盤中／盤後狀態仍需登入 Owner 及官方來源真值驗證。現有公開行情 200 不等於上述全部資料有值；缺值只顯示 partial／missing。
+- [x] **Owner 正向畫面 UAT 已回報完成（2026-12-07）**：使用者於 2026-12-07 明確回覆「3.今日頁盤中即時行情、Shioaji Singleflight 與雙 Tab 表現 ,驗收OK」，記為 **USER_REPORTED_PASS** 結案。**邊界聲明**：未附獨立籌碼官方數值對帳收據或畫面截圖，該等機器對帳細節仍為 `UNKNOWN`。
 
 
-## P0｜今日首頁即時線圖重構｜Dev 程式／測試／部署 PASS，待最後一次 Owner 盤中驗收（2026-11-04）
+## 已結案｜今日首頁即時線圖重構｜Dev 程式／測試／部署／Owner UAT PASS（2026-11-04；2026-12-07 回報結案）
 
 - [x] SPEC：移除過期「今天值得看」與盤前／盤後卡；今日頁預設加權指數盤中分鐘線、觀測高低時間／區間位階；持股前三檔摘要、可選個股分鐘線。正式規格見 [今日首頁 V1](spec/today-live-home-2026-11-04.md)。
 - [x] CODE：沿用 Shioaji `simulation=True`、QuoteRouter 共享 60 秒 TTL／PG singleflight；新增 `076_operational_stock_minutes`、Owner-only `/portfolio/intraday` 與 Flutter 今日畫面，改用分鐘觀測極值而非虛構全天高低。
@@ -175,7 +175,7 @@
 - [x] DEV MIGRATION：076 [#41807779405](https://github.com/tommylin15/janus-omniforge/actions/runs/41807779405) PASS，既有 ingestion Job 套用，`traffic_changed=false`、`image_changed=false`，不改 Owner 帳本、模型或排程。
 - [x] DEPLOY：0% GHCR Candidate [#41808789288](https://github.com/tommylin15/janus-omniforge/actions/runs/41808789288) PASS、OAuth／Owner 負向邊界 [#41808975077](https://github.com/tommylin15/janus-omniforge/actions/runs/41808975077) PASS、API-only 100% Promotion [#41809140720](https://github.com/tommylin15/janus-omniforge/actions/runs/41809140720) PASS，保留前一版 `60b10da3e2ed4a5b5de3933e592cd8c246f0dcb8` 作 rollback。
 - [x] 獨立無寫入 Runtime [#41809409248](https://github.com/tommylin15/janus-omniforge/actions/runs/41809409248) PASS：正式 URL 100% 來源與 immutable image、健康檢查、公開 market-home 資料結構、未登入 Owner 分鐘線 401/403 保護；`owner_authenticated_positive=NOT_VERIFIED` 不作假。
-- [ ] **唯一剩餘：Owner 盤中 UAT**（一次性集中驗收，不重複分階段驗收）：交易日台北時間 09:00–13:30 登入 Dev App「今日」，確認舊卡片不見、大盤 60 秒兩輪以上有效觀測、持股三檔價格與時間、個股分鐘線與高低時刻、切換頁／背景後停止及回前景刷新。當天未開啟頁面或觀測少於兩點時顯示不足屬符合規格，不可宣稱整日真正高低；目前尚無登入 Owner 真實行情收據。
+- [x] **Owner 盤中 UAT 已回報完成（2026-12-07）**：使用者於 2026-12-07 明確回覆「3.今日頁盤中即時行情、Shioaji Singleflight 與雙 Tab 表現 ,驗收OK」，記為 **USER_REPORTED_PASS** 結案（未附逐分鐘原始行情或畫面截圖，機器收據仍為 `UNKNOWN`）。
 
 
 ## 已結案｜ETF 可交易名冊／0050 新增交易｜程式／Dev 發布／Owner 驗收 PASS（2026-11-04）
@@ -189,12 +189,12 @@
 - [ ] **後續維運觀察（不阻擋本次 Owner 功能結案）**：既有 `unified_collection` 七天 ETF 名冊同步已透過 Jobs rollout 上線，仍需首次自然觸發後讀回 `control.etf_catalog_sync_state.last_success_at`、`last_count`、官方來源可達性、成功／降級收據；未取得此證據前不宣稱週同步 live success。
 
 
-## P0｜盤中 Shioaji simulation-only 統一接線與多人 singleflight（2026-11-04）
+## 已結案｜盤中 Shioaji simulation-only 統一接線與多人 singleflight｜Owner UAT PASS（2026-11-04；2026-12-07 回報結案）
 
 - [x] 需求／SPEC：盤中僅前景／可見頁面 60 秒刷新；不新增 Scheduler／Job；強制 `simulation=True`、不允許下單；官方 Shioaji Quote 訂閱、TAIEX IX0001、來源時間與日期不可偽造。
 - [x] CODE／TEST：Proxy `Shioaji(simulation=True)` 及 Quote Callback、Janus QuoteRouter／PG 跨實例 Singleflight、TAIEX 分時點、Flutter 前景按需更新；20 讀者同股僅一次上游刷新 **mock 並發測試 PASS**。完整 Python＋Flutter＋GHCR Release [#41784423406](https://github.com/tommylin15/janus-omniforge/actions/runs/41784423406) PASS，固定來源 `e413957d2bdbbf284a6c2680d7617b563a529de9`。
 - [x] DEPLOY／獨立讀回：073 [#41772753209](https://github.com/tommylin15/janus-omniforge/actions/runs/41772753209)、074 [#41773449030](https://github.com/tommylin15/janus-omniforge/actions/runs/41773449030) PASS；Proxy Revision `shioaji-quote-proxy-00010-4lt` `max-instances=1` [#41782300793](https://github.com/tommylin15/janus-omniforge/actions/runs/41782300793) PASS；API 0% Candidate [#41785490464](https://github.com/tommylin15/janus-omniforge/actions/runs/41785490464)、Auth [#41785676133](https://github.com/tommylin15/janus-omniforge/actions/runs/41785676133)、API-only 100% 切流 [#41786193958](https://github.com/tommylin15/janus-omniforge/actions/runs/41786193958)、獨立 postcut [#41786464368](https://github.com/tommylin15/janus-omniforge/actions/runs/41786464368) PASS：`janus-api-00663-qiv` 現役 100%，保留舊版 `0139feff5bda7cfcbf4b9e4c90c6b13f784de44e` 作回復基準。Jobs／Scheduler／IAM 未改。
-- [ ] LIVE ACCEPTANCE（未結，**不能以部署成功冒充**）：已驗到休市時 `market-home`／2330 HTTP 200，當日 `twse_mis`、`closing_pending_eod`，TAIEX 分鐘點 **0**（按需模式沒有訪問就不採集）；尚需交易時段 09:00–13:30 真實 60 秒多輪行情（2330／TAIEX／TPEx）、私有 Proxy `/health` 實際 `simulation=true`、Owner 登入今日／關注／持股／個股及實際 20 concurrent Session 去重、離頁停止／故障降級、有效分鐘點讀回。CI 身分目前不能直接呼叫私有 Proxy，不擅自擴 IAM；並行 ETF 075 另案驗收。
+- [x] **Owner 盤中即時行情與 Shioaji Singleflight 驗收已回報完成（2026-12-07）**：使用者於 2026-12-07 明確回覆「3.今日頁盤中即時行情、Shioaji Singleflight 與雙 Tab 表現 ,驗收OK」，記為 **USER_REPORTED_PASS** 結案。**邊界聲明**：20 concurrent Session 實機壓力去重測試、CI 直接讀回私有 Proxy `/health` 實際 `simulation=true` 以及逐分鐘 PG row count 機器讀回均未實測取得，仍維持 `UNKNOWN`，不宣稱機器壓測 PASS（CI 身分不擴 IAM 維持）。
 
 
 
