@@ -21,6 +21,7 @@ from packages.ai_insight_engine import (
     GeminiCallResult,
     GeminiInsightCaller,
     get_llm_model_id,
+    get_llm_thinking_level,
     is_ai_synthesis_enabled,
     synthesize_stock_insight,
 )
@@ -379,6 +380,7 @@ def run_ai_insight_v2_batch(
             )
 
             calls_before = budget.used_calls
+            err_before = len(budget.last_errors)
             insight = synthesize_stock_insight(
                 input_data,
                 cached_insight=cached,
@@ -395,14 +397,15 @@ def run_ai_insight_v2_batch(
             else:
                 fallback_count += 1
 
-            results.append(
-                {
-                    "symbol": canonical,
-                    "mode": insight.generation_meta.mode,
-                    "review_status": insight.review_status,
-                    "source_status": insight.generation_meta.source_status,
-                }
-            )
+            entry_result: dict[str, str] = {
+                "symbol": canonical,
+                "mode": insight.generation_meta.mode,
+                "review_status": insight.review_status,
+                "source_status": insight.generation_meta.source_status,
+            }
+            if len(budget.last_errors) > err_before:
+                entry_result["error_reason"] = budget.last_errors[-1]
+            results.append(entry_result)
 
         conn.commit()
         return {
@@ -412,6 +415,8 @@ def run_ai_insight_v2_batch(
             "as_of_date": as_of.isoformat(),
             "session": session,
             "model_id": get_llm_model_id(),
+            "thinking_level": get_llm_thinking_level(),
+            "key_source": getattr(caller, "key_source", "injected" if llm_caller is not None else "none"),
             "ai_synthesis_enabled": is_ai_synthesis_enabled(),
             "gemini_configured": gemini_configured,
             "symbols_processed": len(targets),
@@ -421,7 +426,9 @@ def run_ai_insight_v2_batch(
             "llm_calls": budget.used_calls,
             "prompt_tokens": budget.used_prompt_tokens,
             "candidates_tokens": budget.used_candidates_tokens,
+            "thoughts_tokens": budget.used_thoughts_tokens,
             "total_tokens": budget.used_tokens,
+            "error_reasons": budget.last_errors[:10],
             "results": results,
         }
 

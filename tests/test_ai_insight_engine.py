@@ -228,3 +228,75 @@ def test_disabled_flag_and_daily_budget_exceeded_fallback(monkeypatch):
     assert called["n"] == 0
     assert r_disabled.generation_meta.mode == "deterministic_fallback"
     assert r_disabled.generation_meta.quality_gate.status == "PASS"
+
+
+def test_negative_return_abs_phrasing_passes_gate_and_fallback_upgrades_on_llm_enabled(monkeypatch):
+    monkeypatch.setenv("AI_SYNTHESIS_ENABLED", "true")
+    monkeypatch.setenv("JANUS_LLM_MODEL", "gemini-4-hydrogen")
+    inp_neg = AIAnalysisInput(
+        meta=AnalysisMeta(
+            canonical_symbol="2330",
+            company_name="台積電",
+            market="TWSE",
+            security_type="common_stock",
+            as_of_date=date(2026, 12, 7),
+            price_as_of_date=date(2026, 12, 7),
+            session="post_market",
+        ),
+        deterministic_review=DeterministicReview(review_status="OK", triggered_rules=[]),
+        deterministic_facts=[
+            DeterministicFact(
+                evidence_id="fact_day_ret",
+                category="price",
+                metric="day_return_pct",
+                label="單日漲跌幅",
+                value=-1.25,
+                display_value="-1.25%",
+                currency="N/A",
+                source_name="TWSE_CORE",
+                as_of=date(2026, 12, 7),
+                deep_link="/stock/2330?tab=price",
+            )
+        ],
+        recent_events=[],
+        external_estimates=ExternalEstimates(status="not_covered", items=[]),
+        previous_insights=[],
+    )
+
+    # 先前無 LLM 時產生的 deterministic_fallback，啟用 LLM 後不可被同一 hash 快取卡死在降級態
+    prior_fallback = synthesize_stock_insight(inp_neg, llm_caller=None)
+    assert prior_fallback.generation_meta.mode == "deterministic_fallback"
+
+    draft_abs = json.dumps(
+        {
+            "summary_30s": {
+                "current_state": "收盤下跌 1.25%",
+                "key_delta": "單日跌幅 1.25%",
+                "top_watch": "追蹤量價變化",
+            },
+            "primary_insights": [
+                {
+                    "previous_id": None,
+                    "statement_type": "confirmed_fact",
+                    "category": "price",
+                    "state": "new",
+                    "rank_reason": "price_volume_anomaly",
+                    "headline": "今日下跌 1.25%",
+                    "meaning": None,
+                    "next_check": "觀察下一交易日收盤價量",
+                    "invalidation_condition": "次日站回平盤",
+                    "evidence_ids": ["fact_day_ret"],
+                }
+            ],
+        },
+        ensure_ascii=False,
+    )
+
+    upgraded = synthesize_stock_insight(
+        inp_neg,
+        cached_insight=prior_fallback,
+        llm_caller=lambda *_a: draft_abs,
+    )
+    assert upgraded.generation_meta.mode == "ai_synthesis"
+    assert upgraded.generation_meta.model_id == "gemini-4-hydrogen"
+    assert upgraded.generation_meta.quality_gate.status == "PASS"

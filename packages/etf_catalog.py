@@ -26,6 +26,9 @@ _PROXY_ALLOWED_HOSTS = frozenset({"openapi.twse.com.tw", "isin.twse.com.tw"})
 _TWD_CURRENCIES = frozenset({"新台幣", "新臺幣", "台幣", "臺幣", "TWD", "NTD"})
 _BIG5_CHARSETS = frozenset({"big5", "ms950", "cp950", "big5hkscs", "big5-hkscs"})
 MARKETS = {"TWSE": "1", "TPEX": "2"}
+# TWSE ISIN class_main.jsp uses issuetype=I for TWSE (market=1) and
+# issuetype=3 for TPEx (market=2); issuetype=I&market=2 returns an empty page.
+_ISIN_ISSUE_TYPES = {"TWSE": "I", "TPEX": "3"}
 _CODE = re.compile(r"^0[0-9A-Z]{3,7}$")
 _MARKET_CACHE: dict[tuple[str, int, date], list[OfficialEtf]] = {}
 LOGGER = logging.getLogger("janus.etf_catalog")
@@ -258,7 +261,7 @@ def fetch_isin_etfs(
         cached = _cache_get(cache_key, hour_bucket, today)
         if cached is not None:
             return cached
-    url = f"{ISIN_URL}?Page=1&chklike=Y&issuetype=I&market={MARKETS[market]}"
+    url = f"{ISIN_URL}?Page=1&chklike=Y&issuetype={_ISIN_ISSUE_TYPES[market]}&market={MARKETS[market]}"
     if _should_use_proxy(opener, use_proxy):
         try:
             body_text = _fetch_text_via_proxy(url, timeout_seconds=timeout_seconds, opener=actual_opener)

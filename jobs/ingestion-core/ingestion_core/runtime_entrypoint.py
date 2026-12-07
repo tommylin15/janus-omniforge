@@ -287,6 +287,13 @@ def main() -> None:
             elif supplement_mode == "etf-ohlcv-backfill":
                 from .etf_ohlcv_backfill import run_from_env
                 result = run_from_env()
+            elif supplement_mode == "etf-catalog-sync":
+                from .etf_catalog_sync import run_weekly
+                result = {
+                    "component": "ingestion-core",
+                    "operation": "etf-catalog-sync",
+                    **run_weekly(),
+                }
             elif supplement_mode == "market-history":
                 from .market_history import run_market_history
                 result = run_market_history()

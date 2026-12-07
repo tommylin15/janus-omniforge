@@ -12,6 +12,9 @@ from packages.ai_insight_engine import (
     DailyLLMBudget,
     GeminiCallResult,
     GeminiInsightCaller,
+    get_llm_model_id,
+    get_llm_thinking_level,
+    resolve_gemini_api_key_from_env,
     synthesize_stock_insight,
 )
 from packages.ai_insight_contracts import (
@@ -182,7 +185,9 @@ class _FakeConnection:
 def test_ai_insight_v2_batch_writes_snapshots_without_leaking_private_fields(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("INSIGHT_V2_AS_OF_DATE", "2026-11-28")
     monkeypatch.delenv("INSIGHT_V2_SYMBOLS", raising=False)
+    monkeypatch.delenv("GEMINI_KEY_BUNDLE", raising=False)
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("JANUS_MART_POSTGRES_BUNDLE", raising=False)
 
     conn = _FakeConnection()
     receipt = run_ai_insight_v2_batch(connection=conn)
@@ -219,3 +224,83 @@ def test_migration_082_files_and_allowlists_registered() -> None:
     assert "082_ai_insight_v2_mart_access" in sql_down
     assert "082_ai_insight_v2_mart_access" in bootstrap
     assert "082_ai_insight_v2_mart_access" in workflow
+
+
+def test_resolve_gemini_key_priority_and_hydrogen_low_payload(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("GEMINI_KEY_BUNDLE", raising=False)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("JANUS_MART_POSTGRES_BUNDLE", raising=False)
+    monkeypatch.delenv("JANUS_LLM_MODEL", raising=False)
+    monkeypatch.delenv("JANUS_LLM_THINKING_LEVEL", raising=False)
+
+    assert get_llm_model_id() == "gemini-4-hydrogen"
+    assert get_llm_thinking_level() == "LOW"
+    assert resolve_gemini_api_key_from_env() == ("", "none")
+
+    monkeypatch.setenv("JANUS_MART_POSTGRES_BUNDLE", json.dumps({"gemini_api_key": "rt-key"}))
+    assert resolve_gemini_api_key_from_env() == ("rt-key", "runtime_bundle")
+
+    monkeypatch.setenv("GEMINI_API_KEY", "env-key")
+    assert resolve_gemini_api_key_from_env() == ("env-key", "env_gemini_api_key")
+
+    monkeypatch.setenv("GEMINI_KEY_BUNDLE", json.dumps({"GEMINI_API_KEY": "bundle-key"}))
+    assert resolve_gemini_api_key_from_env() == ("bundle-key", "gemini_key_bundle")
+
+    captured: dict[str, object] = {}
+
+    def fake_opener(request, timeout=60):  # type: ignore[no-untyped-def]
+        captured["url"] = request.full_url
+        captured["api_key"] = request.headers.get("X-goog-api-key")
+        captured["body"] = json.loads(request.data.decode("utf-8"))
+        reply = {
+            "candidates": [
+                {
+                    "content": {
+                        "parts": [
+                            {"thought": True, "text": "internal reasoning ignored"},
+                            {"text": '{"summary_30s":{"current_state":"a","key_delta":"b","top_watch":"c"},"primary_insights":[]}'},
+                        ]
+                    }
+                }
+            ],
+            "usageMetadata": {
+                "promptTokenCount": 400,
+                "candidatesTokenCount": 90,
+                "thoughtsTokenCount": 45,
+                "totalTokenCount": 535,
+            },
+        }
+        return _FakeHTTPResponse(json.dumps(reply).encode("utf-8"))
+
+    env_caller = GeminiInsightCaller.from_environment()
+    env_caller.opener = fake_opener
+    assert env_caller.key_source == "gemini_key_bundle"
+    assert env_caller.thinking_level == "LOW"
+
+    result = env_caller("sys", "usr", "gemini-4-hydrogen")
+    assert captured["url"] == "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent"
+    assert captured["api_key"] == "bundle-key"
+    gen_cfg = captured["body"]["generationConfig"]  # type: ignore[index]
+    assert "temperature" not in gen_cfg
+    assert gen_cfg["thinkingConfig"] == {"thinkingLevel": "LOW"}
+    assert "internal reasoning ignored" not in result.text
+    assert result.thoughts_tokens == 45
+    assert result.total_tokens == 535
+
+
+def test_migration_083_files_and_allowlists_registered() -> None:
+    root = Path(__file__).resolve().parents[1]
+    sql_083 = (root / "infra/postgres/migrations/083_ai_insight_v2_target_symbols_owner.sql").read_text(encoding="utf-8")
+    sql_down = (root / "infra/postgres/migrations/rollback/083_ai_insight_v2_target_symbols_owner_down.sql").read_text(encoding="utf-8")
+    bootstrap = (root / "scripts/gcp/analysis_schema_bootstrap.py").read_text(encoding="utf-8")
+    workflow = (root / ".github/workflows/serving-schema-migration-dev.yml").read_text(encoding="utf-8")
+
+    assert "-- PHASE: private-api" in sql_083
+    assert "-- PHASE: control-finalize" in sql_083
+    assert "-- PHASE: acceptance" in sql_083
+    assert "SET ROLE janus_private_api;" in sql_083
+    assert "pg_get_userbyid(proowner) = 'janus_private_api'" in sql_083
+    assert "083_ai_insight_v2_target_symbols_owner" in sql_083
+    assert "083_ai_insight_v2_target_symbols_owner" in sql_down
+    assert "083_ai_insight_v2_target_symbols_owner" in bootstrap
+    assert "083_ai_insight_v2_target_symbols_owner" in workflow

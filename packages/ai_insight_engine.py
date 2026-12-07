@@ -1,12 +1,13 @@
 """Gemini Hydrogen 結構化個股洞察分析引擎（Prompt v2.1.0 + 5 道防線 + 快取轉態 + 確定性降級）。"""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import json
 import os
 import re
 from typing import Any, Callable, Sequence
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from pydantic import ValidationError
@@ -58,10 +59,61 @@ _FORBIDDEN_DIRECTIVE_RE = re.compile(
     r"(建議買進|建議買入|強烈買進|強烈買入|建議賣出|建議賣掉|逢低承接|逢低買進|目標價上看|目標價必達|必漲|保證獲利|保證賺|買進評等)"
 )
 
+DEFAULT_LLM_MODEL = "gemini-4-hydrogen"
+DEFAULT_LLM_THINKING_LEVEL = "LOW"
+_VALID_THINKING_LEVELS = frozenset({"LOW", "MEDIUM", "HIGH", "XHIGH"})
+
 
 def get_llm_model_id() -> str:
-    """讀取核准 LLM 模型識別碼（預設 gemini-hydrogen）。"""
-    return os.getenv("JANUS_LLM_MODEL", "gemini-hydrogen").strip() or "gemini-hydrogen"
+    """讀取核准 LLM 模型識別碼（預設 gemini-4-hydrogen）。"""
+    return os.getenv("JANUS_LLM_MODEL", DEFAULT_LLM_MODEL).strip() or DEFAULT_LLM_MODEL
+
+
+def get_llm_thinking_level() -> str:
+    """讀取 Gemini 4 Hydrogen 思考層級（預設 LOW；支援 LOW/MEDIUM/HIGH/XHIGH，NONE/OFF 停用）。"""
+    raw = os.getenv("JANUS_LLM_THINKING_LEVEL", DEFAULT_LLM_THINKING_LEVEL).strip().upper()
+    if raw in {"NONE", "OFF"}:
+        return ""
+    if not raw or raw not in _VALID_THINKING_LEVELS:
+        return DEFAULT_LLM_THINKING_LEVEL
+    return raw
+
+
+def _extract_bundle_key(env_name: str, candidate_keys: Sequence[str]) -> str:
+    raw = os.environ.get(env_name, "").strip()
+    if not raw:
+        return ""
+    try:
+        parsed = json.loads(raw)
+    except (json.JSONDecodeError, TypeError):
+        return ""
+    if not isinstance(parsed, dict):
+        return ""
+    for key in candidate_keys:
+        val = parsed.get(key)
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+    return ""
+
+
+def resolve_gemini_api_key_from_env() -> tuple[str, str]:
+    """依優先序讀取 Gemini API Key（gemini_key_bundle > GEMINI_API_KEY > runtime_bundle）。"""
+    from_bundle = _extract_bundle_key(
+        "GEMINI_KEY_BUNDLE",
+        ("GEMINI_API_KEY", "gemini_api_key", "hydrogen_api_key", "api_key"),
+    )
+    if from_bundle:
+        return from_bundle, "gemini_key_bundle"
+    direct = os.environ.get("GEMINI_API_KEY", "").strip()
+    if direct:
+        return direct, "env_gemini_api_key"
+    from_runtime = _extract_bundle_key(
+        "JANUS_MART_POSTGRES_BUNDLE",
+        ("gemini_api_key", "GEMINI_API_KEY"),
+    )
+    if from_runtime:
+        return from_runtime, "runtime_bundle"
+    return "", "none"
 
 
 def is_ai_synthesis_enabled() -> bool:
@@ -79,6 +131,8 @@ class DailyLLMBudget:
     used_tokens: int = 0
     used_prompt_tokens: int = 0
     used_candidates_tokens: int = 0
+    used_thoughts_tokens: int = 0
+    last_errors: list[str] = field(default_factory=list)
 
     def can_spend(self, estimated_tokens: int = 0) -> bool:
         return (self.used_calls + 1) <= self.max_calls and (self.used_tokens + estimated_tokens) <= self.max_tokens
@@ -89,11 +143,13 @@ class DailyLLMBudget:
         *,
         prompt_tokens: int = 0,
         candidates_tokens: int = 0,
+        thoughts_tokens: int = 0,
     ) -> None:
         self.used_calls += 1
         self.used_tokens += max(0, tokens)
         self.used_prompt_tokens += max(0, prompt_tokens)
         self.used_candidates_tokens += max(0, candidates_tokens)
+        self.used_thoughts_tokens += max(0, thoughts_tokens)
 
 
 @dataclass(frozen=True)
@@ -104,10 +160,11 @@ class GeminiCallResult:
     prompt_tokens: int = 0
     candidates_tokens: int = 0
     total_tokens: int = 0
+    thoughts_tokens: int = 0
 
 
 class GeminiInsightCaller:
-    """透過 Google Generative Language API 呼叫核准之 Gemini 模型（預設 Gemini Hydrogen）。"""
+    """透過 Google Generative Language API 呼叫核准之 Gemini 模型（預設 Gemini 4 Hydrogen）。"""
 
     def __init__(
         self,
@@ -115,18 +172,25 @@ class GeminiInsightCaller:
         api_key: str,
         timeout_seconds: int = 60,
         opener: Callable[..., Any] = urlopen,
+        thinking_level: str | None = None,
+        key_source: str = "explicit",
     ) -> None:
         self.api_key = api_key.strip()
         self.timeout_seconds = max(5, min(180, int(timeout_seconds)))
         self.opener = opener
+        self.thinking_level = thinking_level
+        self.key_source = key_source
 
     @classmethod
     def from_environment(cls) -> "GeminiInsightCaller":
         timeout_raw = os.getenv("JANUS_LLM_TIMEOUT_SECONDS", "60").strip()
         timeout = int(timeout_raw) if timeout_raw.isdigit() else 60
+        api_key, key_source = resolve_gemini_api_key_from_env()
         return cls(
-            api_key=os.environ.get("GEMINI_API_KEY", ""),
+            api_key=api_key,
             timeout_seconds=timeout,
+            thinking_level=get_llm_thinking_level(),
+            key_source=key_source,
         )
 
     def is_configured(self) -> bool:
@@ -139,14 +203,26 @@ class GeminiInsightCaller:
         if not clean_model or "/" in clean_model:
             raise ValueError("invalid Gemini model_id")
         endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{clean_model}:generateContent"
+        generation_config: dict[str, Any] = {
+            "responseMimeType": "application/json",
+            "responseJsonSchema": LLMInsightDraft.model_json_schema(),
+        }
+        if "hydrogen" in clean_model.lower():
+            # Gemini 4 Hydrogen removes sampling params (temperature/top_p/top_k)
+            # and controls reasoning depth via thinkingConfig.thinkingLevel.
+            level = (
+                self.thinking_level
+                if self.thinking_level is not None
+                else get_llm_thinking_level()
+            ).strip().upper()
+            if level in _VALID_THINKING_LEVELS:
+                generation_config["thinkingConfig"] = {"thinkingLevel": level}
+        else:
+            generation_config["temperature"] = 0
         payload = {
             "systemInstruction": {"parts": [{"text": system_prompt}]},
             "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
-            "generationConfig": {
-                "responseMimeType": "application/json",
-                "responseJsonSchema": LLMInsightDraft.model_json_schema(),
-                "temperature": 0,
-            },
+            "generationConfig": generation_config,
         }
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         request = Request(
@@ -158,25 +234,43 @@ class GeminiInsightCaller:
                 "x-goog-api-key": self.api_key,
             },
         )
-        with self.opener(request, timeout=self.timeout_seconds) as response:
-            raw = response.read(262_144)
+        try:
+            with self.opener(request, timeout=self.timeout_seconds) as response:
+                raw = response.read(262_144)
+        except HTTPError as err:
+            err_status = ""
+            err_msg = ""
+            try:
+                err_doc = json.loads(err.read(4096).decode("utf-8", "replace"))
+                if isinstance(err_doc, dict) and isinstance(err_doc.get("error"), dict):
+                    err_status = str(err_doc["error"].get("status") or "")
+                    err_msg = str(err_doc["error"].get("message") or "")[:160]
+            except Exception:
+                pass
+            raise RuntimeError(f"gemini_http_{err.code}:{err_status}:{err_msg}") from None
         document = json.loads(raw)
         candidates = document.get("candidates") or []
         if not candidates:
             raise ValueError("Gemini response missing candidates")
         parts = ((candidates[0].get("content") or {}).get("parts")) or []
-        text = "".join(str(part.get("text", "")) for part in parts if isinstance(part, dict)).strip()
+        text = "".join(
+            str(part.get("text", ""))
+            for part in parts
+            if isinstance(part, dict) and not part.get("thought")
+        ).strip()
         if not text:
             raise ValueError("Gemini response missing text")
         usage = document.get("usageMetadata") or {}
         prompt_tokens = int(usage.get("promptTokenCount") or 0)
         candidates_tokens = int(usage.get("candidatesTokenCount") or 0)
-        total_tokens = int(usage.get("totalTokenCount") or (prompt_tokens + candidates_tokens))
+        thoughts_tokens = int(usage.get("thoughtsTokenCount") or 0)
+        total_tokens = int(usage.get("totalTokenCount") or (prompt_tokens + candidates_tokens + thoughts_tokens))
         return GeminiCallResult(
             text=text,
             prompt_tokens=prompt_tokens,
             candidates_tokens=candidates_tokens,
             total_tokens=total_tokens,
+            thoughts_tokens=thoughts_tokens,
         )
 
 
@@ -218,9 +312,10 @@ def _collect_allowed_numeric_tokens(input_data: AIAnalysisInput) -> set[str]:
         allowed.add(raw_num)
         try:
             num = float(raw_num)
-            allowed.add(f"{num:g}")
-            allowed.add(f"{num:.1f}")
-            allowed.add(f"{num:.2f}")
+            for candidate in (num, abs(num)) if num < 0 else (num,):
+                allowed.add(f"{candidate:g}")
+                allowed.add(f"{candidate:.1f}")
+                allowed.add(f"{candidate:.2f}")
         except ValueError:
             pass
     return allowed
@@ -445,6 +540,11 @@ def synthesize_stock_insight(
         and cached_insight.canonical_symbol == input_data.meta.canonical_symbol
         and cached_insight.generation_meta.facts_events_hash == target_hash
         and cached_insight.generation_meta.prompt_version == PROMPT_VERSION
+        and (
+            cached_insight.generation_meta.mode == "ai_synthesis"
+            or not is_ai_synthesis_enabled()
+            or llm_caller is None
+        )
     ):
         return _advance_cached_insight_for_new_day(cached_insight, input_data)
 
@@ -478,21 +578,25 @@ def synthesize_stock_insight(
             raw_output = call_result.text
             prompt_tokens = call_result.prompt_tokens
             candidates_tokens = call_result.candidates_tokens
-            total_tokens = call_result.total_tokens or (prompt_tokens + candidates_tokens)
+            thoughts_tokens = call_result.thoughts_tokens
+            total_tokens = call_result.total_tokens or (prompt_tokens + candidates_tokens + thoughts_tokens)
         else:
             raw_output = str(call_result)
             prompt_tokens = max(1, len(user_prompt) // 4)
             candidates_tokens = max(1, len(raw_output) // 4)
+            thoughts_tokens = 0
             total_tokens = prompt_tokens + candidates_tokens
         if budget is not None:
             budget.record(
                 tokens=total_tokens,
                 prompt_tokens=prompt_tokens,
                 candidates_tokens=candidates_tokens,
+                thoughts_tokens=thoughts_tokens,
             )
-    except Exception:
+    except Exception as exc:
         if budget is not None:
             budget.record(tokens=0)
+            budget.last_errors.append(f"llm_error:{type(exc).__name__}:{str(exc)[:180]}")
         return build_deterministic_fallback(
             input_data,
             generated_at=now,
@@ -504,6 +608,8 @@ def synthesize_stock_insight(
 
     draft, gate, _errors = validate_llm_draft_text(input_data, raw_output)
     if draft is None:
+        if budget is not None:
+            budget.last_errors.append(f"gate_reject:{';'.join(_errors[:3])[:180]}")
         return build_deterministic_fallback(
             input_data,
             generated_at=now,

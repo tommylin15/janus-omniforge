@@ -322,3 +322,40 @@ def test_direct_isin_fetch_decodes_cp950_bytes():
 
     records = catalog.fetch_isin_etfs("TWSE", opener=lambda *_, **__: _Resp(), use_proxy=False)
     assert [r.symbol for r in records] == ["0056", "00919"]
+
+
+def test_isin_uses_tpex_issue_type_3_and_parses_otc_etfs():
+    html = _html([
+        ["頁面編號", "國際證券編碼", "有價證券代號", "有價證券名稱", "市場別", "有價證券別", "產業別", "公開發行/上市(櫃)/發行日", "CFICode", "備註"],
+        ["1", "TW00000411A0", "00411A", "主動統一前沿科技", "上櫃", "ETF", "", "2026/08/26", "CEOIEU", ""],
+        ["2", "TW0000062017", "006201", "元大富櫃50", "上櫃", "ETF", "", "2011/01/27", "CEOGEU", ""],
+        ["3", "TW00000679B0", "00679B", "元大美債20年", "上櫃", "ETF", "", "2017/01/17", "CEOIBU", ""],
+        ["5", "TW00000687C1", "00687C", "國泰20年美債+櫃U", "上櫃", "ETF", "", "2025/01/10", "CEOGBU", ""],
+    ])
+    cp950_bytes = html.encode("cp950")
+    seen: list[str] = []
+
+    class _Headers:
+        def get_content_charset(self):
+            return None
+
+    class _Resp:
+        headers = _Headers()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return False
+
+        def read(self, _):
+            return cp950_bytes
+
+    def fake_open(request, timeout):
+        seen.append(request.full_url)
+        return _Resp()
+
+    records = catalog.fetch_isin_etfs("TPEX", opener=fake_open, use_proxy=False)
+    assert len(seen) == 1 and "issuetype=3&market=2" in seen[0]
+    assert [r.symbol for r in records] == ["00411A", "006201", "00679B"]
+    assert all(r.market == "TPEX" and r.source_id == "twse_isin_etf" for r in records)

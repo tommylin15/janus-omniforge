@@ -24,6 +24,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ghcr_jobs_rollout as rollout
+import ghcr_public_inspect
 
 _NON_SECRET_ENV_ALLOWLIST = frozenset(
     {
@@ -834,9 +835,194 @@ def _run_ephemeral_diag(
     return found
 
 
+ETF_SYNC_DB_READBACK_SCRIPT = r"""
+import json
+from ingestion_core.__main__ import _control_plane
+
+out = {}
+control = _control_plane()
+try:
+    with control._tx() as cur:
+        cur.execute("SET TRANSACTION READ ONLY")
+        cur.execute("SET LOCAL statement_timeout = '15000ms'")
+        cur.execute(
+            "SELECT singleton, last_success_at::text, last_count, updated_at::text "
+            "FROM control.etf_catalog_sync_state"
+        )
+        out["etf_catalog_sync_state"] = [
+            {
+                "singleton": bool(r[0]),
+                "last_success_at": r[1],
+                "last_count": int(r[2]),
+                "updated_at": r[3],
+            }
+            for r in cur.fetchall()
+        ]
+        cur.execute(
+            "SELECT instrument_kind, source_id, count(*), max(verified_on)::text "
+            "FROM control.official_instrument_identity_provenance "
+            "GROUP BY instrument_kind, source_id ORDER BY instrument_kind, source_id"
+        )
+        out["official_instrument_identity_provenance"] = [
+            {
+                "instrument_kind": str(r[0]),
+                "source_id": str(r[1]),
+                "count": int(r[2]),
+                "max_verified_on": r[3],
+            }
+            for r in cur.fetchall()
+        ]
+        cur.execute(
+            "SELECT market, count(*) FILTER (WHERE enabled), count(*) "
+            "FROM control.stock_master GROUP BY market ORDER BY market"
+        )
+        out["stock_master_by_market"] = [
+            {
+                "market": str(r[0]),
+                "enabled_count": int(r[1]),
+                "total_count": int(r[2]),
+            }
+            for r in cur.fetchall()
+        ]
+finally:
+    control.close()
+
+print("OPS_ETF_SYNC_DB=" + json.dumps(out, sort_keys=True, ensure_ascii=False), flush=True)
+"""
+
+
+def _collect_jobs_baseline() -> dict[str, Any]:
+    rollback_images: dict[str, str] = {}
+    rollback_config_hashes: dict[str, str] = {}
+    rollback_source_shas: dict[str, str] = {}
+    for name, _ in rollout.JOB_COMPONENT:
+        data = rollout.job(name)
+        ref = rollout.image(data)
+        meta = ghcr_public_inspect.inspect_public_image(ref)
+        rollback_images[name] = ref
+        rollback_config_hashes[name] = rollout.fingerprint(data)
+        rollback_source_shas[name] = meta["Labels"]["org.opencontainers.image.revision"]
+    return {
+        "rollback_images": rollback_images,
+        "rollback_config_hashes": rollback_config_hashes,
+        "rollback_source_shas": rollback_source_shas,
+    }
+
+
+def _trigger_etf_sync_once() -> dict[str, Any]:
+    rollout.wait_for_terminal_executions(timeout=180)
+    job_data = rollout.job("janus-ingestion-core")
+    containers = job_data["template"]["template"]["containers"]
+    if len(containers) != 1:
+        raise ValueError("janus-ingestion-core_single_container_required")
+    container = containers[0]
+    override: dict[str, Any] = {
+        "env": [{"name": "JANUS_DATA_SUPPLEMENT_MODE", "value": "etf-catalog-sync"}],
+    }
+    if container.get("name"):
+        override["name"] = container["name"]
+
+    operation = rollout.cloud(
+        f"{rollout.ROOT}/jobs/janus-ingestion-core:run",
+        {
+            "etag": job_data["etag"],
+            "overrides": {
+                "taskCount": 1,
+                "timeout": "180s",
+                "containerOverrides": [override],
+            },
+        },
+        "POST",
+    )
+    op_name = operation.get("name", "")
+    if not op_name.startswith(rollout.ROOT + "/operations/"):
+        raise RuntimeError("etf_sync_operation_invalid")
+
+    deadline = time.monotonic() + 300
+    while not operation.get("done") and time.monotonic() < deadline:
+        time.sleep(5)
+        operation = rollout.cloud(op_name)
+    if not operation.get("done") or operation.get("error"):
+        raise RuntimeError("etf_sync_operation_failed")
+
+    execution = operation.get("response") or {}
+    if not rollout.terminal(execution) or execution.get("succeededCount") != 1:
+        raise RuntimeError("etf_sync_execution_failed")
+
+    exe_name = str(execution.get("name", "")).rsplit("/", 1)[-1]
+    query = (
+        'resource.type="cloud_run_job" '
+        'AND resource.labels.job_name="janus-ingestion-core" '
+        f'AND labels."run.googleapis.com/execution_name"="{exe_name}"'
+    )
+    receipt: dict[str, Any] | None = None
+    for attempt in range(8):
+        proc = subprocess.run(
+            [
+                "gcloud",
+                "logging",
+                "read",
+                query,
+                f"--project={rollout.PROJECT}",
+                "--freshness=30m",
+                "--limit=100",
+                "--format=json",
+            ],
+            check=True,
+            text=True,
+            capture_output=True,
+            timeout=45,
+        )
+        for entry in json.loads(proc.stdout or "[]"):
+            jp = entry.get("jsonPayload")
+            if isinstance(jp, dict) and jp.get("operation") == "etf-catalog-sync":
+                receipt = jp
+                break
+            tp = entry.get("textPayload") or ""
+            for line in tp.splitlines():
+                if line.strip().startswith("{"):
+                    try:
+                        parsed = json.loads(line.strip())
+                    except json.JSONDecodeError:
+                        continue
+                    if isinstance(parsed, dict) and parsed.get("operation") == "etf-catalog-sync":
+                        receipt = parsed
+                        break
+            if receipt is not None:
+                break
+        if receipt is not None:
+            break
+        if attempt < 7:
+            time.sleep(5)
+
+    if receipt is None:
+        raise RuntimeError(f"etf_sync_receipt_not_found_for_{exe_name}")
+    return {"execution_name": exe_name, **receipt}
+
+
+def _run_controlled_etf_sync() -> dict[str, Any]:
+    first_run = _trigger_etf_sync_once()
+    second_run = _trigger_etf_sync_once()
+    db_readback = _run_ephemeral_diag(
+        job_name="janus-ingestion-core",
+        script=ETF_SYNC_DB_READBACK_SCRIPT,
+        marker="OPS_ETF_SYNC_DB=",
+        timeout_seconds="120s",
+    )
+    return {
+        "first_run": first_run,
+        "second_run": second_run,
+        "db_readback": db_readback,
+    }
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Stage B1/B1.5 read-only live diagnostics for L189 and L39.")
-    parser.add_argument("--mode", choices=("full", "probe-tpex-etf"), default="full")
+    parser = argparse.ArgumentParser(description="Stage B1/B1.5/B2 ops diagnostics and controlled checks.")
+    parser.add_argument(
+        "--mode",
+        choices=("full", "probe-tpex-etf", "jobs-baseline", "controlled-etf-sync"),
+        default="full",
+    )
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
 
@@ -849,6 +1035,30 @@ def main() -> None:
                 marker="OPS_PROBE_TPEX=",
                 timeout_seconds="120s",
             )
+        except Exception as exc:
+            result["fatal_error"] = f"{type(exc).__name__}:{str(exc)[:180]}"
+            raise
+        finally:
+            args.output.parent.mkdir(parents=True, exist_ok=True)
+            args.output.write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        return
+
+    if args.mode == "jobs-baseline":
+        result = {"jobs_baseline": {}}
+        try:
+            result["jobs_baseline"] = _collect_jobs_baseline()
+        except Exception as exc:
+            result["fatal_error"] = f"{type(exc).__name__}:{str(exc)[:180]}"
+            raise
+        finally:
+            args.output.parent.mkdir(parents=True, exist_ok=True)
+            args.output.write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        return
+
+    if args.mode == "controlled-etf-sync":
+        result = {"controlled_etf_sync": {}}
+        try:
+            result["controlled_etf_sync"] = _run_controlled_etf_sync()
         except Exception as exc:
             result["fatal_error"] = f"{type(exc).__name__}:{str(exc)[:180]}"
             raise
