@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: diagnose-l189-l39 or full-readback
+        description: diagnose-l189-l39, probe-tpex-etf, or full-readback
         required: false
         default: 'diagnose-l189-l39'
         type: string
@@ -287,12 +287,12 @@ jobs:
           PY
 
       - name: Run Stage B1 read-only diagnostic (L189 + L39)
-        if: inputs.mode != 'full-readback'
+        if: inputs.mode == 'diagnose-l189-l39'
         run: |
           python3 scripts/gcp/ops_diagnose_l189_l39.py --output /tmp/diag-l189-l39.json
 
       - name: Emit Stage B1 diagnostic notices
-        if: always() && inputs.mode != 'full-readback'
+        if: always() && inputs.mode == 'diagnose-l189-l39'
         run: |
           python3 - <<'PY'
           import json
@@ -319,6 +319,30 @@ jobs:
           emit_chunks("diag-l39", l39_payload)
           PY
 
+      - name: Run Stage B1.5 TPEx ETF & ingestion failure probe
+        if: inputs.mode == 'probe-tpex-etf'
+        run: |
+          python3 scripts/gcp/ops_diagnose_l189_l39.py --mode probe-tpex-etf --output /tmp/probe-tpex-etf.json
+
+      - name: Emit Stage B1.5 probe notices
+        if: always() && inputs.mode == 'probe-tpex-etf'
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          text_path = Path("/tmp/probe-tpex-etf.json")
+          data = json.loads(text_path.read_text(encoding="utf-8")) if text_path.exists() else {"missing": True}
+          payload = data.get("probe_tpex_etf", {"missing": True})
+          if data.get("fatal_error"):
+              payload = {"fatal_error": data["fatal_error"], "probe_tpex_etf": payload}
+          text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+          size = 3000
+          parts = [text[i:i+size] for i in range(0, max(1, len(text)), size)]
+          for idx, part in enumerate(parts[:12], 1):
+              print(f"::notice title=probe-tpex-{idx}of{len(parts)}::{part}")
+          PY
+
       - name: Upload ops readback artifact
         if: always()
         uses: actions/upload-artifact@v4
@@ -326,6 +350,7 @@ jobs:
           name: ops-dev-readback-l150-l189-l39
           path: |
             /tmp/diag-l189-l39.json
+            /tmp/probe-tpex-etf.json
             /tmp/ops-readback.json
           if-no-files-found: ignore
           retention-days: 7

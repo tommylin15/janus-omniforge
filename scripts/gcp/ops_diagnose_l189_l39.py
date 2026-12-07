@@ -409,6 +409,197 @@ except Exception as exc:
 print("OPS_DIAG_L39=" + json.dumps(out, sort_keys=True, ensure_ascii=False), flush=True)
 """
 
+TPEX_ETF_PROBE_SCRIPT = r"""
+import json
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+out = {"db": {}, "isin": {}, "tpex_openapi": {}}
+
+try:
+    from ingestion_core.__main__ import _control_plane
+
+    control = _control_plane()
+    try:
+        with control._tx() as cur:
+            cur.execute("SET TRANSACTION READ ONLY")
+            cur.execute("SET LOCAL statement_timeout = '15000ms'")
+
+            cur.execute(
+                "SELECT execution_id::text, config_id, trigger_type, status, "
+                "requested_at::text, finished_at::text, error_code "
+                "FROM control.executions "
+                "ORDER BY requested_at DESC LIMIT 12"
+            )
+            out["db"]["executions"] = [
+                {
+                    "execution_id": str(r[0]),
+                    "config_id": str(r[1]),
+                    "trigger_type": str(r[2]),
+                    "status": str(r[3]),
+                    "requested_at": r[4],
+                    "finished_at": r[5],
+                    "error_code": r[6],
+                }
+                for r in cur.fetchall()
+            ]
+
+            cur.execute(
+                "SELECT e.requested_at::text, ei.dataset_id, ei.source_id, ei.state, "
+                "ei.rows_received, ei.error_code, left(COALESCE(ei.safe_message, ''), 140) "
+                "FROM control.execution_items ei "
+                "JOIN control.executions e ON e.execution_id = ei.execution_id "
+                "WHERE ei.state NOT IN ('success') "
+                "ORDER BY e.requested_at DESC, ei.dataset_id LIMIT 20"
+            )
+            out["db"]["failed_execution_items"] = [
+                {
+                    "requested_at": r[0],
+                    "dataset_id": str(r[1]),
+                    "source_id": str(r[2]),
+                    "state": str(r[3]),
+                    "rows_received": int(r[4]),
+                    "error_code": r[5],
+                    "safe_message": r[6] or None,
+                }
+                for r in cur.fetchall()
+            ]
+    finally:
+        control.close()
+except Exception as exc:
+    out["db"]["error"] = f"{type(exc).__name__}:{str(exc)[:180]}"
+
+token = ""
+try:
+    from packages import etf_catalog
+
+    base_url = etf_catalog._proxy_base_url()
+    token = etf_catalog._proxy_identity_token(base_url)
+
+    def _proxy_fetch(url, timeout=15.0):
+        try:
+            req = Request(
+                base_url + "/fetch",
+                data=json.dumps({"url": url, "timeout": float(timeout)}).encode("utf-8"),
+                method="POST",
+                headers={
+                    "Authorization": "Bearer " + token,
+                    "Content-Type": "application/json",
+                    "Accept": "application/json",
+                },
+            )
+            with urlopen(req, timeout=float(timeout) + 5.0) as resp:
+                raw = resp.read(4_000_000)
+                env = json.loads(raw.decode("utf-8", "replace"))
+                err_val = env.get("error") if isinstance(env, dict) else None
+                return {
+                    "http_status": int(resp.status),
+                    "envelope_status": env.get("status") if isinstance(env, dict) else None,
+                    "envelope_http_status": env.get("http_status") if isinstance(env, dict) else None,
+                    "envelope_error": str(err_val)[:120] if err_val is not None else None,
+                    "body": env.get("body") if isinstance(env, dict) and isinstance(env.get("body"), str) else "",
+                }
+        except HTTPError as err:
+            return {
+                "http_status": int(err.code),
+                "envelope_status": None,
+                "envelope_http_status": None,
+                "envelope_error": err.read(300).decode("utf-8", "replace")[:120],
+                "body": "",
+            }
+        except Exception as exc:
+            return {
+                "http_status": None,
+                "envelope_status": None,
+                "envelope_http_status": None,
+                "envelope_error": f"{type(exc).__name__}:{str(exc)[:120]}",
+                "body": "",
+            }
+
+    def _inspect_isin_html(url):
+        res = _proxy_fetch(url, timeout=15.0)
+        body = res.pop("body") or ""
+        parser = etf_catalog._TableRows()
+        if body:
+            parser.feed(body)
+        rows = parser.rows
+        hist = {}
+        pairs = set()
+        for r in rows:
+            hist[len(r)] = hist.get(len(r), 0) + 1
+            if len(r) >= 6:
+                pairs.add((r[4][:20], r[5][:20]))
+        rows_00 = [r for r in rows if any(c.startswith("00") for c in r[:3])]
+        return {
+            **res,
+            "body_len": len(body),
+            "total_rows": len(rows),
+            "row_len_hist": {str(k): hist[k] for k in sorted(hist)},
+            "col4_col5_pairs": [[c4, c5] for c4, c5 in sorted(pairs)[:30]],
+            "section_headers": [r[0][:40] for r in rows if len(r) == 1][:20],
+            "first_8_rows": [[c[:32] for c in r[:10]] for r in rows[:8]],
+            "sample_00_rows": [[c[:32] for c in r[:10]] for r in rows_00[:8]],
+            "count_00_rows": len(rows_00),
+        }
+
+    out["isin"] = {
+        "isin_m2_I": _inspect_isin_html("https://isin.twse.com.tw/isin/class_main.jsp?Page=1&chklike=Y&issuetype=I&market=2"),
+        "isin_m2_3": _inspect_isin_html("https://isin.twse.com.tw/isin/class_main.jsp?Page=1&chklike=Y&issuetype=3&market=2"),
+        "isin_c_public_4": _inspect_isin_html("https://isin.twse.com.tw/isin/C_public.jsp?strMode=4"),
+    }
+
+    sw_res = _proxy_fetch("https://www.tpex.org.tw/openapi/swagger.json", timeout=15.0)
+    sw_body = sw_res.pop("body") or ""
+    sw_info = {**sw_res, "body_len": len(sw_body)}
+    if sw_body:
+        try:
+            sw_doc = json.loads(sw_body.lstrip("\ufeff"))
+            paths = sw_doc.get("paths") or {}
+            sw_info["total_paths"] = len(paths)
+            matched = []
+            for p in sorted(paths):
+                low = p.lower()
+                if any(tok in low for tok in ("etf", "t187ap47", "bond", "fund")):
+                    methods = paths[p]
+                    summary = ""
+                    if isinstance(methods, dict) and isinstance(methods.get("get"), dict):
+                        summary = str(methods["get"].get("summary") or "")[:40]
+                    matched.append({"path": p, "summary": summary})
+                    if len(matched) >= 30:
+                        break
+            sw_info["matched_paths"] = matched
+        except Exception as exc:
+            sw_info["parse_error"] = f"{type(exc).__name__}:{str(exc)[:120]}"
+    out["tpex_openapi"]["swagger_etf_paths"] = sw_info
+
+    t187_res = _proxy_fetch("https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap47_O", timeout=15.0)
+    t187_body = t187_res.pop("body") or ""
+    t187_info = {**t187_res, "body_len": len(t187_body)}
+    if t187_body:
+        try:
+            parsed = json.loads(t187_body.lstrip("\ufeff"))
+            if isinstance(parsed, list):
+                first = parsed[0] if parsed and isinstance(parsed[0], dict) else None
+                t187_info["count"] = len(parsed)
+                t187_info["first_keys"] = sorted(str(k) for k in first.keys()) if first else []
+                t187_info["sample_row"] = (
+                    {str(k): str(v)[:40] for k, v in first.items()} if first else None
+                )
+            else:
+                t187_info["json_type"] = type(parsed).__name__
+                t187_info["body_head"] = t187_body[:120]
+        except Exception as exc:
+            t187_info["parse_error"] = f"{type(exc).__name__}:{str(exc)[:120]}"
+            t187_info["body_head"] = t187_body[:120]
+    out["tpex_openapi"]["tpex_t187ap47_O"] = t187_info
+except Exception as exc:
+    out["probe_error"] = f"{type(exc).__name__}:{str(exc)[:180]}"
+finally:
+    token = ""
+
+print("OPS_PROBE_TPEX=" + json.dumps(out, sort_keys=True, ensure_ascii=False), flush=True)
+"""
+
 
 def _extract_job_metadata(job_name: str) -> dict[str, Any]:
     data = rollout.job(job_name)
@@ -644,11 +835,29 @@ def _run_ephemeral_diag(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Stage B1 read-only live diagnostics for L189 and L39.")
+    parser = argparse.ArgumentParser(description="Stage B1/B1.5 read-only live diagnostics for L189 and L39.")
+    parser.add_argument("--mode", choices=("full", "probe-tpex-etf"), default="full")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
 
-    result: dict[str, Any] = {
+    if args.mode == "probe-tpex-etf":
+        result: dict[str, Any] = {"probe_tpex_etf": {}}
+        try:
+            result["probe_tpex_etf"] = _run_ephemeral_diag(
+                job_name="janus-ingestion-core",
+                script=TPEX_ETF_PROBE_SCRIPT,
+                marker="OPS_PROBE_TPEX=",
+                timeout_seconds="120s",
+            )
+        except Exception as exc:
+            result["fatal_error"] = f"{type(exc).__name__}:{str(exc)[:180]}"
+            raise
+        finally:
+            args.output.parent.mkdir(parents=True, exist_ok=True)
+            args.output.write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        return
+
+    result = {
         "jobs": {},
         "recent_ingestion_executions": {},
         "l189_diag": {},
