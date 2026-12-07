@@ -1,10 +1,10 @@
 {
   "intent": "verify-ghcr-candidate-boundary",
-  "sha": "603b7ec1d8695d8ca206d62d0211ed90d6daad4e",
+  "sha": "addc53490e16395e5bdd4e45039632f6bb2ba27c",
   "scope": "read-only",
   "no_gcp_mutation": true,
-  "purpose": "2026-11-29 AI-REF GeminiInsightCaller + ai-insight-v2 batch (PreviousInsight fix, 603b7ec1)：Release #46226496304 與 0% Candidate #46226891638 PASS；驗證既有 OAuth、個人策略、Owner/Admin/MCP 與公開行情邊界；不切流、不改 Jobs/Scheduler/PG/IAM 或 Owner 資料。",
-  "request_attempt": 81,
+  "purpose": "2026-12-07 Stage B2 L189+L39 fixes (addc5349)：Release #47823919295 與 0% Candidate #47824973273 PASS；驗證既有 OAuth、個人策略、Owner/Admin/MCP 與公開行情邊界；不切流、不改 Jobs/Scheduler/PG/IAM 或 Owner 資料。",
+  "request_attempt": 82,
   "personal_strategy_access_check": true,
   "market_index_quote_check": true
 }
