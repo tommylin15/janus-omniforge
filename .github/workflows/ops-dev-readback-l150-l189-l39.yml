@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: diagnose-l189-l39, probe-tpex-etf, jobs-baseline, controlled-etf-sync, probe-daily-failure, or full-readback
+        description: diagnose-l189-l39, probe-tpex-etf, jobs-baseline, controlled-etf-sync, probe-daily-failure, probe-daily-details, or full-readback
         required: false
         default: 'diagnose-l189-l39'
         type: string
@@ -460,6 +460,73 @@ jobs:
           emit_chunks("daily-adapters", pdf.get("adapter_probes", {"missing": True}))
           PY
 
+      - name: Run Stage D1.5 read-only daily details probe
+        if: inputs.mode == 'probe-daily-details'
+        run: |
+          python3 scripts/gcp/ops_diagnose_l189_l39.py --mode probe-daily-details --output /tmp/probe-daily-details.json
+
+      - name: Emit Stage D1.5 logs notices
+        if: always() && inputs.mode == 'probe-daily-details'
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          def emit_chunks(prefix, obj):
+              text = json.dumps(obj, ensure_ascii=True, separators=(",", ":"))
+              size = 2800
+              parts = [text[i:i+size] for i in range(0, max(1, len(text)), size)]
+              for idx, part in enumerate(parts[:10], 1):
+                  print(f"::notice title={prefix}-{idx}of{len(parts)}::{part}")
+
+          p = Path("/tmp/probe-daily-details.json")
+          data = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {"missing": True}
+          payload = data.get("recent_logs", {"missing": True})
+          if data.get("fatal_error"):
+              payload = {"fatal_error": data["fatal_error"], "recent_logs": payload}
+          emit_chunks("d15-logs", payload)
+          PY
+
+      - name: Emit Stage D1.5 coverage and TPEx web notices
+        if: always() && inputs.mode == 'probe-daily-details'
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          def emit_chunks(prefix, obj):
+              text = json.dumps(obj, ensure_ascii=True, separators=(",", ":"))
+              size = 2800
+              parts = [text[i:i+size] for i in range(0, max(1, len(text)), size)]
+              for idx, part in enumerate(parts[:10], 1):
+                  print(f"::notice title={prefix}-{idx}of{len(parts)}::{part}")
+
+          p = Path("/tmp/probe-daily-details.json")
+          data = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {"missing": True}
+          pdd = data.get("probe_daily_details") if isinstance(data.get("probe_daily_details"), dict) else {}
+          emit_chunks("d15-cov", pdd.get("cov", {"missing": True}))
+          PY
+
+      - name: Emit Stage D1.5 supplement diag notices
+        if: always() && inputs.mode == 'probe-daily-details'
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          def emit_chunks(prefix, obj):
+              text = json.dumps(obj, ensure_ascii=True, separators=(",", ":"))
+              size = 2800
+              parts = [text[i:i+size] for i in range(0, max(1, len(text)), size)]
+              for idx, part in enumerate(parts[:10], 1):
+                  print(f"::notice title={prefix}-{idx}of{len(parts)}::{part}")
+
+          p = Path("/tmp/probe-daily-details.json")
+          data = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {"missing": True}
+          pdd = data.get("probe_daily_details") if isinstance(data.get("probe_daily_details"), dict) else {}
+          emit_chunks("d15-supp", pdd.get("supp_diag", {"missing": True}))
+          PY
+
       - name: Upload ops readback artifact
         if: always()
         uses: actions/upload-artifact@v4
@@ -471,6 +538,7 @@ jobs:
             /tmp/jobs-baseline.json
             /tmp/etf-sync.json
             /tmp/probe-daily-failure.json
+            /tmp/probe-daily-details.json
             /tmp/ops-readback.json
           if-no-files-found: ignore
           retention-days: 7

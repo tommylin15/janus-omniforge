@@ -1805,15 +1805,558 @@ def _run_ephemeral_multi_diag(
     return {"execution_name": exe_name, **found}
 
 
+DAILY_DETAILS_PROBE_SCRIPT = r"""
+from datetime import date, datetime, timedelta, timezone
+import json
+import os
+import traceback
+from urllib.error import HTTPError
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+from zoneinfo import ZoneInfo
+
+# 1. OPS_D15_COV=
+cov_out = {
+    "db": {},
+    "adapters_coverage": {},
+    "twse_t86_allbut0999": {},
+    "tpex_web_margin_balance": {},
+    "tpex_web_margin_sbl": {},
+}
+symbol_markets = {}
+members_by_market = {"TWSE": set(), "TPEX": set()}
+try:
+    from ingestion_core.__main__ import _control_plane
+    from ingestion_core.adapters import CollectionRequest
+    from ingestion_core.first_batch import dataset_adapters
+    from ingestion_core.full_market import coverage_receipt
+    from packages import etf_catalog
+
+    control = _control_plane()
+    try:
+        with control._tx() as cur:
+            cur.execute("SET TRANSACTION READ ONLY")
+            cur.execute("SET LOCAL statement_timeout = '15000ms'")
+
+            cur.execute(
+                "SELECT symbol, market FROM control.stock_master "
+                "WHERE symbol = ANY(%s)",
+                (["3363", "2413", "2344", "2891", "3491"],),
+            )
+            symbol_markets = {str(r[0]): str(r[1]) for r in cur.fetchall()}
+
+            cur.execute(
+                "SELECT source_id, dataset_id, success_count, failure_count, "
+                "last_fetched_at::text, latest_observation_at::text, "
+                "last_state, expected_symbols, received_symbols "
+                "FROM control.source_health ORDER BY dataset_id, source_id"
+            )
+            cov_out["db"]["source_health"] = [
+                {
+                    "source_id": str(r[0]),
+                    "dataset_id": str(r[1]),
+                    "success_count": int(r[2]),
+                    "failure_count": int(r[3]),
+                    "last_fetched_at": r[4],
+                    "latest_observation_at": r[5],
+                    "last_state": r[6],
+                    "expected_symbols": r[7],
+                    "received_symbols": r[8],
+                }
+                for r in cur.fetchall()
+            ]
+
+            cur.execute(
+                "SELECT execution_id::text, status, requested_at::text, "
+                "finished_at::text, error_code "
+                "FROM control.executions "
+                "WHERE COALESCE(request_options->>'operation', '') <> 'stock-supplement' "
+                "  AND trigger_type = 'collection' "
+                "ORDER BY requested_at DESC LIMIT 4"
+            )
+            recent_execs = [
+                {
+                    "execution_id": str(r[0]),
+                    "status": str(r[1]),
+                    "requested_at": r[2],
+                    "finished_at": r[3],
+                    "error_code": r[4],
+                }
+                for r in cur.fetchall()
+            ]
+            cov_out["db"]["recent_executions"] = recent_execs
+            eids = [e["execution_id"] for e in recent_execs]
+            if eids:
+                cur.execute(
+                    "SELECT execution_id::text, item_key, source_id, dataset_id, "
+                    "state, rows_received, error_code "
+                    "FROM control.execution_items "
+                    "WHERE execution_id::text = ANY(%s) AND state <> 'success' "
+                    "ORDER BY execution_id, dataset_id, source_id, item_key",
+                    (eids,),
+                )
+                cov_out["db"]["non_success_items"] = [
+                    {
+                        "execution_id": str(r[0])[:8],
+                        "item_key": str(r[1]),
+                        "source_id": str(r[2]),
+                        "dataset_id": str(r[3]),
+                        "state": str(r[4]),
+                        "rows_received": int(r[5]),
+                        "error_code": r[6],
+                    }
+                    for r in cur.fetchall()
+                ]
+            else:
+                cov_out["db"]["non_success_items"] = []
+
+            try:
+                cur.execute(
+                    "SELECT symbol, metric, as_of_date::text, "
+                    "payload_json->>'status', payload_json->>'count', "
+                    "payload_json->>'months_with_valid_observation', "
+                    "payload_json->>'earliest', payload_json->>'latest' "
+                    "FROM control.stock_valuation_five_year "
+                    "WHERE symbol = ANY(%s) ORDER BY symbol, metric",
+                    (["3363", "2413", "2344", "2891", "3491"],),
+                )
+                cov_out["db"]["stock_valuation_five_year"] = [
+                    {
+                        "symbol": str(r[0]),
+                        "metric": str(r[1]),
+                        "as_of_date": r[2],
+                        "status": r[3],
+                        "count": int(r[4]) if r[4] is not None else None,
+                        "months": int(r[5]) if r[5] is not None else None,
+                        "earliest": r[6],
+                        "latest": r[7],
+                    }
+                    for r in cur.fetchall()
+                ]
+            except Exception as exc:
+                cov_out["db"]["stock_valuation_five_year_err"] = f"{type(exc).__name__}:{str(exc)[:140]}"
+
+            universe = control.full_market_snapshot()
+            for item in universe.get("items") or []:
+                mkt = item.get("market")
+                if mkt in members_by_market:
+                    members_by_market[mkt].add(str(item.get("symbol")))
+            cov_out["db"]["universe_status"] = universe.get("status")
+            cov_out["db"]["universe_counts"] = {k: len(v) for k, v in members_by_market.items()}
+    finally:
+        control.close()
+
+    token = ""
+    try:
+        base_url = etf_catalog._proxy_base_url()
+        token = etf_catalog._proxy_identity_token(base_url)
+
+        def _proxy_fetch(url, timeout=15.0):
+            try:
+                req = Request(
+                    base_url + "/fetch",
+                    data=json.dumps({"url": url, "timeout": float(timeout)}).encode("utf-8"),
+                    method="POST",
+                    headers={
+                        "Authorization": "Bearer " + token,
+                        "Content-Type": "application/json",
+                        "Accept": "application/json",
+                    },
+                )
+                with urlopen(req, timeout=float(timeout) + 6.0) as resp:
+                    raw = resp.read(4_500_000)
+                    env = json.loads(raw.decode("utf-8", "replace"))
+                    body = env.get("body") if isinstance(env, dict) and isinstance(env.get("body"), str) else ""
+                    err_val = env.get("error") if isinstance(env, dict) else None
+                    raw_body = body.encode("utf-8") if body else None
+                    return {
+                        "proxy_http_status": int(resp.status),
+                        "envelope_status": env.get("status") if isinstance(env, dict) else None,
+                        "envelope_http_status": env.get("http_status") if isinstance(env, dict) else None,
+                        "envelope_error": str(err_val)[:120] if err_val is not None else None,
+                        "body_len": len(body),
+                        "truncated_2mb": len(body) >= 1_999_990,
+                    }, raw_body
+            except HTTPError as err:
+                return {"proxy_http_status": int(err.code), "envelope_error": err.read(300).decode("utf-8", "replace")[:140]}, None
+            except Exception as exc:
+                return {"error": f"{type(exc).__name__}:{str(exc)[:140]}"}, None
+
+        def _compact_receipt(expected_set, received_set, market):
+            rec = coverage_receipt(expected_set, received_set, market)
+            missing = rec.pop("missing", [])
+            rec["missing_sample"] = missing[:5]
+            return rec
+
+        base_adapters = dataset_adapters(transport=lambda _u: b"[]")
+        probe_dates = (date(2026, 12, 4), date(2026, 12, 7))
+        for key in (
+            "twse-financing",
+            "twse-securities-lending-short",
+            "twse-market-activity",
+            "tpex-market-activity",
+            "tpex-financing",
+            "tpex-securities-lending-short",
+        ):
+            adapter = base_adapters[key]
+            mkt = adapter.market
+            expected_set = members_by_market.get(mkt, set())
+            per_date = {}
+            for td in probe_dates:
+                req = CollectionRequest(
+                    execution_id="d15-probe",
+                    trace_id="d15-trace",
+                    source_id=adapter.source_id,
+                    dataset_id=adapter.dataset_id,
+                    market=mkt,
+                    symbols=("2330", "5274"),
+                    window_start=td,
+                    window_end=td,
+                    timeout_seconds=12.0,
+                )
+                url = adapter.url_builder(req) if adapter.url_builder else adapter.endpoint
+                meta, raw_body = _proxy_fetch(url, timeout=15.0)
+                if not raw_body:
+                    per_date[td.isoformat()] = {"meta": meta, "adapter_ok": False, "reason": "no_body"}
+                    continue
+                try:
+                    resp = dataset_adapters(transport=lambda _u, b=raw_body: b)[key].fetch(req)
+                    received_for_date = {
+                        str(r.get("symbol", ""))
+                        for r in resp.rows
+                        if str(r.get("trade_date", ""))[:10] == td.isoformat()
+                        and (adapter.dataset_id not in {"financing", "securities_lending_short", "day_trading"} or r.get("value") is not None)
+                    }
+                    received_any_date = {
+                        str(r.get("symbol", ""))
+                        for r in resp.rows
+                        if adapter.dataset_id not in {"financing", "securities_lending_short", "day_trading"} or r.get("value") is not None
+                    }
+                    trade_dates = sorted({str(r.get("trade_date", ""))[:10] for r in resp.rows if r.get("trade_date")})[:8]
+                    per_date[td.isoformat()] = {
+                        "meta": meta,
+                        "adapter_ok": True,
+                        "rows_count": len(resp.rows),
+                        "trade_dates": trade_dates,
+                        "coverage_for_date": _compact_receipt(expected_set, received_for_date, mkt),
+                        "coverage_any_date": _compact_receipt(expected_set, received_any_date, mkt),
+                    }
+                except Exception as exc:
+                    per_date[td.isoformat()] = {
+                        "meta": meta,
+                        "adapter_ok": False,
+                        "error_type": type(exc).__name__,
+                        "error_msg": str(exc)[:160],
+                    }
+            cov_out["adapters_coverage"][key] = per_date
+
+        # Test T86 selectType=ALLBUT0999 for 2026-12-07
+        t86_url = "https://www.twse.com.tw/rwd/zh/fund/T86?" + urlencode(
+            {"selectType": "ALLBUT0999", "response": "json", "date": "20261207"}
+        )
+        t86_meta, t86_raw = _proxy_fetch(t86_url, timeout=15.0)
+        if t86_raw:
+            try:
+                td = date(2026, 12, 7)
+                t86_adapter = dataset_adapters(transport=lambda _u, b=t86_raw: b)["twse-institutional"]
+                t86_req = CollectionRequest("d15", "d15", "twse", "institutional", "TWSE", ("2330",), td, td, 12.0)
+                t86_resp = t86_adapter.fetch(t86_req)
+                rec_syms = {str(r.get("symbol", "")) for r in t86_resp.rows if str(r.get("trade_date", ""))[:10] == "2026-12-07"}
+                cov_out["twse_t86_allbut0999"] = {
+                    "url": t86_url,
+                    "meta": t86_meta,
+                    "adapter_ok": True,
+                    "rows_count": len(t86_resp.rows),
+                    "coverage_for_date": _compact_receipt(members_by_market["TWSE"], rec_syms, "TWSE"),
+                }
+            except Exception as exc:
+                cov_out["twse_t86_allbut0999"] = {"url": t86_url, "meta": t86_meta, "adapter_ok": False, "error": f"{type(exc).__name__}:{str(exc)[:160]}"}
+        else:
+            cov_out["twse_t86_allbut0999"] = {"url": t86_url, "meta": t86_meta, "adapter_ok": False}
+
+        def _probe_tpex_web(path):
+            out = {}
+            tpex_set = members_by_market["TPEX"]
+            for td in probe_dates:
+                url = f"https://www.tpex.org.tw{path}?" + urlencode({"date": td.strftime("%Y/%m/%d"), "id": "", "response": "json"})
+                meta, raw_b = _proxy_fetch(url, timeout=15.0)
+                entry = {"url": url, "meta": meta}
+                if raw_b:
+                    try:
+                        doc = json.loads(raw_b)
+                        entry["json_type"] = type(doc).__name__
+                        if isinstance(doc, dict):
+                            entry["stat"] = str(doc.get("stat", ""))[:60] if "stat" in doc else None
+                            entry["date"] = doc.get("date")
+                            entry["keys"] = sorted(str(k) for k in doc.keys())[:12]
+                            tables = []
+                            for t in (doc.get("tables") or [])[:4]:
+                                if not isinstance(t, dict):
+                                    continue
+                                data_rows = t.get("data") or []
+                                col0 = {str(r[0]).strip() for r in data_rows if isinstance(r, list) and r}
+                                tables.append({
+                                    "title": str(t.get("title", ""))[:36],
+                                    "fields_len": len(t.get("fields") or []),
+                                    "fields_head": [str(f)[:20] for f in (t.get("fields") or [])[:10]],
+                                    "data_len": len(data_rows),
+                                    "tpex_overlap": len(col0 & tpex_set),
+                                    "row0_head": [str(x)[:18] for x in (data_rows[0][:8] if data_rows and isinstance(data_rows[0], list) else [])],
+                                })
+                            entry["tables"] = tables
+                    except Exception as exc:
+                        entry["parse_error"] = f"{type(exc).__name__}:{str(exc)[:120]}"
+                        entry["head"] = raw_b[:160].decode("utf-8", "replace")
+                out[td.isoformat()] = entry
+            return out
+
+        cov_out["tpex_web_margin_balance"] = _probe_tpex_web("/www/zh-tw/margin/balance")
+        cov_out["tpex_web_margin_sbl"] = _probe_tpex_web("/www/zh-tw/margin/sbl")
+    finally:
+        token = ""
+except Exception as exc:
+    cov_out["error"] = f"{type(exc).__name__}:{str(exc)[:180]}"
+
+print("OPS_D15_COV=" + json.dumps(cov_out, sort_keys=True, ensure_ascii=True), flush=True)
+
+# 2. OPS_D15_SUPP_DIAG= (strictly read-only Iceberg core + FinMind dry-run)
+supp_diag = {"2891_revenue": {}, "3491_ohlcv": {}, "symbol_markets": symbol_markets}
+core = None
+try:
+    from ingestion_core.__main__ import _iceberg_core
+    from ingestion_core.data_supplement import _fetch, _rows
+    from ingestion_core.dq import validate_ohlcv
+    from ingestion_core.stock_supplement import revenue_months
+    from ingestion_core.supplement_sources import finmind_rows, parse_prices, parse_revenue
+
+    core_bucket = os.environ.get("CORE_BUCKET", "").strip()
+    core = _iceberg_core(core_bucket, read_only=True)
+    taipei_today = datetime.now(ZoneInfo("Asia/Taipei")).date()
+    today = date(2026, 12, 7)
+    supp_diag["taipei_today"] = taipei_today.isoformat()
+    supp_diag["probe_today"] = today.isoformat()
+
+    # Diagnose 2891 revenue
+    rev_diag = {}
+    try:
+        existing_2891 = _rows(core, "financials", ("2891",))
+        rev_rows = [
+            r for r in existing_2891
+            if str(r.get("metric", "")).startswith("monthly_revenue")
+            and r.get("unit") in {"TWD", "TWD_thousands"}
+        ]
+        none_month = [r for r in rev_rows if r.get("fiscal_month") is None]
+        none_year = [r for r in rev_rows if r.get("fiscal_year") is None]
+        existing_periods = {
+            (int(r["fiscal_year"]), int(r["fiscal_month"]))
+            for r in rev_rows
+            if r.get("period_basis") == "monthly" and r.get("value") is not None and r.get("fiscal_month")
+        }
+        expected_months = sorted(revenue_months(today))
+        missing_months = sorted(set(revenue_months(today)) - existing_periods)
+        rev_diag["existing_total_financials"] = len(existing_2891)
+        rev_diag["existing_rev_metric_unit_count"] = len(rev_rows)
+        rev_diag["none_fiscal_month_count"] = len(none_month)
+        rev_diag["none_fiscal_year_count"] = len(none_year)
+        rev_diag["source_ids"] = sorted({str(r.get("source_id")) for r in rev_rows})
+        rev_diag["period_bases"] = sorted({str(r.get("period_basis")) for r in rev_rows})
+        rev_diag["sample_none_fiscal_month"] = [
+            {
+                "fiscal_year": r.get("fiscal_year"),
+                "fiscal_quarter": r.get("fiscal_quarter"),
+                "fiscal_month": r.get("fiscal_month"),
+                "metric": r.get("metric"),
+                "unit": r.get("unit"),
+                "period_basis": r.get("period_basis"),
+                "source_id": r.get("source_id"),
+                "fiscal_period_end": r.get("fiscal_period_end"),
+                "provenance_id_present": bool(r.get("provenance_id")),
+            }
+            for r in none_month[:8]
+        ]
+        rev_diag["existing_periods_covered"] = sorted(existing_periods)
+        rev_diag["expected_months_count"] = len(expected_months)
+        rev_diag["missing_months"] = missing_months
+        rev_diag["reused_guard_passes"] = (set(revenue_months(today)) <= existing_periods)
+
+        # Simulate FinMind + line 153 + line 191 in memory
+        start_rev = today - timedelta(days=550)
+        fm_rev_url = "https://api.finmindtrade.com/api/v4/data?" + urlencode({
+            "dataset": "TaiwanStockMonthRevenue",
+            "data_id": "2891",
+            "start_date": start_rev.isoformat(),
+            "end_date": today.isoformat(),
+        })
+        try:
+            raw_rev, _ = _fetch(fm_rev_url)
+            now_iso = datetime.now(timezone.utc).isoformat()
+            parsed_rev = parse_revenue(raw_rev, "2891", start=start_rev, end=today, received_at=now_iso)
+            rev_diag["finmind_parsed_count"] = len(parsed_rev)
+            rev_diag["finmind_filtered_count"] = len([r for r in parsed_rev if (r["fiscal_year"], r["fiscal_month"]) in revenue_months(today)])
+        except Exception as exc:
+            rev_diag["finmind_fetch_or_parse_error"] = f"{type(exc).__name__}:{str(exc)[:180]}"
+
+        try:
+            _known = {
+                (int(r["fiscal_year"]), int(r.get("fiscal_month") or r["fiscal_quarter"]))
+                for r in existing_2891
+                if r.get("value") is not None
+                and r.get("provenance_id")
+                and str(r.get("metric", "")).startswith("monthly_revenue")
+                and r.get("unit") in {"TWD", "TWD_thousands"}
+            }
+            rev_diag["sim_known_ok"] = True
+            rev_diag["sim_known_count"] = len(_known)
+        except Exception as exc:
+            rev_diag["sim_known_ok"] = False
+            rev_diag["sim_known_error"] = f"{type(exc).__name__}:{str(exc)[:180]}"
+            rev_diag["sim_known_tb"] = traceback.format_exc()[-400:]
+
+        try:
+            _persisted = [
+                r for r in existing_2891
+                if r.get("source_id") in {"twse", "tpex", "mops", "finmind", "yahoo-finance"}
+                and r.get("provenance_id")
+                and str(r.get("metric", "")).startswith("monthly_revenue")
+                and r.get("unit") in {"TWD", "TWD_thousands"}
+            ]
+            _periods = {(int(r["fiscal_year"]), int(r["fiscal_month"])) for r in _persisted}
+            rev_diag["sim_line191_ok"] = True
+            rev_diag["sim_line191_count"] = len(_periods)
+        except Exception as exc:
+            rev_diag["sim_line191_ok"] = False
+            rev_diag["sim_line191_error"] = f"{type(exc).__name__}:{str(exc)[:180]}"
+            rev_diag["sim_line191_tb"] = traceback.format_exc()[-400:]
+    except Exception as exc:
+        rev_diag["error"] = f"{type(exc).__name__}:{str(exc)[:180]}"
+    supp_diag["2891_revenue"] = rev_diag
+
+    # Diagnose 3491 ohlcv
+    ohlcv_diag = {}
+    try:
+        start_px = today - timedelta(days=400)
+        mkt_3491 = symbol_markets.get("3491", "TPEX")
+        existing_3491 = _rows(
+            core, "ohlcv", ("3491",),
+            date_field="trade_date", start_date=start_px.isoformat(), end_date=today.isoformat(),
+        )
+        ex_dates = sorted({str(r.get("trade_date"))[:10] for r in existing_3491 if r.get("close") is not None})
+        ohlcv_diag["market"] = mkt_3491
+        ohlcv_diag["existing_count"] = len(existing_3491)
+        ohlcv_diag["existing_distinct_dates"] = len(ex_dates)
+        ohlcv_diag["existing_min_date"] = ex_dates[0] if ex_dates else None
+        ohlcv_diag["existing_max_date"] = ex_dates[-1] if ex_dates else None
+        ohlcv_diag["existing_sources"] = sorted({str(r.get("source_id")) for r in existing_3491})
+
+        fm_px_url = "https://api.finmindtrade.com/api/v4/data?" + urlencode({
+            "dataset": "TaiwanStockPrice",
+            "data_id": "3491",
+            "start_date": start_px.isoformat(),
+            "end_date": today.isoformat(),
+        })
+        try:
+            raw_px, _ = _fetch(fm_px_url)
+            now_iso = datetime.now(timezone.utc).isoformat()
+            try:
+                rows_raw = finmind_rows(raw_px, "3491", start_px, today)
+                ohlcv_diag["finmind_rows_count"] = len(rows_raw)
+                ohlcv_diag["finmind_min_date"] = min(str(r.get("date")) for r in rows_raw) if rows_raw else None
+                ohlcv_diag["finmind_max_date"] = max(str(r.get("date")) for r in rows_raw) if rows_raw else None
+                cand_rows = []
+                num_err = None
+                try:
+                    cand_rows = [
+                        {
+                            "symbol": "3491",
+                            "market": mkt_3491,
+                            "trade_date": row["date"],
+                            "open": str(row["open"]),
+                            "high": str(row["max"]),
+                            "low": str(row["min"]),
+                            "close": str(row["close"]),
+                            "volume_shares": str(row["Trading_Volume"]),
+                            "turnover_twd": str(row["Trading_money"]),
+                            "source_id": "finmind",
+                            "observed_at": now_iso,
+                        }
+                        for row in rows_raw
+                    ]
+                except Exception as exc:
+                    num_err = f"{type(exc).__name__}:{str(exc)[:160]}"
+                if num_err:
+                    ohlcv_diag["cand_build_error"] = num_err
+                else:
+                    dq = validate_ohlcv(cand_rows, analysis_as_of=today)
+                    ohlcv_diag["dq_accepted_count"] = len(dq.accepted)
+                    ohlcv_diag["dq_quarantined_count"] = len(dq.quarantined)
+                    ohlcv_diag["dq_warnings_count"] = len(dq.warnings)
+                    ohlcv_diag["dq_quarantined_sample"] = [
+                        {
+                            "trade_date": r.get("trade_date"),
+                            "open": r.get("open"),
+                            "high": r.get("high"),
+                            "low": r.get("low"),
+                            "close": r.get("close"),
+                            "volume_shares": r.get("volume_shares"),
+                            "violations": [v.to_dict() for v in vs],
+                        }
+                        for r, vs in dq.quarantined[:5]
+                    ]
+            except Exception as exc:
+                ohlcv_diag["finmind_rows_error"] = f"{type(exc).__name__}:{str(exc)[:180]}"
+
+            try:
+                parsed_px = parse_prices(raw_px, "3491", mkt_3491, start=start_px, end=today, received_at=now_iso)
+                ohlcv_diag["parse_prices_ok"] = True
+                ohlcv_diag["parse_prices_count"] = len(parsed_px)
+            except Exception as exc:
+                ohlcv_diag["parse_prices_ok"] = False
+                ohlcv_diag["parse_prices_error"] = f"{type(exc).__name__}:{str(exc)[:180]}"
+        except Exception as exc:
+            ohlcv_diag["finmind_fetch_error"] = f"{type(exc).__name__}:{str(exc)[:180]}"
+    except Exception as exc:
+        ohlcv_diag["error"] = f"{type(exc).__name__}:{str(exc)[:180]}"
+    supp_diag["3491_ohlcv"] = ohlcv_diag
+except Exception as exc:
+    supp_diag["error"] = f"{type(exc).__name__}:{str(exc)[:180]}"
+finally:
+    if core is not None:
+        core.close()
+
+print("OPS_D15_SUPP_DIAG=" + json.dumps(supp_diag, sort_keys=True, ensure_ascii=True), flush=True)
+"""
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Stage B1/B1.5/B2/D1 ops diagnostics and controlled checks.")
+    parser = argparse.ArgumentParser(description="Stage B1/B1.5/B2/D1/D1.5 ops diagnostics and controlled checks.")
     parser.add_argument(
         "--mode",
-        choices=("full", "probe-tpex-etf", "jobs-baseline", "controlled-etf-sync", "probe-daily-failure"),
+        choices=("full", "probe-tpex-etf", "jobs-baseline", "controlled-etf-sync", "probe-daily-failure", "probe-daily-details"),
         default="full",
     )
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
+
+    if args.mode == "probe-daily-details":
+        result: dict[str, Any] = {"recent_logs": {}, "probe_daily_details": {}}
+        try:
+            result["recent_logs"] = _collect_recent_ingestion_failure_logs()
+            result["probe_daily_details"] = _run_ephemeral_multi_diag(
+                job_name="janus-ingestion-core",
+                script=DAILY_DETAILS_PROBE_SCRIPT,
+                markers={
+                    "cov": "OPS_D15_COV=",
+                    "supp_diag": "OPS_D15_SUPP_DIAG=",
+                },
+                timeout_seconds="180s",
+            )
+        except Exception as exc:
+            result["fatal_error"] = f"{type(exc).__name__}:{str(exc)[:180]}"
+            raise
+        finally:
+            args.output.parent.mkdir(parents=True, exist_ok=True)
+            args.output.write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        return
 
     if args.mode == "probe-daily-failure":
         result: dict[str, Any] = {"recent_logs": {}, "probe_daily_failure": {}}
