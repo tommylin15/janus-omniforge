@@ -1,10 +1,10 @@
 {
   "intent": "verify-ghcr-candidate-boundary",
-  "sha": "addc53490e16395e5bdd4e45039632f6bb2ba27c",
+  "sha": "70bbb13e841e755705bf06257ca6d7ca5e5237bc",
   "scope": "read-only",
   "no_gcp_mutation": true,
-  "purpose": "2026-12-07 Stage B2 L189+L39 fixes (addc5349)：Release #47823919295 與 0% Candidate #47824973273 PASS；驗證既有 OAuth、個人策略、Owner/Admin/MCP 與公開行情邊界；不切流、不改 Jobs/Scheduler/PG/IAM 或 Owner 資料。",
-  "request_attempt": 82,
+  "purpose": "2026-12-08 Stage D2 daily ingestion fix (70bbb13e)：Release #47969288514 與 0% Candidate #47970288907 PASS；驗證既有 OAuth、個人策略、Owner/Admin/MCP 與公開行情邊界；不切流、不改 Jobs/Scheduler/PG/IAM 或 Owner 資料。",
+  "request_attempt": 83,
   "personal_strategy_access_check": true,
   "market_index_quote_check": true
 }
