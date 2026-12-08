@@ -2,15 +2,15 @@
   "intent": "approved-dev-ghcr-jobs-rollout",
   "approved": true,
   "scope": "existing-dev-four-jobs",
-  "sha": "addc53490e16395e5bdd4e45039632f6bb2ba27c",
-  "release_run": "47823919295",
+  "sha": "70bbb13e841e755705bf06257ca6d7ca5e5237bc",
+  "release_run": "47969288514",
   "rollback_mode": "reversible_ghcr",
   "accept_no_old_image_rollback": false,
   "rollback_images": {
-    "janus-batch-controller": "ghcr.io/tommylin15/janus-ingestion-core@sha256:83341706b241878a15f5ff820e03269c9d24e49d1a756d4cd733c44c9e3b485f",
-    "janus-ingestion-core": "ghcr.io/tommylin15/janus-ingestion-core@sha256:83341706b241878a15f5ff820e03269c9d24e49d1a756d4cd733c44c9e3b485f",
-    "janus-intelligence-mart": "ghcr.io/tommylin15/janus-intelligence-mart@sha256:ea072b641525514426c17e361c7a4ab30d4bd277504d6bea4c2aa0b9871c69a9",
-    "janus-private-pipeline": "ghcr.io/tommylin15/janus-private-pipeline@sha256:187dfd36f3fb43fa09f03da475edb5321fe02f43b3a45bf585a99b4c4472d8cf"
+    "janus-batch-controller": "ghcr.io/tommylin15/janus-ingestion-core@sha256:c618ff9338212053ae15840ceea4385a5a49f79c5dd7f42d45fb23a9a820f0af",
+    "janus-ingestion-core": "ghcr.io/tommylin15/janus-ingestion-core@sha256:c618ff9338212053ae15840ceea4385a5a49f79c5dd7f42d45fb23a9a820f0af",
+    "janus-intelligence-mart": "ghcr.io/tommylin15/janus-intelligence-mart@sha256:442bf29541339c018d48335f01ceb2d1080278bab3594261ba6c779d5a4420e4",
+    "janus-private-pipeline": "ghcr.io/tommylin15/janus-private-pipeline@sha256:88c2de00e1eb69f8f41b510f9231fce375586c37ebaa6a65edb02894510dc2b6"
   },
   "rollback_config_hashes": {
     "janus-batch-controller": "2a12f1d6ae5d2dc3dc3c208b12bfc1e32e2ac87f02ff68462a935bc056b19acc",
@@ -18,15 +18,15 @@
     "janus-intelligence-mart": "8a0b08739945780cdc63ef6e6d780188717a6719dc0c23f657a2ef4c2b9b3df5",
     "janus-private-pipeline": "23e6449577d7db081cd416824a60d25bb90c3253f762843d68b4f17deabd4a6f"
   },
-  "auth_boundary_run": "47825314810",
-  "request_attempt": 82,
+  "auth_boundary_run": "47970544491",
+  "request_attempt": 83,
   "safety": "保留單一兩小時Scheduler、共同Git-ref lease、全分頁在途fence、8次唯讀canary與固定映像失敗回復；只更新映像，完整Job設定hash維持不變。",
-  "authorization": "User 2026-12-07 explicitly approved completing L39, L189, and L150 with gemini-4-hydrogen LOW via gemini-key-bundle, TPEx ETF fix, and Dev Jobs rollout.",
+  "authorization": "User 2026-12-08 explicitly approved fixing the daily ingestion failure chain ('把每日的失敗修掉'), deploying fixed Dev four Jobs while keeping Dev API untouched at addc5349.",
   "rollback_source_shas": {
-    "janus-batch-controller": "603b7ec1d8695d8ca206d62d0211ed90d6daad4e",
-    "janus-ingestion-core": "603b7ec1d8695d8ca206d62d0211ed90d6daad4e",
-    "janus-intelligence-mart": "603b7ec1d8695d8ca206d62d0211ed90d6daad4e",
-    "janus-private-pipeline": "603b7ec1d8695d8ca206d62d0211ed90d6daad4e"
+    "janus-batch-controller": "addc53490e16395e5bdd4e45039632f6bb2ba27c",
+    "janus-ingestion-core": "addc53490e16395e5bdd4e45039632f6bb2ba27c",
+    "janus-intelligence-mart": "addc53490e16395e5bdd4e45039632f6bb2ba27c",
+    "janus-private-pipeline": "addc53490e16395e5bdd4e45039632f6bb2ba27c"
   },
-  "purpose": "2026-12-07 Stage B2 L189 TPEx ETF fix + L39 gemini-4-hydrogen LOW via gemini-key-bundle (addc5349) rollout on existing Dev four Jobs (Release #47823919295, Candidate #47824973273, Auth Boundary #47825314810 PASS). Rollback images pinned to 603b7ec1 exact GHCR digests with existing config hashes preserved."
+  "purpose": "2026-12-08 Stage D2 daily ingestion fix (70bbb13e) rollout on existing Dev four Jobs (Release #47969288514, Candidate #47970288907, Auth Boundary #47970544491 PASS). Rollback images pinned to addc5349 exact GHCR digests (#47968555895) with existing config hashes preserved."
 }
