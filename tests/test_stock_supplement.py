@@ -39,9 +39,88 @@ def test_price_identity_dates_and_invalid_candles_fail_closed():
     options = dict(start=date(2026,1,1),end=date(2026,10,19),received_at=RECEIVED)
     parsed = parse_prices(document([row]),'1513','TWSE',**options)
     assert parsed[0]['volume_shares']==1000 and parsed[0]['source_id']=='finmind'
+    halted = {**row, 'date': '2026-10-15', 'open': 0, 'high': 0, 'low': 0, 'close': 0, 'Trading_Volume': 0, 'Trading_money': 0}
+    with_halt = parse_prices(document([halted, row]), '1513', 'TWSE', **options)
+    assert len(with_halt) == 1 and with_halt[0]['trade_date'] == '2026-10-16'
     for bad in ({**row,'stock_id':'2330'},{**row,'date':'2026-11-01'},{**row,'max':1}):
         with pytest.raises(ValueError):
             parse_prices(document([bad]),'1513','TWSE',**options)
+
+
+def test_supplement_one_ignores_non_monthly_revenue_rows_and_accepts_pb_ready_loss_stock(monkeypatch):
+    from unittest.mock import MagicMock
+    from ingestion_core import stock_supplement as worker
+
+    today = date(2026, 12, 7)
+    rev_periods = sorted(revenue_months(today))
+    rev_existing = [
+        {'symbol': '2891', 'fiscal_year': 2025, 'fiscal_quarter': None, 'fiscal_month': None,
+         'metric': 'monthly_revenue', 'period_basis': None, 'unit': 'TWD_thousands',
+         'value': '100', 'source_id': 'mops', 'provenance_id': 'p0'},
+        *[{'symbol': '2891', 'fiscal_year': y, 'fiscal_quarter': (m - 1) // 3 + 1, 'fiscal_month': m,
+           'metric': f'monthly_revenue_{m:02d}', 'period_basis': 'monthly', 'unit': 'TWD_thousands',
+           'value': '1000', 'source_id': 'finmind', 'provenance_id': 'p1'}
+          for y, m in rev_periods],
+    ]
+    eps_existing = [
+        {'symbol': '2891', 'fiscal_year': y, 'fiscal_quarter': q, 'metric': 'eps_single_quarter',
+         'period_basis': 'single_quarter', 'unit': 'TWD_per_share', 'value': '1.5',
+         'source_id': 'yahoo-finance', 'provenance_id': 'p2'}
+        for y in (2023, 2024, 2025) for q in (1, 2, 3, 4)
+    ]
+    val_existing = [
+        {'symbol': '2891', 'observed_date': str(today - timedelta(days=i)),
+         'pb_ratio': '1.2', 'pe_ratio': None, 'source_id': 'finmind', 'provenance_id': 'p3'}
+        for i in range(1, 500)
+    ]
+    ohlcv_existing = [
+        {'symbol': '2891', 'trade_date': str(today - timedelta(days=i)),
+         'close': '35', 'source_id': 'finmind', 'provenance_id': 'p4'}
+        for i in range(1, 200)
+    ]
+
+    def fake_rows(_core, target, _symbols, **_kwargs):
+        if target == 'ohlcv':
+            return ohlcv_existing
+        if target == 'valuation':
+            return val_existing
+        return rev_existing + eps_existing
+
+    control, core, writer, projection = (MagicMock() for _ in range(4))
+    control.connection.cursor.return_value.__enter__.return_value.fetchone.return_value = ('TWSE', None, True)
+    monkeypatch.setattr(worker, 'still_wanted', lambda *_args, **_kwargs: True)
+    monkeypatch.setattr('ingestion_core.data_supplement._rows', fake_rows)
+    monkeypatch.setattr(worker, 'publish_rows', lambda *_args, **_kwargs: 1)
+    monkeypatch.setattr(
+        worker,
+        'publish_focus_profiles',
+        lambda *_args, **_kwargs: {
+            'status': 'published',
+            'two_year_ready': 1,
+            'metric_statuses': {'pb_ratio': 'ready', 'pe_ratio': 'partial_history'},
+        },
+    )
+
+    def fake_fetch(url):
+        if 'TaiwanStockPrice' in url:
+            return document([{'stock_id': '2891', 'date': today.isoformat(),
+                              'open': 35, 'max': 36, 'min': 34, 'close': 35.5,
+                              'Trading_Volume': 1000, 'Trading_money': 35500}]), 'utf-8'
+        if 'TaiwanStockPER' in url:
+            return document([{'stock_id': '2891', 'date': today.isoformat(), 'PER': -1, 'PBR': 1.2, 'dividend_yield': 0}]), 'utf-8'
+        if 'TaiwanStockMonthRevenue' in url:
+            y, m = rev_periods[-1]
+            return document([{'stock_id': '2891', 'date': f'{y + (1 if m == 12 else 0)}-{1 if m == 12 else m + 1:02d}-10',
+                              'revenue_year': y, 'revenue_month': m, 'revenue': 5000000}]), 'utf-8'
+        page = ('<title>測試(2891.TW) 每股盈餘</title>單季每股盈餘 年度/季別 2026 Q2 1.1').encode('utf-8')
+        return page, 'utf-8'
+
+    receipt = worker.supplement_one(control, core, writer, projection, ('2891', 1, 'lease'), today=today, fetch=fake_fetch)
+    assert receipt['ready'] is True
+    assert receipt['errors'] == []
+    assert receipt['datasets']['revenue']['status'] == 'ready'
+    assert receipt['datasets']['valuation']['status'] == 'ready'
+    control.complete_collection.assert_called_once_with(control.enqueue_collection.return_value.execution_id, None, partial=False)
 
 
 def test_eps_history_keeps_latest_12_explicit_quarters_and_rejects_wrong_identity():

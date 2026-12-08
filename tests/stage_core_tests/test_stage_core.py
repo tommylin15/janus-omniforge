@@ -345,6 +345,20 @@ class StageWriterTests(unittest.TestCase):
             self.assertEqual(_should_collect("finmind", "finmind", "financials", ("2330",), target, control), (False, "official_source_fresh"))
             self.assertEqual(_should_collect("mops", "mops", "financials", (), target, control), (False, "already_fresh"))
             self.assertEqual(_should_collect("finmind", "finmind", "financials", ("2330",), target, control, force=True), (True, "forced"))
+            control.advance_cursor(
+                "tpex:financing:market",
+                observed,
+                successful=True,
+                coverage={"date": "2026-08-28", "market": "TPEX", "expected": ["6488"], "received": [], "coverage_accepted": False},
+            )
+            self.assertEqual(_should_collect("tpex", "tpex", "financing", (), target, control), (True, "missing_target"))
+            control.advance_cursor(
+                "twse:financing:market",
+                observed,
+                successful=True,
+                coverage={"date": "2026-08-28", "market": "TWSE", "expected": ["2330"], "received": ["2330"], "coverage_accepted": True},
+            )
+            self.assertEqual(_should_collect("twse", "twse", "financing", (), target, control), (False, "already_fresh"))
         finally:
             control.close()
         self.assertFalse(_empty_is_nonfatal("twse-valuation"))

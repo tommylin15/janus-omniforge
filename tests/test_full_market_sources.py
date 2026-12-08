@@ -114,3 +114,86 @@ def test_tpex_dated_valuation_never_accepts_wrong_day_even_if_older():
         document['date'] = wrong_day
         with pytest.raises(ValueError,match='source date differs'):
             adapter.fetch(request)
+
+
+def test_tpex_web_margin_balance_and_sbl_dated_adapters_parse_official_tables():
+    from datetime import datetime, timezone
+    import json
+    from ingestion_core.first_batch import dataset_adapters, normalise_market_activity
+    from ingestion_core.adapters import CollectionRequest
+
+    balance_doc = {
+        'date': '20261207',
+        'stat': 'ok',
+        'tables': [{
+            'fields': [
+                '代號', '名稱', '前資餘額(張)', '資買', '資賣', '現償', '資餘額',
+                '資屬證金', '資使用率(%)', '資限額', '前券餘額(張)', '券賣', '券買',
+                '券償', '券餘額', '券屬證金', '券使用率(%)', '券限額', '資券相抵', '備註',
+            ],
+            'data': [
+                ['6488', '環球晶', '100', '12', '5', '1', '106', '0', '1', '999',
+                 '10', '2', '1', '0', '11', '0', '0', '999', '0', ''],
+                ['合計', '', '100', '12', '5', '1', '106', '0', '0', '0',
+                 '10', '2', '1', '0', '11', '0', '0', '0', '0', ''],
+            ],
+        }],
+    }
+    sbl_doc = {
+        'date': '20261207',
+        'stat': 'ok',
+        'tables': [{
+            'fields': [
+                '股票代號', '股票名稱', '前日餘額', '賣出', '買進', '現券', '當日餘額', '限額',
+                '前日餘額', '當日賣出', '當日還券', '當日調整', '當日餘額', '次一營業日限額', '備註',
+            ],
+            'data': [
+                ['6488', '環球晶', '7000', '500', '200', '0', '7300', '100000',
+                 '1000', '300', '0', '0', '1300', '50000', ''],
+            ],
+        }],
+    }
+    urls = []
+
+    def transport(url):
+        urls.append(url)
+        if 'margin/balance' in url:
+            return json.dumps(balance_doc, ensure_ascii=False).encode('utf-8')
+        if 'margin/sbl' in url:
+            return json.dumps(sbl_doc, ensure_ascii=False).encode('utf-8')
+        return json.dumps({'date': '20261207', 'fields': [], 'data': []}).encode('utf-8')
+
+    adapters = dataset_adapters(transport)
+    req_fin = CollectionRequest('e1', 't1', 'tpex', 'financing', 'TPEX', ('6488',), None, date(2026, 12, 7), 30)
+    fin_rows = adapters['tpex-financing'].fetch(req_fin).rows
+    assert 'www/zh-tw/margin/balance?' in urls[0] and 'date=2026%2F12%2F07' in urls[0]
+    assert {r['metric']: r['value'] for r in fin_rows} == {
+        'margin_buy': '12',
+        'margin_sell': '5',
+        'margin_cash_redemption': '1',
+        'margin_balance': '106',
+    }
+    assert all(r['market'] == 'TPEX' and r['unit'] == 'trading_units' and r['trade_date'] == '2026-12-07' for r in fin_rows)
+
+    req_sbl = CollectionRequest('e1', 't1', 'tpex', 'securities_lending_short', 'TPEX', ('6488',), None, date(2026, 12, 7), 30)
+    sbl_rows = adapters['tpex-securities-lending-short'].fetch(req_sbl).rows
+    assert 'www/zh-tw/margin/sbl?' in urls[1] and 'date=2026%2F12%2F07' in urls[1]
+    assert {r['metric']: r['value'] for r in sbl_rows} == {
+        'margin_short_sell': '500',
+        'margin_short_balance': '7300',
+        'sbl_short_sell': '300',
+        'sbl_short_balance': '1300',
+    }
+    assert all(r['market'] == 'TPEX' and r['unit'] == 'shares' and r['trade_date'] == '2026-12-07' for r in sbl_rows)
+
+    req_inst = CollectionRequest('e1', 't1', 'twse', 'institutional', 'TWSE', ('2330',), None, date(2026, 12, 7), 30)
+    adapters['twse-institutional'].clock = lambda: datetime(2026, 12, 7, 12, tzinfo=timezone.utc)
+    adapters['twse-institutional'].fetch(req_inst)
+    assert 'selectType=ALLBUT0999' in urls[-1]
+
+    act_rows = normalise_market_activity([
+        {'Date': '20261207', '當日沖銷交易總成交股數': '999999', '_cells': ['999999']},
+        {'Date': '20261207', '證券代號': '2330', '當日沖銷交易成交股數': '100',
+         '當日沖銷交易買進成交金額': '200', '當日沖銷交易賣出成交金額': '300'},
+    ])
+    assert len(act_rows) == 3 and all(r['symbol'] == '2330' for r in act_rows)

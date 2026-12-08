@@ -9,8 +9,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from calendar import monthrange
+from http.client import IncompleteRead
 import json
+from time import sleep
 from typing import Any, Callable, Iterable, Mapping
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit, urlunsplit
 from urllib.request import Request, urlopen
 from uuid import uuid4
@@ -22,6 +25,12 @@ from .sources import (CompanyProfileAdapter, ExchangeOhlcvAdapter, MarketVolumeA
                       tpex_market_volume_adapter, tpex_company_profile_adapter)
 from .stage import StageResult, StageWriter
 from packages.provenance import Provenance, content_hash
+from packages.taiwan_proxy import ProxyFetchError, fetch_bytes_via_proxy, should_use_official_proxy
+
+
+def _load_json_bytes(raw: bytes) -> Any:
+    text = raw.decode("utf-8-sig") if isinstance(raw, (bytes, bytearray)) else str(raw).lstrip("\ufeff")
+    return json.loads(text)
 
 
 def _text(value: Any) -> str | None:
@@ -245,26 +254,34 @@ def normalise_market_activity(rows: Iterable[Mapping[str, Any]]) -> tuple[dict[s
     result = []
     for row in rows:
         if "證券代號" in row and "當日沖銷交易成交股數" in row:
+            symbol = str(row.get("證券代號") or "").strip()
+            if not symbol:
+                continue
             for metric, field, unit in (
                 ("day_trade_shares", "當日沖銷交易成交股數", "shares"),
                 ("day_trade_buy_twd", "當日沖銷交易買進成交金額", "TWD"),
                 ("day_trade_sell_twd", "當日沖銷交易賣出成交金額", "TWD"),
             ):
-                result.append({"symbol": str(row["證券代號"]), "market": str(row.get('market') or 'TWSE'), "trade_date": _iso_date(row["Date"]),
+                result.append({"symbol": symbol, "market": str(row.get('market') or 'TWSE'), "trade_date": _iso_date(row["Date"]),
                                "metric": metric, "value": _text(row.get(field)), "unit": unit})
             continue
         official_day_trade = "Code" in row and "Suspension" in row
-        result.append({"symbol": str(_pick(row, "symbol", "code", "Code")), "market": str(_pick(row, "market") or "TWSE"),
+        symbol = _pick(row, "symbol", "code", "Code")
+        metric = "day_trading_suspension" if official_day_trade else _pick(row, "metric", "name")
+        if symbol is None or not str(symbol).strip() or metric is None or not str(metric).strip():
+            continue
+        result.append({"symbol": str(symbol).strip(), "market": str(_pick(row, "market") or "TWSE"),
                        "trade_date": _iso_date(_pick(row, "trade_date", "date", "Date")),
-                       "metric": "day_trading_suspension" if official_day_trade else str(_pick(row, "metric", "name")),
+                       "metric": str(metric),
                        "value": _text(row.get("Suspension") or "eligible") if official_day_trade else _text(_pick(row, "value", "amount")),
                        "unit": "status" if official_day_trade else _text(_pick(row, "unit"))})
     return tuple(result)
 
 
 def _activity_rows(symbol: str, trade_date: str,
-                   values: Iterable[tuple[str, Any, str]]) -> tuple[dict[str, Any], ...]:
-    return tuple({"symbol": symbol, "market": "TWSE", "trade_date": trade_date,
+                   values: Iterable[tuple[str, Any, str]],
+                   *, market: str = "TWSE") -> tuple[dict[str, Any], ...]:
+    return tuple({"symbol": symbol, "market": market, "trade_date": trade_date,
                   "metric": metric, "value": _text(value), "unit": unit}
                  for metric, value, unit in values)
 
@@ -292,7 +309,8 @@ def normalise_twse_financing(rows: Iterable[Mapping[str, Any]]) -> tuple[dict[st
     return tuple(result)
 
 
-def normalise_twse_securities_lending_short(rows: Iterable[Mapping[str, Any]]) -> tuple[dict[str, Any], ...]:
+def _normalise_sbl_cells(rows: Iterable[Mapping[str, Any]], *, market: str) -> tuple[dict[str, Any], ...]:
+    """Parse 15-column TWSE TWT93U / TPEx margin SBL positional rows (identical schema)."""
     result = []
     for row in rows:
         cells = row.get("_cells")
@@ -306,24 +324,45 @@ def normalise_twse_securities_lending_short(rows: Iterable[Mapping[str, Any]]) -
             ("margin_short_balance", cells[6], "shares"),
             ("sbl_short_sell", cells[9], "shares"),
             ("sbl_short_balance", cells[12], "shares"),
-        )))
+        ), market=market))
     return tuple(result)
 
 
+def normalise_twse_securities_lending_short(rows: Iterable[Mapping[str, Any]]) -> tuple[dict[str, Any], ...]:
+    return _normalise_sbl_cells(rows, market="TWSE")
+
+
 def normalise_tpex_financing(rows: Iterable[Mapping[str, Any]]) -> tuple[dict[str, Any], ...]:
-    return tuple({'symbol': str(row['SecuritiesCompanyCode']), 'market': 'TPEX',
-                  'trade_date': _iso_date(row['Date']), 'metric': metric,
-                  'value': _text(row[field]), 'unit': 'trading_units'}
-                 for row in rows for metric, field in (
-                     ('margin_buy', 'MarginPurchase'), ('margin_sell', 'MarginSales'),
-                     ('margin_cash_redemption', 'CashRedemption'), ('margin_balance', 'MarginPurchaseBalance')))
+    result = []
+    for row in rows:
+        if "代號" in row and "資買" in row:
+            symbol = str(row["代號"]).strip()
+            if not (symbol.isascii() and symbol.isalnum() and 4 <= len(symbol) <= 6):
+                continue
+            result.extend(_activity_rows(symbol, _iso_date(row["Date"]), (
+                ("margin_buy", row.get("資買"), "trading_units"),
+                ("margin_sell", row.get("資賣"), "trading_units"),
+                ("margin_cash_redemption", row.get("現償"), "trading_units"),
+                ("margin_balance", row.get("資餘額"), "trading_units"),
+            ), market="TPEX"))
+        elif "SecuritiesCompanyCode" in row and "MarginPurchase" in row:
+            result.extend(_activity_rows(str(row["SecuritiesCompanyCode"]), _iso_date(row["Date"]), (
+                ("margin_buy", row["MarginPurchase"], "trading_units"),
+                ("margin_sell", row["MarginSales"], "trading_units"),
+                ("margin_cash_redemption", row["CashRedemption"], "trading_units"),
+                ("margin_balance", row["MarginPurchaseBalance"], "trading_units"),
+            ), market="TPEX"))
+    return tuple(result)
 
 
 def normalise_tpex_lending(rows: Iterable[Mapping[str, Any]]) -> tuple[dict[str, Any], ...]:
+    row_list = list(rows)
+    if any(isinstance(row.get("_cells"), list) for row in row_list):
+        return _normalise_sbl_cells(row_list, market="TPEX")
     return tuple({'symbol': str(row['SecuritiesCompanyCode']), 'market': 'TPEX',
                   'trade_date': _iso_date(row['Date']), 'metric': metric,
                   'value': _text(row[field]), 'unit': 'shares'}
-                 for row in rows for metric, field in (
+                 for row in row_list for metric, field in (
                      ('margin_short_sell', 'SaleSell'), ('margin_short_balance', 'SaleBalanceOfTheMarketDay'),
                      ('sbl_short_sell', 'SecuritiesBorrowingSale'), ('sbl_short_balance', 'SecuritiesBorrowingBalanceOfTheMarketDay')))
 
@@ -370,7 +409,7 @@ class JsonDatasetAdapter:
         raw = self.transport(url) if self.transport else self._https(url)
         endpoint_payloads: list[tuple[str, bytes]] = []
         if self.extra_endpoints:
-            initial_rows = json.loads(raw)
+            initial_rows = _load_json_bytes(raw)
             if not isinstance(initial_rows, list):
                 raise ValueError("batch source must return a JSON list")
             endpoint_payloads.append((url, raw))
@@ -386,7 +425,7 @@ class JsonDatasetAdapter:
                 for endpoint in self.extra_endpoints:
                     payload = self.transport(endpoint) if self.transport else self._https(endpoint)
                     endpoint_payloads.append((endpoint, payload))
-                    batch = json.loads(payload)
+                    batch = _load_json_bytes(payload)
                     if not isinstance(batch, list):
                         raise ValueError("batch source must return a JSON list")
                     yield (row for row in batch if is_selected(row))
@@ -395,7 +434,7 @@ class JsonDatasetAdapter:
             batches = upstream_batches()
             fields = None
         else:
-            document = json.loads(raw)
+            document = _load_json_bytes(raw)
             if isinstance(document, list):
                 upstream_rows = document
             else:
@@ -444,17 +483,34 @@ class JsonDatasetAdapter:
 
     @staticmethod
     def _https(url: str) -> bytes:
+        if should_use_official_proxy(url):
+            try:
+                return fetch_bytes_via_proxy(url, timeout_seconds=20.0, require_json=True)
+            except (ProxyFetchError, HTTPError, URLError, TimeoutError, OSError, ValueError):
+                pass
+        retryable_codes = {307, 308, 429, 500, 502, 503, 504}
         request = Request(url, headers={
             "Accept": "application/json, text/plain, */*",
             "Accept-Language": "zh-TW,zh;q=0.9,en;q=0.8",
             "User-Agent": "Mozilla/5.0 (compatible; JanusAI-Ingestion/1.0; +https://github.com/tommylin15/janus-omniforge)",
         })
-        with urlopen(request, timeout=30) as response:
-            payload = response.read()
-            content_type = response.headers.get_content_type()
-        if payload.lstrip()[:1] not in {b"[", b"{"}:
-            raise ValueError(f"upstream returned non-JSON content ({content_type})")
-        return payload
+        for attempt in range(3):
+            try:
+                with urlopen(request, timeout=30) as response:
+                    payload = response.read()
+                    content_type = response.headers.get_content_type()
+                trimmed = payload.lstrip(b"\xef\xbb\xbf").lstrip()
+                if trimmed[:1] not in {b"[", b"{"}:
+                    raise ValueError(f"upstream returned non-JSON content ({content_type})")
+                return payload
+            except HTTPError as exc:
+                if exc.code not in retryable_codes or attempt >= 2:
+                    raise
+            except (IncompleteRead, URLError, TimeoutError):
+                if attempt >= 2:
+                    raise
+            sleep(min(4.0, 0.8 * (2 ** attempt)))
+        raise RuntimeError(f"Unreachable retry loop for {url}")
 
 
 class TpexDatedValuationAdapter(JsonDatasetAdapter):
@@ -571,7 +627,7 @@ def dataset_adapters(transport: Callable[[str], bytes] | None = None) -> dict[st
         "twse-ohlcv": twse_ohlcv_adapter(transport),
         "taiex": JsonDatasetAdapter("taiex", "benchmark", "https://www.twse.com.tw/rwd/zh/TAIEX/MI_5MINS_HIST", lambda rows: normalise_benchmark(rows, "TAIEX"), transport, dated("https://www.twse.com.tw/rwd/zh/TAIEX/MI_5MINS_HIST", response="json")),
         "twse-valuation": JsonDatasetAdapter("twse", "valuation", "https://www.twse.com.tw/rwd/zh/afterTrading/BWIBBU_d", normalise_valuation, transport, dated("https://www.twse.com.tw/rwd/zh/afterTrading/BWIBBU_d", selectType="ALL", response="json")),
-        "twse-institutional": JsonDatasetAdapter("twse", "institutional", "https://www.twse.com.tw/rwd/zh/fund/T86", normalise_institutional, transport, dated("https://www.twse.com.tw/rwd/zh/fund/T86", selectType="ALL", response="json")),
+        "twse-institutional": JsonDatasetAdapter("twse", "institutional", "https://www.twse.com.tw/rwd/zh/fund/T86", normalise_institutional, transport, dated("https://www.twse.com.tw/rwd/zh/fund/T86", selectType="ALLBUT0999", response="json")),
         "tpex-valuation": TpexDatedValuationAdapter("tpex", "valuation",
                                             "https://www.tpex.org.tw/web/stock/aftertrading/peratio_analysis/pera_result.php",
                                             lambda rows: normalise_valuation(rows, market="TPEX"), transport,
@@ -585,11 +641,15 @@ def dataset_adapters(transport: Callable[[str], bytes] | None = None) -> dict[st
                                                 lambda request: 'https://www.tpex.org.tw/www/zh-tw/insti/dailyTrade?' + urlencode({
                                                     'type': 'Daily', 'date': request.window_end.strftime('%Y/%m/%d'), 'response': 'json'}),
                                                 max_replay_age_days=7, row_date_field="trade_date", market="TPEX"),
-        "tpex-financing": JsonDatasetAdapter("tpex", "financing", "https://www.tpex.org.tw/openapi/v1/tpex_mainboard_margin_balance",
-                                              normalise_tpex_financing, transport, max_replay_age_days=7,
+        "tpex-financing": JsonDatasetAdapter("tpex", "financing", "https://www.tpex.org.tw/www/zh-tw/margin/balance",
+                                              normalise_tpex_financing, transport,
+                                              lambda request: "https://www.tpex.org.tw/www/zh-tw/margin/balance?" + urlencode({
+                                                  "date": request.window_end.strftime("%Y/%m/%d"), "id": "", "response": "json"}),
                                               row_date_field="trade_date", market="TPEX", core_dataset_id="market-activity"),
-        "tpex-securities-lending-short": JsonDatasetAdapter("tpex", "securities_lending_short", "https://www.tpex.org.tw/openapi/v1/tpex_margin_sbl",
-                                                             normalise_tpex_lending, transport, max_replay_age_days=7,
+        "tpex-securities-lending-short": JsonDatasetAdapter("tpex", "securities_lending_short", "https://www.tpex.org.tw/www/zh-tw/margin/sbl",
+                                                             normalise_tpex_lending, transport,
+                                                             lambda request: "https://www.tpex.org.tw/www/zh-tw/margin/sbl?" + urlencode({
+                                                                 "date": request.window_end.strftime("%Y/%m/%d"), "id": "", "response": "json"}),
                                                              row_date_field="trade_date", market="TPEX", core_dataset_id="market-activity"),
         "tpex-market-activity": JsonDatasetAdapter("tpex", "day_trading", "https://www.tpex.org.tw/www/zh-tw/intraday/stat",
                                                    normalise_tpex_day_trading, transport,

@@ -32,11 +32,18 @@ def finmind_rows(raw, symbol, start, end):
 def parse_prices(raw, symbol, market, *, start, end, received_at):
     rows = []
     for row in finmind_rows(raw, symbol, start, end):
-        rows.append({'symbol': symbol, 'market': market, 'trade_date': row['date'],
-            **{key: number(row[field], nonnegative=True) for key, field in (
+        parsed = {
+            key: number(row[field], nonnegative=True)
+            for key, field in (
                 ('open','open'), ('high','max'), ('low','min'), ('close','close'),
-                ('volume_shares','Trading_Volume'), ('turnover_twd','Trading_money'))},
-            'source_id': 'finmind', 'observed_at': received_at})
+                ('volume_shares','Trading_Volume'), ('turnover_twd','Trading_money'),
+            )
+        }
+        # Skip exchange halt / non-traded zero-bar placeholders while failing closed on real malformed bars.
+        if all(Decimal(parsed[k]) == 0 for k in ('open', 'high', 'low', 'close', 'volume_shares')):
+            continue
+        rows.append({'symbol': symbol, 'market': market, 'trade_date': row['date'],
+            **parsed, 'source_id': 'finmind', 'observed_at': received_at})
     checked = validate_ohlcv(rows, analysis_as_of=end)
     if checked.quarantined or not checked.accepted:
         raise ValueError('provider_ohlcv_not_qualified')

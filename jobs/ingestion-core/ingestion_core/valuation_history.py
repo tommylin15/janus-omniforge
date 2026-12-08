@@ -186,5 +186,6 @@ def publish_focus_profiles(core: Any, control: Any, *, symbols: list[str],
         "source_snapshot_id":str(snapshot.snapshot_id),
         "symbols":len(symbols), "profiles":len(output),
         "two_year_ready":sum(json.loads(row[4])["status"] == "ready" for row in output),
+        "metric_statuses":{row[1]: json.loads(row[4])["status"] for row in output},
         "source_data_scanned":len(rows),
     }

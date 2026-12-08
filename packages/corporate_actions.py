@@ -18,6 +18,8 @@ from urllib.parse import urlencode
 from urllib.request import HTTPCookieProcessor, HTTPRedirectHandler, Request, build_opener
 from uuid import NAMESPACE_URL, uuid5
 
+from packages.taiwan_proxy import ProxyFetchError, fetch_bytes_via_proxy, should_use_official_proxy
+
 ZERO = Decimal("0")
 DEFAULT_PAR_VALUE = Decimal("10")
 
@@ -330,7 +332,12 @@ def _default_https_get(
     max_attempts: int = 4,
     backoff_seconds: float = 0.8,
 ) -> bytes:
-    """發送 HTTPS GET 請求，對 HiNetCDN 307/308/429/5xx 與暫時性網路錯誤自動退避重試。"""
+    """發送 HTTPS GET 請求，雲端環境對台灣官方網站優先走 proxy，並對暫時性錯誤自動退避重試。"""
+    if should_use_official_proxy(url):
+        try:
+            return fetch_bytes_via_proxy(url, timeout_seconds=15.0, require_json=True)
+        except (ProxyFetchError, HTTPError, URLError, TimeoutError, OSError, ValueError):
+            pass
     request = Request(
         url,
         headers={

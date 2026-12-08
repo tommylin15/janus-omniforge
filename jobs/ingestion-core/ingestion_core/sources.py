@@ -10,11 +10,19 @@ from datetime import date, datetime, timezone
 from http.client import IncompleteRead
 import json
 import re
+from time import sleep
 from typing import Any, Callable
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
+from packages.taiwan_proxy import ProxyFetchError, fetch_bytes_via_proxy, should_use_official_proxy
 from .adapters import CollectionRequest, SourceResponse, validate_source_url
+
+
+def _load_json_bytes(raw: bytes) -> Any:
+    text = raw.decode("utf-8-sig") if isinstance(raw, (bytes, bytearray)) else str(raw).lstrip("\ufeff")
+    return json.loads(text)
 
 
 def _number(value: Any) -> str | None:
@@ -47,12 +55,12 @@ def _row(symbol: str, market: str, values: list[Any]) -> dict[str, Any]:
 
 
 def parse_twse(payload: bytes, symbol: str = "2330") -> tuple[dict[str, Any], ...]:
-    document = json.loads(payload)
+    document = _load_json_bytes(payload)
     return tuple(_row(symbol, "TWSE", values) for values in document.get("data", []))
 
 
 def parse_tpex(payload: bytes, symbol: str = "2330") -> tuple[dict[str, Any], ...]:
-    document = json.loads(payload)
+    document = _load_json_bytes(payload)
     rows = document.get("tables", [{}])[0].get("data", []) if document.get("tables") else document.get("data", [])
     return tuple(_row(symbol, "TPEX", values) for values in rows)
 
@@ -85,15 +93,29 @@ class ExchangeOhlcvAdapter:
 
     @staticmethod
     def _https(url: str) -> bytes:
-        for attempt in range(2):
-            request = Request(url, headers={"Accept": "application/json",
-                                            "User-Agent": "Mozilla/5.0 (compatible; JanusAI-Ingestion/1.0)"})
+        if should_use_official_proxy(url):
+            try:
+                return fetch_bytes_via_proxy(url, timeout_seconds=20.0, require_json=True)
+            except (ProxyFetchError, HTTPError, URLError, TimeoutError, OSError, ValueError):
+                pass
+        retryable_codes = {307, 308, 429, 500, 502, 503, 504}
+        request = Request(url, headers={
+            "Accept": "application/json, text/plain, */*",
+            "Accept-Language": "zh-TW,zh;q=0.9,en;q=0.8",
+            "User-Agent": "Mozilla/5.0 (compatible; JanusAI-Ingestion/1.0)",
+        })
+        for attempt in range(3):
             try:
                 with urlopen(request, timeout=30) as response:
                     return response.read()
-            except IncompleteRead:
-                if attempt:
+            except HTTPError as exc:
+                if exc.code not in retryable_codes or attempt >= 2:
                     raise
+            except (IncompleteRead, URLError, TimeoutError):
+                if attempt >= 2:
+                    raise
+            sleep(min(4.0, 0.8 * (2 ** attempt)))
+        raise RuntimeError(f"Unreachable retry loop for {url}")
 
 
 def twse_ohlcv_adapter(transport: Callable[[str], bytes] | None = None) -> ExchangeOhlcvAdapter:
@@ -126,7 +148,7 @@ class MarketVolumeAdapter:
     def fetch(self, request: CollectionRequest) -> SourceResponse:
         url = self.url_builder(request) if self.url_builder else self.endpoint
         raw = self.transport(url) if self.transport else ExchangeOhlcvAdapter._https(url)
-        document = json.loads(raw)
+        document = _load_json_bytes(raw)
         if isinstance(document, list):
             records = document
             snapshot_date = None
@@ -216,7 +238,7 @@ def parse_registered_etf_ohlcv(
     allowed = {str(symbol).strip().upper() for symbol in allowed_symbols if str(symbol).strip()}
     if not raw or not allowed:
         return ()
-    document = json.loads(raw)
+    document = _load_json_bytes(raw)
     required_fields = _ETF_OHLCV_FIELDS[normalized_market]
     code_field, volume_field, value_field, open_field, high_field, low_field, close_field = required_fields
     snapshot_date = document.get("date") if isinstance(document, dict) else None
@@ -289,7 +311,7 @@ class CompanyProfileAdapter:
 
     def fetch(self, request: CollectionRequest) -> SourceResponse:
         raw = self.transport(self.endpoint) if self.transport else ExchangeOhlcvAdapter._https(self.endpoint)
-        document = json.loads(raw)
+        document = _load_json_bytes(raw)
         if not isinstance(document, list) or not document:
             raise ValueError("company profile response is empty or invalid")
         observed = datetime.now(timezone.utc)

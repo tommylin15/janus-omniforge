@@ -13,6 +13,7 @@ from urllib.error import HTTPError, URLError
 from uuid import uuid4
 
 from packages.provenance import Provenance
+from packages.taiwan_proxy import ProxyFetchError, fetch_bytes_via_proxy, should_use_official_proxy
 from .control import ExecutionStatus
 from .dq import validate_ohlcv
 from .financial_publication import FilingIndex, normalise_xbrl_financials, parse_filing_index
@@ -102,15 +103,21 @@ def normalise_monthly_archive(raw, symbol, year, month, *, received_at, expected
 
 
 def _fetch(url, payload=None):
+    if payload is None and should_use_official_proxy(url):
+        try:
+            return fetch_bytes_via_proxy(url, timeout_seconds=20.0), "utf-8"
+        except (ProxyFetchError, HTTPError, URLError, TimeoutError, OSError, ValueError):
+            pass
     request = Request(url, data=urlencode(payload).encode() if payload is not None else None,
                       headers={"User-Agent": "Mozilla/5.0 (compatible; JanusAI-Ingestion/1.0)"})
+    retryable_codes = {307, 308, 429, 500, 502, 503, 504}
     for attempt in range(2):
         try:
             with urlopen(request, timeout=30) as response:
                 raw, encoding = response.read(), response.headers.get_content_charset() or "utf-8"
             break
         except HTTPError as error:
-            if attempt or error.code not in {500, 502, 503, 504}:
+            if attempt or error.code not in retryable_codes:
                 raise
         except (URLError, TimeoutError):
             if attempt:

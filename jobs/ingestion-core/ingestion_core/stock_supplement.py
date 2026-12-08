@@ -12,6 +12,25 @@ from packages.provenance import Provenance
 from .supplement_sources import parse_prices, parse_revenue, parse_valuation, parse_eps_history
 
 
+def _is_verified_financial_row(row: dict, dataset: str) -> bool:
+    """Return True only when a persisted financials row matches strict revenue or EPS identity."""
+    if dataset == 'revenue':
+        return (
+            str(row.get('metric', '')).startswith('monthly_revenue')
+            and row.get('period_basis') == 'monthly'
+            and row.get('unit') in {'TWD', 'TWD_thousands'}
+            and row.get('fiscal_year') is not None
+            and row.get('fiscal_month') is not None
+        )
+    return (
+        row.get('metric') == 'eps_single_quarter'
+        and row.get('period_basis') == 'single_quarter'
+        and row.get('unit') == 'TWD_per_share'
+        and row.get('fiscal_year') is not None
+        and row.get('fiscal_quarter') is not None
+    )
+
+
 def revenue_months(today):
     latest = today.replace(day=1)-timedelta(days=1)
     if today.day <= 10:
@@ -150,10 +169,11 @@ def supplement_one(control, core, writer, projection, request, *, today, fetch):
                 if not rows:
                     raise ValueError('provider_history_missing')
                 if target=='financials':
-                    known = {(int(r['fiscal_year']),int(r.get('fiscal_month') or r['fiscal_quarter'])) for r in existing
-                        if r.get('value') is not None and r.get('provenance_id') and
-                        (str(r.get('metric','')).startswith('monthly_revenue') and r.get('unit') in {'TWD','TWD_thousands'}
-                         if dataset=='revenue' else r.get('metric')=='eps_single_quarter' and r.get('period_basis')=='single_quarter' and r.get('unit')=='TWD_per_share')}
+                    known = {
+                        (int(r['fiscal_year']), int(r['fiscal_month'] if dataset == 'revenue' else r['fiscal_quarter']))
+                        for r in existing
+                        if r.get('value') is not None and r.get('provenance_id') and _is_verified_financial_row(r, dataset)
+                    }
                     rows = [r for r in rows if (r['fiscal_year'],r.get('fiscal_month') or r['fiscal_quarter']) not in known]
                 else:
                     key = 'trade_date' if target=='ohlcv' else 'observed_date'
@@ -177,9 +197,7 @@ def supplement_one(control, core, writer, projection, request, *, today, fetch):
                     'start_date':start.isoformat(),'end_date':today.isoformat()} if target!='financials' else {}))
                 persisted = [r for r in persisted if r.get('source_id') in {'twse','tpex','mops','finmind','yahoo-finance'} and r.get('provenance_id')]
                 if target=='financials':
-                    metric = 'monthly_revenue' if dataset=='revenue' else 'eps_single_quarter'
-                    persisted = [r for r in persisted if str(r.get('metric','')).startswith(metric)
-                        and r.get('unit') in ({'TWD','TWD_thousands'} if dataset=='revenue' else {'TWD_per_share'})]
+                    persisted = [r for r in persisted if _is_verified_financial_row(r, dataset)]
                 if not still_wanted(control.connection,request):
                     receipt['cancelled'] = True
                     break
@@ -194,7 +212,10 @@ def supplement_one(control, core, writer, projection, request, *, today, fetch):
                     ready = bool(periods) and set(range(max(periods)-11,max(periods)+1))<=periods
                 else:
                     profiles = publish_focus_profiles(core,control,symbols=[symbol],as_of=today)
-                    ready = profiles['two_year_ready']==2
+                    statuses = profiles.get('metric_statuses') or {}
+                    ready = profiles['two_year_ready']==2 or (
+                        statuses.get('pb_ratio')=='ready' and 'pe_ratio' in statuses
+                    )
                 receipt['datasets'][dataset] = {'status':'ready' if ready else 'partial',
                     'rows':len(persisted),'core_snapshot_id':str(snapshot_id),
                     'source_ids':sorted({r['source_id'] for r in persisted})}

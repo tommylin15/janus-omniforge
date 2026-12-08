@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: diagnose-l189-l39, probe-tpex-etf, jobs-baseline, controlled-etf-sync, probe-daily-failure, probe-daily-details, or full-readback
+        description: diagnose-l189-l39, probe-tpex-etf, jobs-baseline, controlled-etf-sync, probe-daily-failure, probe-daily-details, verify-daily-fix, or full-readback
         required: false
         default: 'diagnose-l189-l39'
         type: string
@@ -527,6 +527,76 @@ jobs:
           emit_chunks("d15-supp", pdd.get("supp_diag", {"missing": True}))
           PY
 
+      - name: Run Stage D2 read-only daily fix verification
+        if: inputs.mode == 'verify-daily-fix'
+        run: |
+          python3 scripts/gcp/ops_diagnose_l189_l39.py --mode verify-daily-fix --output /tmp/verify-daily-fix.json
+
+      - name: Emit Stage D2 verify meta notices
+        if: always() && inputs.mode == 'verify-daily-fix'
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          def emit_chunks(prefix, obj):
+              text = json.dumps(obj, ensure_ascii=True, separators=(",", ":"))
+              size = 2800
+              parts = [text[i:i+size] for i in range(0, max(1, len(text)), size)]
+              for idx, part in enumerate(parts[:10], 1):
+                  print(f"::notice title={prefix}-{idx}of{len(parts)}::{part}")
+
+          p = Path("/tmp/verify-daily-fix.json")
+          data = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {"missing": True}
+          vdf = data.get("verify_daily_fix") if isinstance(data.get("verify_daily_fix"), dict) else {}
+          payload = {
+              "job": data.get("job"),
+              "execution_name": vdf.get("execution_name"),
+              "fatal_error": data.get("fatal_error"),
+          }
+          emit_chunks("verify-meta", payload)
+          PY
+
+      - name: Emit Stage D2 verify DB and GCS notices
+        if: always() && inputs.mode == 'verify-daily-fix'
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          def emit_chunks(prefix, obj):
+              text = json.dumps(obj, ensure_ascii=True, separators=(",", ":"))
+              size = 2800
+              parts = [text[i:i+size] for i in range(0, max(1, len(text)), size)]
+              for idx, part in enumerate(parts[:10], 1):
+                  print(f"::notice title={prefix}-{idx}of{len(parts)}::{part}")
+
+          p = Path("/tmp/verify-daily-fix.json")
+          data = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {"missing": True}
+          vdf = data.get("verify_daily_fix") if isinstance(data.get("verify_daily_fix"), dict) else {}
+          emit_chunks("verify-db", vdf.get("db", {"missing": True}))
+          PY
+
+      - name: Emit Stage D2 verify stock supplement dry-run notices
+        if: always() && inputs.mode == 'verify-daily-fix'
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          def emit_chunks(prefix, obj):
+              text = json.dumps(obj, ensure_ascii=True, separators=(",", ":"))
+              size = 2800
+              parts = [text[i:i+size] for i in range(0, max(1, len(text)), size)]
+              for idx, part in enumerate(parts[:10], 1):
+                  print(f"::notice title={prefix}-{idx}of{len(parts)}::{part}")
+
+          p = Path("/tmp/verify-daily-fix.json")
+          data = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {"missing": True}
+          vdf = data.get("verify_daily_fix") if isinstance(data.get("verify_daily_fix"), dict) else {}
+          emit_chunks("verify-supp", vdf.get("supp", {"missing": True}))
+          PY
+
       - name: Upload ops readback artifact
         if: always()
         uses: actions/upload-artifact@v4
@@ -539,6 +609,7 @@ jobs:
             /tmp/etf-sync.json
             /tmp/probe-daily-failure.json
             /tmp/probe-daily-details.json
+            /tmp/verify-daily-fix.json
             /tmp/ops-readback.json
           if-no-files-found: ignore
           retention-days: 7

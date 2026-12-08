@@ -2327,15 +2327,369 @@ print("OPS_D15_SUPP_DIAG=" + json.dumps(supp_diag, sort_keys=True, ensure_ascii=
 """
 
 
+VERIFY_DAILY_FIX_SCRIPT = r"""
+from datetime import date, datetime, timedelta, timezone
+import json
+import os
+import traceback
+from urllib.parse import urlencode
+from zoneinfo import ZoneInfo
+
+# 1. OPS_VERIFY_DB=
+db_out = {}
+symbol_markets = {}
+try:
+    from ingestion_core.__main__ import _control_plane
+    from ingestion_core.stage import GcsObjectStore
+
+    control = _control_plane()
+    recent_eids = []
+    try:
+        with control._tx() as cur:
+            cur.execute("SET TRANSACTION READ ONLY")
+            cur.execute("SET LOCAL statement_timeout = '15000ms'")
+
+            cur.execute(
+                "SELECT symbol, market FROM control.stock_master "
+                "WHERE symbol = ANY(%s)",
+                (["2891", "3491", "3363", "2413", "2344"],),
+            )
+            symbol_markets = {str(r[0]): str(r[1]) for r in cur.fetchall()}
+
+            cur.execute(
+                "SELECT occurrence_id, state->>'batch', state->>'status', state->>'origin', "
+                "left(COALESCE(state->>'reason', state->>'error', ''), 120), "
+                "state->>'execution', updated_at::text "
+                "FROM control.batch_occurrences "
+                "WHERE state->>'batch' IN ('ingestion', 'market-screening', 'private', 'serving-prune') "
+                "ORDER BY updated_at DESC, occurrence_id LIMIT 20"
+            )
+            db_out["batch_occurrences"] = [
+                {
+                    "occurrence_id": str(r[0]),
+                    "batch": r[1],
+                    "status": r[2],
+                    "origin": r[3],
+                    "reason": r[4] or None,
+                    "execution_tail": str(r[5]).rsplit("/", 1)[-1] if r[5] else None,
+                    "updated_at": r[6],
+                }
+                for r in cur.fetchall()
+            ]
+
+            cur.execute(
+                "SELECT cursor_key, last_observed_at::text, last_success_at::text, "
+                "coverage_json->>'date', coverage_json->>'status', "
+                "coverage_json->>'coverage_accepted', coverage_json->>'expected_count', "
+                "coverage_json->>'received_count', coverage_json->>'missing_count' "
+                "FROM control.collection_cursors "
+                "WHERE cursor_key LIKE %s ORDER BY cursor_key",
+                ("%:market",),
+            )
+            db_out["market_cursors"] = [
+                {
+                    "cursor_key": str(r[0]),
+                    "last_observed_at": r[1],
+                    "last_success_at": r[2],
+                    "cov_date": r[3],
+                    "cov_status": r[4],
+                    "cov_accepted": r[5],
+                    "expected_count": int(r[6]) if r[6] is not None else None,
+                    "received_count": int(r[7]) if r[7] is not None else None,
+                    "missing_count": int(r[8]) if r[8] is not None else None,
+                }
+                for r in cur.fetchall()
+            ]
+
+            cur.execute(
+                "SELECT source_id, dataset_id, last_state, last_fetched_at::text, "
+                "latest_observation_at::text, expected_symbols, received_symbols "
+                "FROM control.source_health ORDER BY dataset_id, source_id"
+            )
+            db_out["source_health"] = [
+                {
+                    "source_id": str(r[0]),
+                    "dataset_id": str(r[1]),
+                    "last_state": r[2],
+                    "last_fetched_at": r[3],
+                    "latest_observation_at": r[4],
+                    "expected_symbols": r[5],
+                    "received_symbols": r[6],
+                }
+                for r in cur.fetchall()
+            ]
+
+            cur.execute(
+                "SELECT execution_id::text, config_id, status, requested_at::text, "
+                "finished_at::text, error_code, request_options "
+                "FROM control.executions "
+                "WHERE COALESCE(request_options->>'operation', '') <> 'stock-supplement' "
+                "  AND trigger_type = 'collection' "
+                "ORDER BY requested_at DESC LIMIT 3"
+            )
+            exec_rows = [
+                {
+                    "execution_id": str(r[0]),
+                    "config_id": str(r[1]),
+                    "status": str(r[2]),
+                    "requested_at": r[3],
+                    "finished_at": r[4],
+                    "error_code": r[5],
+                    "request_options": r[6],
+                }
+                for r in cur.fetchall()
+            ]
+            db_out["recent_executions"] = exec_rows
+            recent_eids = [e["execution_id"] for e in exec_rows]
+
+            if recent_eids:
+                cur.execute(
+                    "SELECT execution_id::text, item_key, source_id, dataset_id, state, "
+                    "rows_received, cache_hit, error_code, left(COALESCE(safe_message, ''), 120) "
+                    "FROM control.execution_items "
+                    "WHERE execution_id::text = %s AND state <> 'success' "
+                    "ORDER BY dataset_id, source_id, item_key LIMIT 40",
+                    (recent_eids[0],),
+                )
+                db_out["latest_non_success_items"] = [
+                    {
+                        "execution_id": str(r[0])[:8],
+                        "item_key": str(r[1]),
+                        "source_id": str(r[2]),
+                        "dataset_id": str(r[3]),
+                        "state": str(r[4]),
+                        "rows_received": int(r[5]),
+                        "cache_hit": bool(r[6]),
+                        "error_code": r[7],
+                        "safe_message": r[8] or None,
+                    }
+                    for r in cur.fetchall()
+                ]
+            else:
+                db_out["latest_non_success_items"] = []
+
+            cur.execute(
+                "SELECT demanded, status, count(*), max(finished_at)::text "
+                "FROM control.stock_supplement_requests "
+                "GROUP BY demanded, status ORDER BY demanded DESC, status"
+            )
+            db_out["stock_supplement_counts"] = [
+                {
+                    "demanded": bool(r[0]),
+                    "status": str(r[1]),
+                    "count": int(r[2]),
+                    "max_finished_at": r[3],
+                }
+                for r in cur.fetchall()
+            ]
+
+            cur.execute(
+                "SELECT symbol, status, attempts, started_at::text, finished_at::text, "
+                "receipt->'datasets', receipt->'errors' "
+                "FROM control.stock_supplement_requests "
+                "WHERE symbol = ANY(%s) OR (demanded = true AND status <> 'succeeded') "
+                "ORDER BY symbol LIMIT 30",
+                (["2891", "3491", "3363", "2413", "2344"],),
+            )
+            db_out["stock_supplement_focus"] = [
+                {
+                    "symbol": str(r[0]),
+                    "status": str(r[1]),
+                    "attempts": int(r[2]),
+                    "started_at": r[3],
+                    "finished_at": r[4],
+                    "datasets": {
+                        str(k): {
+                            "status": v.get("status"),
+                            "rows": v.get("rows"),
+                            "error_code": v.get("error_code"),
+                        }
+                        for k, v in (r[5] or {}).items()
+                        if isinstance(v, dict)
+                    },
+                    "errors": r[6] or [],
+                }
+                for r in cur.fetchall()
+            ]
+    finally:
+        control.close()
+
+    core_bucket = os.environ.get("CORE_BUCKET", "").strip()
+    if core_bucket and recent_eids:
+        store = GcsObjectStore(core_bucket)
+        try:
+            raw_inv = store.read(f"executions/{recent_eids[0]}/coverage-inventory.json")
+            doc = json.loads(raw_inv.decode("utf-8"))
+            db_out["latest_coverage_inventory"] = {
+                "execution_id": recent_eids[0],
+                "coverage_status": doc.get("coverage_status"),
+                "coverage_accepted": doc.get("coverage_accepted"),
+                "universe_status": doc.get("universe_status"),
+                "items": [
+                    {
+                        "date": item.get("date"),
+                        "dataset": item.get("dataset"),
+                        "source": item.get("source"),
+                        "market": item.get("market"),
+                        "status": item.get("status"),
+                        "coverage_accepted": item.get("coverage_accepted"),
+                        "expected_count": item.get("expected_count"),
+                        "received_count": item.get("received_count"),
+                        "missing_count": item.get("missing_count"),
+                        "missing_ratio": item.get("missing_ratio"),
+                        "reason": item.get("reason"),
+                        "cache_hit": item.get("cache_hit"),
+                    }
+                    for item in (doc.get("items") or [])
+                    if isinstance(item, dict)
+                ],
+            }
+        except Exception as exc:
+            db_out["latest_coverage_inventory_err"] = f"{type(exc).__name__}:{str(exc)[:140]}"
+except Exception as exc:
+    db_out["error"] = f"{type(exc).__name__}:{str(exc)[:180]}"
+
+print("OPS_VERIFY_DB=" + json.dumps(db_out, sort_keys=True, ensure_ascii=True), flush=True)
+
+# 2. OPS_VERIFY_SUPP= (read-only live dry-run of fixed 5 stock_supplement paths)
+supp_out = {"2891_revenue": {}, "3491_ohlcv": {}, "valuation_ready": {}}
+core = None
+try:
+    from ingestion_core.__main__ import _iceberg_core
+    from ingestion_core.data_supplement import _fetch, _rows
+    from ingestion_core.stock_supplement import _is_verified_financial_row, revenue_months
+    from ingestion_core.supplement_sources import parse_prices
+    from ingestion_core.valuation_history import two_year_profile
+
+    core_bucket = os.environ.get("CORE_BUCKET", "").strip()
+    core = _iceberg_core(core_bucket, read_only=True)
+    taipei_today = datetime.now(ZoneInfo("Asia/Taipei")).date()
+    as_of = date(2026, 12, 7)
+    supp_out["taipei_today"] = taipei_today.isoformat()
+
+    try:
+        ex_2891 = _rows(core, "financials", ("2891",))
+        rev_filtered = [
+            r for r in ex_2891
+            if r.get("source_id") in {"twse", "tpex", "mops", "finmind", "yahoo-finance"}
+            and r.get("provenance_id")
+            and _is_verified_financial_row(r, "revenue")
+        ]
+        rev_periods = {(int(r["fiscal_year"]), int(r["fiscal_month"])) for r in rev_filtered}
+        expected_months = revenue_months(taipei_today)
+        supp_out["2891_revenue"] = {
+            "ok": True,
+            "total_financials": len(ex_2891),
+            "verified_rev_rows": len(rev_filtered),
+            "distinct_months": len(rev_periods),
+            "expected_months_covered": expected_months <= rev_periods,
+            "missing_months": sorted(expected_months - rev_periods),
+        }
+    except Exception as exc:
+        supp_out["2891_revenue"] = {"ok": False, "error": f"{type(exc).__name__}:{str(exc)[:180]}"}
+
+    try:
+        start_px = taipei_today - timedelta(days=400)
+        fm_px_url = "https://api.finmindtrade.com/api/v4/data?" + urlencode({
+            "dataset": "TaiwanStockPrice",
+            "data_id": "3491",
+            "start_date": start_px.isoformat(),
+            "end_date": as_of.isoformat(),
+        })
+        raw_px, _ = _fetch(fm_px_url)
+        now_iso = datetime.now(timezone.utc).isoformat()
+        mkt_3491 = symbol_markets.get("3491", "TPEX")
+        parsed_px = parse_prices(raw_px, "3491", mkt_3491, start=start_px, end=as_of, received_at=now_iso)
+        supp_out["3491_ohlcv"] = {
+            "ok": bool(parsed_px),
+            "market": mkt_3491,
+            "accepted_count": len(parsed_px),
+            "min_date": min(str(r["trade_date"]) for r in parsed_px) if parsed_px else None,
+            "max_date": max(str(r["trade_date"]) for r in parsed_px) if parsed_px else None,
+        }
+    except Exception as exc:
+        supp_out["3491_ohlcv"] = {"ok": False, "error": f"{type(exc).__name__}:{str(exc)[:180]}"}
+
+    start_val = (as_of - timedelta(days=760)).isoformat()
+    for sym in ("3363", "2413", "2344"):
+        try:
+            val_rows = _rows(
+                core,
+                "valuation",
+                (sym,),
+                date_field="observed_date",
+                start_date=start_val,
+                end_date=as_of.isoformat(),
+            )
+            statuses = {}
+            details = {}
+            for metric in ("pe_ratio", "pb_ratio"):
+                prof = two_year_profile(val_rows, symbol=sym, metric=metric, as_of=as_of)
+                statuses[metric] = prof["status"]
+                details[metric] = {
+                    "status": prof["status"],
+                    "count": prof.get("count"),
+                    "months": prof.get("months_with_valid_observation"),
+                }
+            two_ready = sum(v == "ready" for v in statuses.values())
+            ready = two_ready == 2 or (statuses.get("pb_ratio") == "ready" and "pe_ratio" in statuses)
+            supp_out["valuation_ready"][sym] = {
+                "ok": ready,
+                "scanned_rows": len(val_rows),
+                "two_year_ready": two_ready,
+                "ready_under_fix": ready,
+                "metrics": details,
+            }
+        except Exception as exc:
+            supp_out["valuation_ready"][sym] = {"ok": False, "error": f"{type(exc).__name__}:{str(exc)[:180]}"}
+except Exception as exc:
+    supp_out["error"] = f"{type(exc).__name__}:{str(exc)[:180]}"
+finally:
+    if core is not None:
+        core.close()
+
+print("OPS_VERIFY_SUPP=" + json.dumps(supp_out, sort_keys=True, ensure_ascii=True), flush=True)
+"""
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Stage B1/B1.5/B2/D1/D1.5 ops diagnostics and controlled checks.")
+    parser = argparse.ArgumentParser(description="Stage B1/B1.5/B2/D1/D1.5/D2 ops diagnostics and controlled checks.")
     parser.add_argument(
         "--mode",
-        choices=("full", "probe-tpex-etf", "jobs-baseline", "controlled-etf-sync", "probe-daily-failure", "probe-daily-details"),
+        choices=(
+            "full",
+            "probe-tpex-etf",
+            "jobs-baseline",
+            "controlled-etf-sync",
+            "probe-daily-failure",
+            "probe-daily-details",
+            "verify-daily-fix",
+        ),
         default="full",
     )
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
+
+    if args.mode == "verify-daily-fix":
+        result: dict[str, Any] = {"job": {}, "verify_daily_fix": {}}
+        try:
+            result["job"] = _extract_job_metadata("janus-ingestion-core")
+            result["verify_daily_fix"] = _run_ephemeral_multi_diag(
+                job_name="janus-ingestion-core",
+                script=VERIFY_DAILY_FIX_SCRIPT,
+                markers={
+                    "db": "OPS_VERIFY_DB=",
+                    "supp": "OPS_VERIFY_SUPP=",
+                },
+                timeout_seconds="180s",
+            )
+        except Exception as exc:
+            result["fatal_error"] = f"{type(exc).__name__}:{str(exc)[:180]}"
+            raise
+        finally:
+            args.output.parent.mkdir(parents=True, exist_ok=True)
+            args.output.write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        return
 
     if args.mode == "probe-daily-details":
         result: dict[str, Any] = {"recent_logs": {}, "probe_daily_details": {}}

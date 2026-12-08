@@ -233,9 +233,35 @@ def _cursor_key(source_id: str, dataset_id: str, symbols: tuple[str, ...]) -> st
     return f"{source_id}:{dataset_id}:{scope}"
 
 
+def _coverage_is_accepted(cov: object) -> bool:
+    """Reject cached cursor coverage whose coverage gate failed or had empty received rows."""
+    if not isinstance(cov, dict):
+        return True
+    if cov.get("coverage_accepted") is False:
+        return False
+    expected = cov.get("expected")
+    received = cov.get("received")
+    market = cov.get("market")
+    if (
+        isinstance(expected, list)
+        and isinstance(received, list)
+        and expected
+        and market in {"TWSE", "TPEX", "ALL"}
+    ):
+        from .full_market import coverage_receipt
+
+        return bool(coverage_receipt(expected, received, market)["coverage_accepted"])
+    return True
+
+
 def _cursor_is_fresh(control: object, cursor_key: str, target: date) -> bool:
     cursor = control.get_cursor(cursor_key)
-    return cursor.last_success_at is not None and cursor.last_success_at.date() >= target
+    if cursor.last_success_at is None or cursor.last_success_at.date() < target:
+        return False
+    cov = getattr(cursor, "coverage", None)
+    if isinstance(cov, dict) and cov.get("date") == target.isoformat() and not _coverage_is_accepted(cov):
+        return False
+    return True
 
 
 def _should_collect(adapter_key: str, source_id: str, dataset_id: str, symbols: tuple[str, ...],
@@ -646,7 +672,7 @@ def collect_stage(*, execution_id: str | None = None, symbols: tuple[str, ...] |
                                      coverage_items[-1] if coverage_items and
                                      coverage_items[-1].get("dataset") == adapter.dataset_id else None)
                     control.advance_cursor(_cursor_key(cursor_source, adapter.dataset_id, requested_symbols),
-                                           observed_at, successful=True, coverage=item_coverage)
+                                           observed_at, successful=_coverage_is_accepted(item_coverage), coverage=item_coverage)
                     state = (DataState.FALLBACK if key == "finmind" else
                              DataState.PARTIAL if active_500 and item_coverage and
                              item_coverage.get("missing") else DataState.SUCCESS)
