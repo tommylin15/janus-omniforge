@@ -317,14 +317,7 @@ def test_core_visual_series_market_activity_and_detail_v2_api():
 
     public = MagicMock()
     public.require_enabled_symbol.return_value = "2330"
-    app = create_app(
-        public_service=public,
-        core_service=query_core,
-        private_service=MagicMock(),
-        auth_service=MagicMock(),
-        admin_service=MagicMock(),
-        allowed_origins=("https://example.test",),
-    )
+    app = create_app(object(), object(), public=public, query_core=query_core)
     client = TestClient(app)
 
     r1 = client.get("/api/v1/public/stocks/2330/visual-series?metric=margin_balance&limit=10")
