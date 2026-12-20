@@ -3007,6 +3007,418 @@ print("OPS_S0_CAPACITY=" + json.dumps(cap_out, sort_keys=True, ensure_ascii=True
 """
 
 
+STAGE05_PROBE_SCRIPT = r"""
+import json
+import os
+from datetime import date
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+# 1. OPS_S05_DAILY=
+daily_out = {"exec_items": [], "cursors": [], "adapters": {}}
+try:
+    from ingestion_core.__main__ import _control_plane
+
+    control = _control_plane()
+    try:
+        with control._tx() as cur:
+            cur.execute("SET TRANSACTION READ ONLY")
+            cur.execute("SET LOCAL statement_timeout = '15000ms'")
+
+            cur.execute(
+                "SELECT execution_id::text, item_key, source_id, dataset_id, state, "
+                "rows_received, error_code, left(COALESCE(safe_message, ''), 160) "
+                "FROM control.execution_items "
+                "WHERE execution_id IN ("
+                "  '32611569-7f15-4b24-a8bd-629e74638261'::uuid,"
+                "  '4cce9784-f578-43bc-8b0f-c34a630b7220'::uuid"
+                ") ORDER BY execution_id, item_key LIMIT 60"
+            )
+            daily_out["exec_items"] = [
+                {
+                    "eid": str(r[0])[:8],
+                    "k": str(r[1]),
+                    "src": str(r[2]),
+                    "ds": str(r[3]),
+                    "st": str(r[4]),
+                    "rows": int(r[5]),
+                    "err": r[6],
+                    "msg": str(r[7] or ""),
+                }
+                for r in cur.fetchall()
+            ]
+
+            cur.execute(
+                "SELECT cursor_key, last_success_at::text, "
+                "coverage_json->>'date', coverage_json->>'status', coverage_json->>'coverage_accepted' "
+                "FROM control.collection_cursors "
+                "WHERE cursor_key LIKE '%financing%' "
+                "   OR cursor_key LIKE '%lending%' "
+                "   OR cursor_key LIKE '%day_trading%' "
+                "   OR cursor_key LIKE '%ohlcv%' "
+                "   OR cursor_key LIKE '%market-volume%' "
+                "   OR cursor_key LIKE '%market-activity%' "
+                "ORDER BY cursor_key LIMIT 40"
+            )
+            daily_out["cursors"] = [
+                {
+                    "k": str(r[0]),
+                    "ok_at": str(r[1])[:19] if r[1] else None,
+                    "cov_d": r[2],
+                    "cov_s": r[3],
+                    "cov_ok": r[4],
+                }
+                for r in cur.fetchall()
+            ]
+    finally:
+        control.close()
+except Exception as exc:
+    daily_out["db_error"] = f"{type(exc).__name__}:{str(exc)[:160]}"
+
+try:
+    from ingestion_core.adapters import CollectionRequest
+    from ingestion_core.first_batch import dataset_adapters
+
+    target_day = date(2026, 12, 18)
+    adapters = dataset_adapters()
+    for akey in (
+        "twse-financing",
+        "twse-securities-lending-short",
+        "twse-market-activity",
+        "tpex-financing",
+        "tpex-securities-lending-short",
+        "tpex-market-activity",
+    ):
+        adapter = adapters[akey]
+        try:
+            req = CollectionRequest(
+                execution_id="s05-probe",
+                trace_id="s05-probe",
+                source_id=adapter.source_id,
+                dataset_id=adapter.dataset_id,
+                market=getattr(adapter, "market", "TWSE"),
+                symbols=("2330", "2317", "6488", "8069"),
+                window_start=target_day,
+                window_end=target_day,
+                timeout_seconds=25,
+            )
+            resp = adapter.fetch(req)
+            syms = {str(r.get("symbol", "")).strip() for r in resp.rows if r.get("symbol")}
+            dates = sorted({str(r.get("trade_date", ""))[:10] for r in resp.rows if r.get("trade_date")})[:3]
+            daily_out["adapters"][akey] = {
+                "ok": True,
+                "row_count": len(resp.rows),
+                "unique_symbols": len(syms),
+                "sample_dates": dates,
+                "raw_len": len(resp.raw_payload or b""),
+            }
+        except Exception as exc:
+            daily_out["adapters"][akey] = {
+                "ok": False,
+                "err_type": type(exc).__name__,
+                "err_msg": str(exc)[:200],
+            }
+except Exception as exc:
+    daily_out["adapters_error"] = f"{type(exc).__name__}:{str(exc)[:160]}"
+
+print("OPS_S05_DAILY=" + json.dumps(daily_out, sort_keys=True, ensure_ascii=True), flush=True)
+
+# 2. OPS_S05_CONF=
+conf_out = {}
+try:
+    from packages.taiwan_proxy import ProxyFetchError, fetch_bytes_via_proxy, should_use_official_proxy
+
+    def _get_via_proxy_or_direct(url, max_bytes=None):
+        proxy_err = None
+        if should_use_official_proxy(url):
+            try:
+                raw = fetch_bytes_via_proxy(url, timeout_seconds=15.0, require_json=False)
+                return {"via": "proxy", "http": 200, "len": len(raw)}, raw
+            except (ProxyFetchError, HTTPError, OSError, ValueError) as exc:
+                proxy_err = f"{type(exc).__name__}:{str(exc)[:80]}"
+        req = Request(
+            url,
+            headers={
+                "User-Agent": "Mozilla/5.0 (compatible; JanusAI-Probe/1.0)",
+                "Accept": "application/json,text/plain,*/*;q=0.8",
+            },
+        )
+        try:
+            with urlopen(req, timeout=15) as resp:
+                raw = resp.read() if max_bytes is None else resp.read(max_bytes)
+                meta = {"via": "direct", "http": resp.status, "ct": resp.headers.get_content_type(), "len": len(raw)}
+                if proxy_err:
+                    meta["proxy_err"] = proxy_err
+                return meta, raw
+        except HTTPError as exc:
+            meta = {"via": "direct", "http": exc.code, "err": str(exc)[:80]}
+            if proxy_err:
+                meta["proxy_err"] = proxy_err
+            return meta, None
+        except Exception as exc:
+            meta = {"via": "direct", "http": None, "err": f"{type(exc).__name__}:{str(exc)[:80]}"}
+            if proxy_err:
+                meta["proxy_err"] = proxy_err
+            return meta, None
+
+    conf_keywords = (
+        "法說", "說明會", "業績", "conference", "investor", "briefing",
+        "event", "t187ap04", "t187ap38", "t187ap39", "t187ap40",
+    )
+
+    for sname, surl in (
+        ("twse_swagger_conf", "https://openapi.twse.com.tw/v1/swagger.json"),
+        ("tpex_swagger_conf", "https://www.tpex.org.tw/openapi/swagger.json"),
+    ):
+        try:
+            meta, raw = _get_via_proxy_or_direct(surl)
+            info = {"meta": meta}
+            if raw:
+                doc = json.loads(raw.decode("utf-8-sig"))
+                paths = doc.get("paths") or {}
+                hits = []
+                for p in sorted(paths):
+                    methods = paths[p]
+                    summary = ""
+                    desc = ""
+                    if isinstance(methods, dict) and isinstance(methods.get("get"), dict):
+                        summary = str(methods["get"].get("summary") or "")
+                        desc = str(methods["get"].get("description") or "")
+                    blob = (p + " " + summary + " " + desc).lower()
+                    if any(k in blob for k in conf_keywords):
+                        hits.append({"p": p, "s": summary[:48]})
+                        if len(hits) >= 30:
+                            break
+                info["total_paths"] = len(paths)
+                info["hits"] = hits
+            conf_out[sname] = info
+        except Exception as exc:
+            conf_out[sname] = {"err": f"{type(exc).__name__}:{str(exc)[:120]}"}
+
+    def _clip_event_row(row):
+        if not isinstance(row, dict):
+            return str(row)[:120]
+        return {str(k): (str(v)[:120] if v is not None else None) for k, v in list(row.items())[:12]}
+
+    for ename, eurl in (
+        ("twse_events_t187ap04_L", "https://openapi.twse.com.tw/v1/opendata/t187ap04_L"),
+        ("tpex_events_mopsfin_t187ap04_O", "https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap04_O"),
+    ):
+        try:
+            meta, raw = _get_via_proxy_or_direct(eurl)
+            info = {"meta": meta}
+            if raw:
+                doc = json.loads(raw.decode("utf-8-sig"))
+                if isinstance(doc, list):
+                    matches = []
+                    for r in doc:
+                        if not isinstance(r, dict):
+                            continue
+                        blob = json.dumps(r, ensure_ascii=False)
+                        clause = str(r.get("符合條款") or r.get("Clause") or "").strip()
+                        if "法說" in blob or "說明會" in blob or clause == "12" or "第12款" in blob:
+                            matches.append(_clip_event_row(r))
+                    info["total"] = len(doc)
+                    info["keys"] = list(doc[0].keys())[:20] if doc and isinstance(doc[0], dict) else []
+                    info["conf_count"] = len(matches)
+                    info["conf_samples"] = matches[:3]
+                else:
+                    info["type"] = type(doc).__name__
+            conf_out[ename] = info
+        except Exception as exc:
+            conf_out[ename] = {"err": f"{type(exc).__name__}:{str(exc)[:120]}"}
+
+    cands = {}
+    for cname, curl in (
+        ("twse_event_list", "https://www.twse.com.tw/rwd/zh/news/eventList?response=json"),
+        ("tpex_inv_conf", "https://www.tpex.org.tw/www/zh-tw/bulletin/investorConference?response=json"),
+        ("mops_t100sb07_1", "https://mops.twse.com.tw/mops/api/t100sb07_1"),
+    ):
+        try:
+            meta, raw = _get_via_proxy_or_direct(curl, max_bytes=4096)
+            entry = {"meta": meta}
+            if raw:
+                entry["head"] = raw.decode("utf-8-sig", "replace")[:240]
+            cands[cname] = entry
+        except Exception as exc:
+            cands[cname] = {"err": f"{type(exc).__name__}:{str(exc)[:120]}"}
+    conf_out["direct_conf_candidates"] = cands
+except Exception as exc:
+    conf_out["http_error"] = f"{type(exc).__name__}:{str(exc)[:160]}"
+
+try:
+    from ingestion_core.__main__ import _control_plane
+
+    control = _control_plane()
+    try:
+        with control._tx() as cur:
+            cur.execute("SET TRANSACTION READ ONLY")
+            cur.execute("SET LOCAL statement_timeout = '5000ms'")
+            cur.execute(
+                "SELECT count(*), min(sort_at)::text, max(sort_at)::text "
+                "FROM control.stock_serving_recent WHERE dataset_id = 'events'"
+            )
+            ev = cur.fetchone()
+            cur.execute(
+                "SELECT symbol, sort_at::text, left(payload_json::text, 180) "
+                "FROM control.stock_serving_recent WHERE dataset_id = 'events' "
+                "ORDER BY sort_at DESC LIMIT 3"
+            )
+            samples = [
+                {"sym": str(r[0]), "at": str(r[1])[:19] if r[1] else None, "p": str(r[2] or "")}
+                for r in cur.fetchall()
+            ]
+            conf_out["existing_serving_events"] = {
+                "count": int(ev[0]) if ev else 0,
+                "min_sort_at": str(ev[1])[:19] if ev and ev[1] else None,
+                "max_sort_at": str(ev[2])[:19] if ev and ev[2] else None,
+                "samples": samples,
+            }
+    finally:
+        control.close()
+except Exception as exc:
+    conf_out["existing_serving_events_err"] = f"{type(exc).__name__}:{str(exc)[:140]}"
+
+print("OPS_S05_CONF=" + json.dumps(conf_out, sort_keys=True, ensure_ascii=True), flush=True)
+
+# 3. OPS_S05_CAP=
+cap_out = {"pg": {}, "core": {}}
+
+try:
+    from ingestion_core.__main__ import _control_plane
+
+    control = _control_plane()
+    try:
+        with control._tx() as cur:
+            cur.execute("SET TRANSACTION READ ONLY")
+            cur.execute("SET LOCAL statement_timeout = '10000ms'")
+
+            cur.execute(
+                "SELECT pg_database_size(current_database()), "
+                "pg_total_relation_size('control.market_serving_recent'), "
+                "pg_total_relation_size('control.stock_serving_recent')"
+            )
+            sz = cur.fetchone()
+            cap_out["pg"]["sizes"] = {
+                "db_bytes": int(sz[0]) if sz and sz[0] is not None else None,
+                "market_serving_bytes": int(sz[1]) if sz and sz[1] is not None else None,
+                "stock_serving_bytes": int(sz[2]) if sz and sz[2] is not None else None,
+            }
+
+            cur.execute(
+                "SELECT relname, n_live_tup FROM pg_stat_user_tables "
+                "WHERE schemaname = 'control' "
+                "  AND relname IN ('market_serving_recent', 'stock_serving_recent', 'stock_master') "
+                "ORDER BY relname"
+            )
+            cap_out["pg"]["live_tups"] = {str(r[0]): int(r[1]) for r in cur.fetchall()}
+
+            cur.execute(
+                "SELECT count(*) FROM control.stock_master "
+                "WHERE enabled AND market IN ('TWSE', 'TPEX')"
+            )
+            cap_out["pg"]["enabled_stocks"] = int(cur.fetchone()[0])
+
+            per_sym = {}
+            for sym in ("2330", "2317", "4958", "6488"):
+                cur.execute(
+                    "SELECT count(*) FILTER (WHERE payload_json->>'metric' = 'monthly_revenue'), "
+                    "min(payload_json->>'fiscal_period_end') FILTER (WHERE payload_json->>'metric' = 'monthly_revenue'), "
+                    "max(payload_json->>'fiscal_period_end') FILTER (WHERE payload_json->>'metric' = 'monthly_revenue'), "
+                    "min(sort_at)::text FILTER (WHERE payload_json->>'metric' = 'monthly_revenue'), "
+                    "max(sort_at)::text FILTER (WHERE payload_json->>'metric' = 'monthly_revenue'), "
+                    "round(avg(octet_length(payload_json::text)) FILTER (WHERE payload_json->>'metric' = 'monthly_revenue'))::bigint, "
+                    "array_agg(DISTINCT COALESCE(payload_json->>'statement_type', '')) "
+                    "FROM control.market_serving_recent "
+                    "WHERE dataset_id = 'financials' AND symbol = %s",
+                    (sym,),
+                )
+                r = cur.fetchone()
+                per_sym[sym] = {
+                    "rev_rows": int(r[0] or 0),
+                    "min_pe": r[1],
+                    "max_pe": r[2],
+                    "min_sa": str(r[3])[:10] if r[3] else None,
+                    "max_sa": str(r[4])[:10] if r[4] else None,
+                    "avg_bytes": int(r[5]) if r[5] is not None else None,
+                    "stmt_types": sorted(str(x) for x in (r[6] or []) if x),
+                }
+            cap_out["pg"]["per_symbol_financials"] = per_sym
+    finally:
+        control.close()
+except Exception as exc:
+    cap_out["pg"]["error"] = f"{type(exc).__name__}:{str(exc)[:160]}"
+
+core = None
+try:
+    from ingestion_core.__main__ import _iceberg_core
+    from ingestion_core.data_supplement import _rows
+
+    core_bucket = os.environ.get("CORE_BUCKET", "").strip()
+    if not core_bucket:
+        raise ValueError("CORE_BUCKET missing")
+    core = _iceberg_core(core_bucket, read_only=True)
+    core_syms = {}
+    for sym in ("2330", "2317", "6488"):
+        fin_rows = _rows(core, "financials", (sym,))
+        rev_ym = sorted({
+            (int(r["fiscal_year"]), int(r["fiscal_month"]))
+            for r in fin_rows
+            if str(r.get("metric", "")).startswith("monthly_revenue")
+            and r.get("fiscal_year") is not None
+            and r.get("fiscal_month") is not None
+        })
+        rev_sources = sorted({
+            str(r.get("source_id") or "")
+            for r in fin_rows
+            if str(r.get("metric", "")).startswith("monthly_revenue") and r.get("source_id")
+        })
+        non_rev = [
+            r for r in fin_rows
+            if str(r.get("statement_type") or "") != "monthly_revenue"
+            and not str(r.get("metric", "")).startswith("monthly_revenue")
+        ]
+        stmt_types = sorted({str(r.get("statement_type") or "") for r in non_rev if r.get("statement_type")})
+        metric_counts = {}
+        yq_list = []
+        for r in non_rev:
+            m = str(r.get("metric") or "")
+            if m:
+                metric_counts[m] = metric_counts.get(m, 0) + 1
+            if r.get("fiscal_year") is not None and r.get("fiscal_quarter") is not None:
+                yq_list.append((int(r["fiscal_year"]), int(r["fiscal_quarter"])))
+        top_metrics = [
+            f"{k}:{v}"
+            for k, v in sorted(metric_counts.items(), key=lambda kv: (-kv[1], kv[0]))[:15]
+        ]
+        yq_sorted = sorted(set(yq_list))
+        core_syms[sym] = {
+            "total_fin_rows": len(fin_rows),
+            "rev_months": {
+                "count": len(rev_ym),
+                "min_ym": f"{rev_ym[0][0]}-{rev_ym[0][1]:02d}" if rev_ym else None,
+                "max_ym": f"{rev_ym[-1][0]}-{rev_ym[-1][1]:02d}" if rev_ym else None,
+                "sources": rev_sources,
+            },
+            "non_rev": {
+                "rows": len(non_rev),
+                "statement_types": stmt_types[:10],
+                "min_yq": f"{yq_sorted[0][0]}Q{yq_sorted[0][1]}" if yq_sorted else None,
+                "max_yq": f"{yq_sorted[-1][0]}Q{yq_sorted[-1][1]}" if yq_sorted else None,
+                "top_metrics": top_metrics,
+            },
+        }
+    cap_out["core"]["symbols"] = core_syms
+except Exception as exc:
+    cap_out["core"]["error"] = f"{type(exc).__name__}:{str(exc)[:160]}"
+finally:
+    if core is not None:
+        core.close()
+
+print("OPS_S05_CAP=" + json.dumps(cap_out, sort_keys=True, ensure_ascii=True), flush=True)
+"""
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Stage B1/B1.5/B2/D1/D1.5/D2 ops diagnostics and controlled checks.")
     parser.add_argument(
@@ -3020,11 +3432,33 @@ def main() -> None:
             "probe-daily-details",
             "verify-daily-fix",
             "probe-stock-detail-v2",
+            "probe-stage05",
         ),
         default="full",
     )
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
+
+    if args.mode == "probe-stage05":
+        result: dict[str, Any] = {"probe_stage05": {}}
+        try:
+            result["probe_stage05"] = _run_ephemeral_multi_diag(
+                job_name="janus-ingestion-core",
+                script=STAGE05_PROBE_SCRIPT,
+                markers={
+                    "daily": "OPS_S05_DAILY=",
+                    "conf": "OPS_S05_CONF=",
+                    "cap": "OPS_S05_CAP=",
+                },
+                timeout_seconds="180s",
+            )
+        except Exception as exc:
+            result["fatal_error"] = f"{type(exc).__name__}:{str(exc)[:180]}"
+            raise
+        finally:
+            args.output.parent.mkdir(parents=True, exist_ok=True)
+            args.output.write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        return
 
     if args.mode == "probe-stock-detail-v2":
         result: dict[str, Any] = {"probe_stock_detail_v2": {}}
