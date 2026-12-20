@@ -3536,9 +3536,10 @@ def _invoker_members(policy: Any) -> list[str]:
         return []
     members: list[str] = []
     for b in policy.get("bindings") or []:
-        if isinstance(b, dict) and b.get("role") in {"roles/run.invoker", "roles/secretmanager.secretAccessor"}:
+        if isinstance(b, dict):
+            role = b.get("role")
             for m in b.get("members") or []:
-                members.append(f"{b.get('role')}:{m}")
+                members.append(f"{role}:{m}")
     return sorted(members)
 
 
@@ -3576,6 +3577,11 @@ def _collect_ai_gcp_metadata() -> dict[str, Any]:
             "url": st.get("url"),
             "ready": ready,
             "latest_ready_revision": st.get("latestReadyRevisionName"),
+            "traffic": [
+                {"rev": t.get("revisionName"), "pct": t.get("percent"), "tag": t.get("tag")}
+                for t in (st.get("traffic") or [])
+                if isinstance(t, dict)
+            ],
             "iam_invokers": _invoker_members(gw_iam) if ok_iam else [f"iam_err:{str(gw_iam)[:100]}"],
         }
     else:
@@ -3590,10 +3596,22 @@ def _collect_ai_gcp_metadata() -> dict[str, Any]:
             parsed_env = _safe_ai_env_map(c0.get("env") or [])
             limits = ((c0.get("resources") or {}).get("limits")) or {}
             ok_iam, j_iam = _gcloud_json(["run", "jobs", "get-iam-policy", jname, f"--region={rollout.REGION}"])
-            out["jobs"][jname] = {
+            v2_container_name = None
+            v2_terminal_state = None
+            v2_err = None
+            try:
+                v2_job = rollout.cloud(f"{rollout.ROOT}/jobs/{jname}")
+                v2_containers = ((v2_job.get("template") or {}).get("template") or {}).get("containers") or []
+                v2_container_name = v2_containers[0].get("name") if v2_containers else None
+                v2_terminal_state = (v2_job.get("terminalCondition") or {}).get("state")
+            except Exception as exc:
+                v2_err = f"{type(exc).__name__}:{str(exc)[:100]}"
+            entry: dict[str, Any] = {
                 "exists": True,
                 "image": str(c0.get("image") or "").removeprefix("cache.us-docker.pkg.dev/"),
                 "container_name": c0.get("name"),
+                "v2_container_name": v2_container_name,
+                "v2_terminal_state": v2_terminal_state,
                 "service_account": tspec.get("serviceAccountName"),
                 "cpu": limits.get("cpu"),
                 "memory": limits.get("memory"),
@@ -3602,6 +3620,9 @@ def _collect_ai_gcp_metadata() -> dict[str, Any]:
                 "env": parsed_env["env"],
                 "iam_invokers": _invoker_members(j_iam) if ok_iam else [f"iam_err:{str(j_iam)[:100]}"],
             }
+            if v2_err is not None:
+                entry["v2_err"] = v2_err
+            out["jobs"][jname] = entry
         else:
             out["jobs"][jname] = {"exists": False, "error": str(jd)}
 
@@ -3616,9 +3637,19 @@ def _collect_ai_gcp_metadata() -> dict[str, Any]:
 AI_PROBE_PRIV_SCRIPT = r"""
 import json
 import os
+import time
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+from uuid import uuid4
 from packages.postgres_bundle import load_postgres_bundle
 
-out = {"env_shape": {}, "gateway_probe": None, "db": {}}
+out = {
+    "env_shape": {},
+    "gateway_probe": None,
+    "gateway_probe_legacy_ceo_url": None,
+    "gateway_execute_smoke": None,
+    "db": {},
+}
 
 try:
     for var in ("GEMINI_KEY_BUNDLE", "JANUS_API_POSTGRES_BUNDLE"):
@@ -3640,9 +3671,70 @@ except Exception as exc:
     out["env_shape"]["err"] = f"{type(exc).__name__}:{str(exc)[:100]}"
 
 try:
-    from packages.omni_gateway import probe_gateway
+    from packages.omni_gateway import AUDIENCE, mint_gateway_token, probe_gateway
     probe_gateway()
     out["gateway_probe"] = "PASS"
+    token = mint_gateway_token()
+
+    legacy_url = "https://ghcr-965b05542a35---omniagent-agent-gateway-2oo7qbkd5q-uc.a.run.app/v1/gemini/execute"
+    try:
+        req = Request(
+            legacy_url,
+            data=b"{}",
+            method="POST",
+            headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"},
+        )
+        with urlopen(req, timeout=15) as resp:
+            out["gateway_probe_legacy_ceo_url"] = {
+                "http_status": int(resp.status),
+                "body_preview": resp.read(200).decode("utf-8", "replace")[:120],
+            }
+    except HTTPError as err:
+        out["gateway_probe_legacy_ceo_url"] = {
+            "http_status": int(err.code),
+            "body_preview": err.read(200).decode("utf-8", "replace")[:120],
+        }
+    except Exception as exc:
+        out["gateway_probe_legacy_ceo_url"] = {"error": f"{type(exc).__name__}:{str(exc)[:120]}"}
+
+    started = time.monotonic()
+    try:
+        smoke_body = json.dumps({
+            "project": "market-mart",
+            "ownerId": "00000000-0000-0000-0000-000000000001",
+            "requestId": str(uuid4()),
+            "prompt": "\u8acb\u53ea\u8f38\u51fa JSON: {\"ok\": true}",
+            "model": "gemini-3.5-flash-lite",
+        }, ensure_ascii=False).encode("utf-8")
+        req = Request(
+            AUDIENCE + "/v1/gemini/execute",
+            data=smoke_body,
+            method="POST",
+            headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"},
+        )
+        with urlopen(req, timeout=30) as resp:
+            raw_reply = resp.read(4096)
+            doc = json.loads(raw_reply.decode("utf-8", "replace"))
+            txt = ((doc.get("result") or {}).get("text") if isinstance(doc, dict) else None)
+            out["gateway_execute_smoke"] = {
+                "http_status": int(resp.status),
+                "elapsed_ms": round((time.monotonic() - started) * 1000),
+                "status": doc.get("status") if isinstance(doc, dict) else None,
+                "model": doc.get("model") if isinstance(doc, dict) else None,
+                "usage": doc.get("usage") if isinstance(doc, dict) else None,
+                "text_preview": str(txt)[:80] if txt is not None else None,
+            }
+    except HTTPError as err:
+        out["gateway_execute_smoke"] = {
+            "http_status": int(err.code),
+            "elapsed_ms": round((time.monotonic() - started) * 1000),
+            "body_preview": err.read(200).decode("utf-8", "replace")[:120],
+        }
+    except Exception as exc:
+        out["gateway_execute_smoke"] = {
+            "elapsed_ms": round((time.monotonic() - started) * 1000),
+            "error": f"{type(exc).__name__}:{str(exc)[:120]}",
+        }
 except Exception as exc:
     out["gateway_probe"] = f"{type(exc).__name__}:{str(exc)[:120]}"
 
@@ -3652,23 +3744,33 @@ try:
         "PRIVATE_DATABASE_URL": ("database_url", "pipeline_database_url"),
     })
     with psycopg.connect(os.environ["PRIVATE_DATABASE_URL"], connect_timeout=5) as conn:
-        with conn.cursor() as cur:
-            cur.execute("SET TRANSACTION READ ONLY")
-            cur.execute("SET LOCAL statement_timeout = '15000ms'")
+        def _q(key, fn):
+            try:
+                with conn.cursor() as cur:
+                    cur.execute("SET TRANSACTION READ ONLY")
+                    cur.execute("SET LOCAL statement_timeout = '15000ms'")
+                    out["db"][key] = fn(cur)
+                conn.rollback()
+            except Exception as exc:
+                conn.rollback()
+                out["db"][key] = {"error": f"{type(exc).__name__}:{str(exc)[:140]}"}
 
+        def _basic(cur):
             cur.execute("SELECT count(*) FROM private.users")
-            out["db"]["users_count"] = int(cur.fetchone()[0])
+            users = int(cur.fetchone()[0])
             cur.execute("SELECT count(*), count(DISTINCT symbol) FROM private.current_positions WHERE shares > 0")
-            r = cur.fetchone()
-            out["db"]["current_positions"] = {"rows": int(r[0]), "distinct_symbols": int(r[1])}
+            pr = cur.fetchone()
             cur.execute("SELECT count(*), count(DISTINCT symbol) FROM private.watchlist WHERE active")
-            r = cur.fetchone()
-            out["db"]["watchlist"] = {"rows": int(r[0]), "distinct_symbols": int(r[1])}
+            wr = cur.fetchone()
+            return {
+                "users_count": users,
+                "current_positions": {"rows": int(pr[0]), "distinct_symbols": int(pr[1])},
+                "watchlist": {"rows": int(wr[0]), "distinct_symbols": int(wr[1])},
+            }
+        _q("basic", _basic)
 
-            cur.execute("SELECT value_json FROM control.admin_settings WHERE setting_key='personal_strategy_access'")
-            row = cur.fetchone()
-            out["db"]["personal_strategy_access"] = row[0] if row else None
-
+        def _tables(cur):
+            res = {}
             for tbl in (
                 "private.personal_strategies",
                 "private.personal_strategy_state",
@@ -3679,66 +3781,170 @@ try:
                 "private.ceo_requests",
                 "private.specialist_product",
                 "control.stock_insight_v2_snapshots",
+                "control.stock_serving_recent",
+                "control.stock_detail_publications",
             ):
                 cur.execute("SELECT to_regclass(%s)", (tbl,))
-                exists = cur.fetchone()[0] is not None
-                out["db"].setdefault("tables", {})[tbl] = exists
+                res[tbl] = cur.fetchone()[0] is not None
+            return res
+        _q("tables", _tables)
 
-            if out["db"]["tables"]["private.personal_strategies"]:
-                cur.execute("SELECT count(*) FROM private.personal_strategies")
-                out["db"]["personal_strategies_count"] = int(cur.fetchone()[0])
-            if out["db"]["tables"]["private.personal_strategy_state"]:
-                cur.execute("SELECT count(*), count(*) FILTER (WHERE active_version IS NOT NULL), count(*) FILTER (WHERE paused) FROM private.personal_strategy_state")
-                r = cur.fetchone()
-                out["db"]["personal_strategy_state"] = {"rows": int(r[0]), "active_count": int(r[1]), "paused_count": int(r[2])}
-            if out["db"]["tables"]["private.personal_research_requests"]:
-                cur.execute("SELECT count(*) FROM private.personal_research_requests")
-                total = int(cur.fetchone()[0])
-                cur.execute("SELECT kind, status, period_start::text, attempts, left(COALESCE(safe_error,''), 80), requested_at::text FROM private.personal_research_requests ORDER BY requested_at DESC LIMIT 8")
-                out["db"]["personal_research_requests"] = {
-                    "total": total,
-                    "recent": [{"kind": r[0], "status": r[1], "period": r[2], "attempts": int(r[3] or 0), "safe_error": r[4] or None, "at": r[5]} for r in cur.fetchall()],
-                }
-            if out["db"]["tables"]["private.personal_reports"]:
-                cur.execute("SELECT count(*) FROM private.personal_reports")
-                total = int(cur.fetchone()[0])
-                cur.execute("SELECT kind, status, model, created_at::text FROM private.personal_reports ORDER BY created_at DESC LIMIT 5")
-                out["db"]["personal_reports"] = {
-                    "total": total,
-                    "recent": [{"kind": r[0], "status": r[1], "model": r[2], "at": r[3]} for r in cur.fetchall()],
-                }
+        def _p_strats(cur):
+            cur.execute("SELECT count(*) FROM private.personal_strategies")
+            cnt = int(cur.fetchone()[0])
+            cur.execute(
+                "SELECT left(version_id::text, 8), week_start::text, rules->>'template_id', "
+                "(rules->>'private_ai_consent')::boolean, created_at::text "
+                "FROM private.personal_strategies ORDER BY created_at DESC LIMIT 3"
+            )
+            return {
+                "count": cnt,
+                "recent": [
+                    {"version_prefix": r[0], "week_start": r[1], "template_id": r[2], "consent": r[3], "created_at": r[4]}
+                    for r in cur.fetchall()
+                ],
+            }
+        _q("personal_strategies", _p_strats)
 
-            if out["db"]["tables"]["private.ceo_capability_revisions"]:
-                cur.execute("SELECT DISTINCT ON (user_id) left(user_id::text, 8), enabled, daily_quota, cooldown_seconds, version FROM private.ceo_capability_revisions ORDER BY user_id, version DESC")
-                out["db"]["ceo_capabilities"] = [{"user_prefix": r[0], "enabled": bool(r[1]), "daily_quota": int(r[2]), "cooldown": int(r[3]), "version": int(r[4])} for r in cur.fetchall()]
-            if out["db"]["tables"]["private.ceo_profile_revisions"]:
-                cur.execute("SELECT DISTINCT ON (profile_id) profile_id, version, approved, route_json FROM private.ceo_profile_revisions ORDER BY profile_id, version DESC")
-                out["db"]["ceo_profiles"] = [{"profile_id": r[0], "version": int(r[1]), "approved": bool(r[2]), "route": r[3]} for r in cur.fetchall()]
-            if out["db"]["tables"]["private.ceo_requests"]:
-                cur.execute("SELECT count(*) FROM private.ceo_requests")
-                total = int(cur.fetchone()[0])
-                cur.execute("SELECT symbol, status, safe_reason, requested_at::text, finished_at::text, audit_json->>'provider', audit_json->>'model', audit_json->>'execution_policy' FROM private.ceo_requests ORDER BY requested_at DESC LIMIT 8")
-                out["db"]["ceo_requests"] = {
-                    "total": total,
-                    "recent": [{"sym": r[0], "status": r[1], "reason": r[2], "req_at": r[3], "fin_at": r[4], "provider": r[5], "model": r[6], "policy": r[7]} for r in cur.fetchall()],
-                }
+        def _p_state(cur):
+            cur.execute(
+                "SELECT count(*), count(*) FILTER (WHERE active_version IS NOT NULL), "
+                "count(*) FILTER (WHERE paused), count(*) FILTER (WHERE draft IS NOT NULL) "
+                "FROM private.personal_strategy_state"
+            )
+            r = cur.fetchone()
+            return {"rows": int(r[0]), "active_count": int(r[1]), "paused_count": int(r[2]), "draft_count": int(r[3])}
+        _q("personal_strategy_state", _p_state)
 
-            if out["db"]["tables"]["private.specialist_product"]:
-                cur.execute("SELECT count(*), count(DISTINCT symbol), max(analysis_as_of)::text, count(*) FILTER (WHERE analysis_as_of >= current_date - 7) FROM private.specialist_product")
-                r = cur.fetchone()
-                cur.execute("SELECT DISTINCT ON (symbol) symbol, analysis_as_of::text, (payload_json ? 'stock_report'), (payload_json ? 'change_analysis') FROM private.specialist_product WHERE symbol IN ('2330','2317','2882','6488') ORDER BY symbol, analysis_as_of DESC, created_at DESC")
-                out["db"]["specialist_product"] = {
-                    "rows": int(r[0]), "distinct_symbols": int(r[1]), "max_as_of": r[2], "recent_7d_rows": int(r[3]),
-                    "samples": [{"sym": x[0], "as_of": x[1], "has_stock_report": bool(x[2]), "has_change_analysis": bool(x[3])} for x in cur.fetchall()],
-                }
+        def _p_reqs(cur):
+            cur.execute("SELECT count(*) FROM private.personal_research_requests")
+            total = int(cur.fetchone()[0])
+            cur.execute(
+                "SELECT kind, status, period_start::text, attempts, left(COALESCE(safe_error,''), 100), "
+                "requested_at::text, finished_at::text "
+                "FROM private.personal_research_requests ORDER BY requested_at DESC LIMIT 10"
+            )
+            return {
+                "total": total,
+                "recent": [
+                    {"kind": r[0], "status": r[1], "period_start": r[2], "attempts": int(r[3] or 0),
+                     "safe_error": r[4] or None, "requested_at": r[5], "finished_at": r[6]}
+                    for r in cur.fetchall()
+                ],
+            }
+        _q("personal_research_requests", _p_reqs)
 
-            try:
-                cur.execute("SELECT count(*), count(DISTINCT canonical_symbol), max(as_of_date)::text FROM control.stock_insight_v2_snapshots")
-                r = cur.fetchone()
-                out["db"]["insight_v2_snapshots"] = {"rows": int(r[0]), "distinct_symbols": int(r[1]), "max_as_of": r[2]}
-            except Exception as exc:
-                conn.rollback()
-                out["db"]["insight_v2_snapshots"] = {"err": f"{type(exc).__name__}:{str(exc)[:100]}"}
+        def _p_reps(cur):
+            cur.execute("SELECT count(*) FROM private.personal_reports")
+            total = int(cur.fetchone()[0])
+            cur.execute(
+                "SELECT kind, status, model, length(markdown), created_at::text "
+                "FROM private.personal_reports ORDER BY created_at DESC LIMIT 6"
+            )
+            return {
+                "total": total,
+                "recent": [
+                    {"kind": r[0], "status": r[1], "model": r[2], "markdown_len": int(r[3] or 0), "created_at": r[4]}
+                    for r in cur.fetchall()
+                ],
+            }
+        _q("personal_reports", _p_reps)
+
+        def _ceo_caps(cur):
+            cur.execute(
+                "SELECT DISTINCT ON (user_id) left(user_id::text, 8), enabled, daily_quota, cooldown_seconds, version "
+                "FROM private.ceo_capability_revisions ORDER BY user_id, version DESC"
+            )
+            return [
+                {"user_prefix": r[0], "enabled": bool(r[1]), "daily_quota": int(r[2]),
+                 "cooldown_seconds": int(r[3]), "version": int(r[4])}
+                for r in cur.fetchall()
+            ]
+        _q("ceo_capabilities", _ceo_caps)
+
+        def _ceo_profiles(cur):
+            cur.execute(
+                "SELECT DISTINCT ON (profile_id) profile_id, version, approved, route_json "
+                "FROM private.ceo_profile_revisions ORDER BY profile_id, version DESC"
+            )
+            return [
+                {"profile_id": r[0], "version": int(r[1]), "approved": bool(r[2]), "route_json": r[3]}
+                for r in cur.fetchall()
+            ]
+        _q("ceo_profiles", _ceo_profiles)
+
+        def _ceo_reqs(cur):
+            cur.execute("SELECT count(*) FROM private.ceo_requests")
+            total = int(cur.fetchone()[0])
+            cur.execute(
+                "SELECT symbol, status, safe_reason, requested_at::text, finished_at::text, "
+                "audit_json->>'provider', audit_json->>'model', audit_json->>'execution_policy' "
+                "FROM private.ceo_requests ORDER BY requested_at DESC LIMIT 8"
+            )
+            return {
+                "total": total,
+                "recent": [
+                    {"sym": r[0], "status": r[1], "reason": r[2], "req_at": r[3], "fin_at": r[4],
+                     "provider": r[5], "model": r[6], "policy": r[7]}
+                    for r in cur.fetchall()
+                ],
+            }
+        _q("ceo_requests", _ceo_reqs)
+
+        def _spec(cur):
+            cur.execute(
+                "SELECT count(*), count(DISTINCT symbol), max(analysis_as_of)::text, "
+                "count(*) FILTER (WHERE analysis_as_of >= current_date - 7), "
+                "count(DISTINCT symbol) FILTER (WHERE analysis_as_of >= current_date - 7) "
+                "FROM private.specialist_product"
+            )
+            r = cur.fetchone()
+            cur.execute(
+                "SELECT DISTINCT ON (symbol) symbol, analysis_as_of::text, "
+                "(payload_json ? 'stock_report'), (payload_json ? 'change_analysis'), "
+                "octet_length(payload_json::text), "
+                "(SELECT count(*) FROM jsonb_array_elements(COALESCE(payload_json->'specialists','[]'::jsonb)) elem WHERE elem->>'status'='blocked') "
+                "FROM private.specialist_product "
+                "WHERE symbol IN ('2330','2317','2882','0050','2308','6488') "
+                "ORDER BY symbol, analysis_as_of DESC, created_at DESC"
+            )
+            return {
+                "rows": int(r[0]),
+                "distinct_symbols": int(r[1]),
+                "max_as_of": r[2],
+                "recent_7d_rows": int(r[3]),
+                "recent_7d_distinct_symbols": int(r[4]),
+                "samples": [
+                    {"sym": x[0], "as_of": x[1], "has_stock_report": bool(x[2]),
+                     "has_change_analysis": bool(x[3]), "payload_bytes": int(x[4] or 0),
+                     "blocked_roles_count": int(x[5] or 0)}
+                    for x in cur.fetchall()
+                ],
+            }
+        _q("specialist_product", _spec)
+
+        def _insight_v2(cur):
+            cur.execute("SELECT count(*), count(DISTINCT canonical_symbol), max(as_of_date)::text FROM control.stock_insight_v2_snapshots")
+            r = cur.fetchone()
+            return {"rows": int(r[0]), "distinct_symbols": int(r[1]), "max_as_of": r[2]}
+        _q("insight_v2_snapshots", _insight_v2)
+
+        def _serving_recent(cur):
+            cur.execute(
+                "SELECT dataset_id, count(*), count(DISTINCT symbol), max(sort_at)::text "
+                "FROM control.stock_serving_recent GROUP BY dataset_id ORDER BY dataset_id"
+            )
+            return [
+                {"dataset_id": r[0], "rows": int(r[1]), "distinct_symbols": int(r[2]), "max_sort_at": r[3]}
+                for r in cur.fetchall()
+            ]
+        _q("stock_serving_recent_datasets", _serving_recent)
+
+        def _detail_pubs(cur):
+            cur.execute("SELECT count(*), count(DISTINCT symbol), max(as_of_date)::text FROM control.stock_detail_publications")
+            r = cur.fetchone()
+            return {"rows": int(r[0]), "distinct_symbols": int(r[1]), "max_as_of": r[2]}
+        _q("stock_detail_publications", _detail_pubs)
 except Exception as exc:
     out["db"]["error"] = f"{type(exc).__name__}:{str(exc)[:180]}"
 
@@ -3800,6 +4006,7 @@ try:
                 "SELECT "
                 "has_table_privilege(current_user, 'private.ceo_requests', 'SELECT'), "
                 "has_table_privilege(current_user, 'private.ceo_requests', 'UPDATE'), "
+                "has_column_privilege(current_user, 'private.ceo_requests', 'report_json', 'UPDATE'), "
                 "has_table_privilege(current_user, 'private.specialist_product', 'SELECT'), "
                 "has_table_privilege(current_user, 'control.stock_insight_v2_snapshots', 'SELECT'), "
                 "has_table_privilege(current_user, 'control.stock_insight_v2_snapshots', 'INSERT')"
@@ -3808,16 +4015,37 @@ try:
             out["db"]["privileges"] = {
                 "ceo_requests_select": bool(pr[0]),
                 "ceo_requests_update": bool(pr[1]),
-                "specialist_product_select": bool(pr[2]),
-                "insight_v2_select": bool(pr[3]),
-                "insight_v2_insert": bool(pr[4]),
+                "ceo_requests_update_col": bool(pr[2]),
+                "specialist_product_select": bool(pr[3]),
+                "insight_v2_select": bool(pr[4]),
+                "insight_v2_insert": bool(pr[5]),
             }
             cur.execute("SELECT symbol, market, instrument_kind FROM control.ai_insight_v2_target_symbols()")
             trows = cur.fetchall()
+            symbols = [str(r[0]) for r in trows]
             out["db"]["target_symbols"] = {
-                "count": len(trows),
-                "sample": [{"sym": r[0], "market": r[1], "kind": r[2]} for r in trows[:15]],
+                "count": len(symbols),
+                "symbols": symbols,
             }
+            if symbols:
+                cur.execute(
+                    "SELECT count(DISTINCT symbol) FILTER (WHERE analysis_as_of >= current_date - 7), "
+                    "max(analysis_as_of)::text "
+                    "FROM private.specialist_product WHERE symbol = ANY(%s)",
+                    (symbols,),
+                )
+                sr = cur.fetchone()
+                out["db"]["target_specialist_coverage"] = {
+                    "target_count": len(symbols),
+                    "recent_7d_covered_count": int(sr[0] or 0),
+                    "max_as_of": sr[1],
+                }
+            else:
+                out["db"]["target_specialist_coverage"] = {
+                    "target_count": 0,
+                    "recent_7d_covered_count": 0,
+                    "max_as_of": None,
+                }
             cur.execute(
                 "SELECT canonical_symbol, as_of_date::text, session, mode, model_id, review_status, updated_at::text "
                 "FROM control.stock_insight_v2_snapshots ORDER BY updated_at DESC LIMIT 15"
