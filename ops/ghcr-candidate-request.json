@@ -1,12 +1,12 @@
 {
   "intent": "dev-api-zero-traffic",
-  "sha": "70bbb13e841e755705bf06257ca6d7ca5e5237bc",
+  "sha": "3fc7f5ea467ab78411daf32d6d01632a8a8b206b",
   "digest": "",
-  "release_run": "47969288514",
+  "release_run": "50581955525",
   "promotion": false,
   "scope": "janus-api-only",
   "allow_service_traffic_promotion": false,
   "allow_job_image_update": false,
-  "purpose": "2026-12-08 Stage D2 daily ingestion fix (70bbb13e)：完整 Release #47969288514 PASS；部署 0% Candidate（不切流，Dev API 維持 addc5349）。",
-  "request_attempt": 91
+  "purpose": "2026-12-20 EOD 22:30 fix + Stock Detail v2 (3fc7f5ea)：完整 Release #50581955525 PASS；部署 0% Candidate（不切流，Dev API 維持 3e5a1ae6）。",
+  "request_attempt": 92
 }
