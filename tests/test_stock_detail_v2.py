@@ -344,3 +344,135 @@ def test_migration_084_files_and_allowlists():
     assert "DROP VIEW IF EXISTS publication.stock_detail_publications" in down_sql
     assert "084_stock_detail_v2_publications" in (root / "scripts/gcp/analysis_schema_bootstrap.py").read_text(encoding="utf-8")
     assert "084_stock_detail_v2_publications" in (root / ".github/workflows/serving-schema-migration-dev.yml").read_text(encoding="utf-8")
+
+
+def test_market_serving_query_and_serving_series_market_activity():
+    from services.api.public_runtime import market_serving_query
+
+    q = market_serving_query("core.market_activity_v1", ("2330", 110, 0))
+    assert q is not None
+    sql, params, payload_only = q
+    assert "publication.market_serving_recent" in sql
+    assert payload_only is True
+    assert params == ("market-activity", "2330", 110, 0)
+
+    q_cap = market_serving_query("core.market_activity_v1", ("2330", 5000, 0))
+    assert q_cap is not None and q_cap[1][2] == 1500
+
+    src = (Path(__file__).parents[1] / "services/api/public_runtime.py").read_text(encoding="utf-8")
+    assert 'identifier = f"core.{dataset.replace(\'-\', \'_\')}_v1"' in src
+
+
+def test_run_stock_detail_publications_streaming_and_multirow_upsert():
+    import sys
+    root = Path(__file__).parents[1]
+    mart_root = str(root / "jobs/intelligence-mart")
+    if mart_root not in sys.path:
+        sys.path.insert(0, mart_root)
+    from intelligence_mart.stock_detail_pub import run_stock_detail_publications
+
+    class FakeCursor:
+        def __init__(self, conn):
+            self.conn = conn
+            self._rows = []
+            self._idx = 0
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def execute(self, sql, params=None):
+            self.conn.queries.append((sql, params))
+            self._idx = 0
+            if "to_regclass('control.stock_detail_publications')" in sql:
+                self._rows = [("control.stock_detail_publications",)]
+            elif "FROM control.stock_company_profiles" in sql:
+                self._rows = [
+                    ("2330", "TWSE", "24", "半導體業"),
+                    ("2454", "TWSE", "24", "半導體業"),
+                    ("6488", "TPEX", "24", "半導體業"),
+                ]
+            elif "FROM control.stock_master" in sql:
+                self._rows = [("2330",), ("2454",), ("6488",)]
+            elif "dataset_id = 'ohlcv'" in sql:
+                self._rows = [
+                    (sym, f"2026-12-{d:02d}", "100", "102", "99", "10000")
+                    for sym in ("2330", "2454", "6488")
+                    for d in range(1, 25)
+                ]
+            elif "dataset_id = 'valuation'" in sql:
+                self._rows = [
+                    ("2330", "20", "5", "2.0"),
+                    ("2454", "16", "4", "4.0"),
+                    ("6488", "24", "3", "3.0"),
+                ]
+            elif "dataset_id = 'institutional'" in sql:
+                self._rows = [
+                    (sym, "foreign", f"2026-12-{d:02d}", "500")
+                    for sym in ("2330", "2454", "6488")
+                    for d in range(14, 19)
+                ]
+            elif "dataset_id = 'market-activity'" in sql:
+                self._rows = [
+                    (sym, "day_trade_shares", f"2026-12-{d:02d}", "3000")
+                    for sym in ("2330", "2454", "6488")
+                    for d in range(10, 19)
+                ] + [
+                    (sym, "margin_balance", f"2026-12-{d:02d}", str(1000 + d))
+                    for sym in ("2330", "2454", "6488")
+                    for d in range(10, 19)
+                ]
+            elif "dataset_id = 'financials'" in sql:
+                self._rows = [
+                    ("2330", "monthly_revenue", "monthly", "2025-11-30", "1000"),
+                    ("2330", "monthly_revenue", "monthly", "2026-11-30", "1300"),
+                    ("2330", "eps_single_quarter", "single_quarter", "2025-09-30", "10"),
+                    ("2330", "eps_single_quarter", "single_quarter", "2026-09-30", "12"),
+                ]
+            elif "INSERT INTO control.stock_detail_publications" in sql:
+                self.conn.inserts.append((sql, params))
+                self._rows = []
+            else:
+                self._rows = []
+
+        def fetchone(self):
+            return self._rows[0] if self._rows else None
+
+        def fetchall(self):
+            return list(self._rows)
+
+        def fetchmany(self, size):
+            chunk = self._rows[self._idx:self._idx + size]
+            self._idx += len(chunk)
+            return chunk
+
+    class FakeTx:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+    class FakeConn:
+        def __init__(self):
+            self.queries = []
+            self.inserts = []
+
+        def cursor(self):
+            return FakeCursor(self)
+
+        def transaction(self):
+            return FakeTx()
+
+    conn = FakeConn()
+    res = run_stock_detail_publications(connection=conn)
+    assert res["status"] == "succeeded"
+    assert res["symbols"] == 3
+    assert res["rows_upserted"] == 9
+    assert len(conn.inserts) == 1
+    insert_sql, insert_params = conn.inserts[0]
+    assert insert_sql.count("(%s,%s,%s,%s::jsonb,%s,%s::jsonb,now())") == 9
+    assert len(insert_params) == 9 * 6
+    assert all("SELECT symbol, payload_json FROM" not in q for q, _ in conn.queries)

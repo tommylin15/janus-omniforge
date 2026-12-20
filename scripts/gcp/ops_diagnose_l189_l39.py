@@ -781,8 +781,10 @@ def _run_ephemeral_diag(
     while not operation.get("done") and time.monotonic() < deadline:
         time.sleep(5)
         operation = rollout.cloud(op_name)
-    if not operation.get("done") or operation.get("error"):
-        raise RuntimeError(f"{job_name}_operation_failed")
+    if not operation.get("done"):
+        raise RuntimeError(f"{job_name}_timeout")
+    if operation.get("error"):
+        raise RuntimeError(f"{job_name}_operation_error:{str(operation.get('error'))[:140]}")
 
     execution = operation.get("response") or {}
     if not rollout.terminal(execution) or execution.get("succeededCount") != 1:
@@ -1753,8 +1755,10 @@ def _run_ephemeral_multi_diag(
     while not operation.get("done") and time.monotonic() < deadline:
         time.sleep(5)
         operation = rollout.cloud(op_name)
-    if not operation.get("done") or operation.get("error"):
-        raise RuntimeError(f"{job_name}_operation_failed")
+    if not operation.get("done"):
+        raise RuntimeError(f"{job_name}_timeout")
+    if operation.get("error"):
+        raise RuntimeError(f"{job_name}_operation_error:{str(operation.get('error'))[:140]}")
 
     execution = operation.get("response") or {}
     if not rollout.terminal(execution) or execution.get("succeededCount") != 1:
@@ -3504,13 +3508,14 @@ def main() -> None:
                 marker="OPS_S2_ING=",
                 timeout_seconds="300s",
             )
+            result["populate_stock_detail_v2"]["ing"] = ing
             mart = _run_ephemeral_diag(
                 job_name="janus-intelligence-mart",
                 script=POPULATE_SDV2_MART_SCRIPT,
                 marker="OPS_S2_MART=",
                 timeout_seconds="300s",
             )
-            result["populate_stock_detail_v2"] = {"ing": ing, "mart": mart}
+            result["populate_stock_detail_v2"]["mart"] = mart
         except Exception as exc:
             result["fatal_error"] = f"{type(exc).__name__}:{str(exc)[:180]}"
             raise

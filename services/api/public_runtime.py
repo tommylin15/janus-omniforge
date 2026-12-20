@@ -217,7 +217,7 @@ def build_core_service() -> CoreQueryService:
     def serving_series(dataset: str, symbol: str, limit: int):
         # Return None on connection failure (vs [] for an empty projection).
         # Share the PostgreSQL connection lock; never fall back to Iceberg.
-        identifier = f"core.{dataset}_v1"
+        identifier = f"core.{dataset.replace('-', '_')}_v1"
         with serving_lock:
             return serving_rows(identifier, (symbol, limit, 0))
 
