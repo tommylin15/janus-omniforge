@@ -60,6 +60,11 @@ def update_payload(existing, desired):
         ]
         assert all(e in target_env for e in normalized), 'CEO configuration drift'
         previous['template']['containers'][0]['env'] = target_env
+    for meta_key in ('client', 'clientVersion'):
+        if meta_key in desired['template']:
+            previous[meta_key] = desired['template'][meta_key]
+        else:
+            previous.pop(meta_key, None)
     assert previous == desired['template'], 'CEO configuration drift'
     assert existing['labels'].get('janus-component') == 'manual-ceo'
     return {**desired, 'etag': existing['etag']}

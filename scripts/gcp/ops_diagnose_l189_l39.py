@@ -4123,7 +4123,7 @@ from uuid import uuid4
 from packages.omni_gateway import AUDIENCE, mint_gateway_token
 from packages.postgres_bundle import load_postgres_bundle
 
-out = {"snapshot": {}, "compact_concise_report": {}, "orig_24k_diag": {}}
+out = {"snapshot": {}, "strategy_gen": {}, "production_report_gen": {}}
 
 def _gw_post(owner, prompt_text, *, timeout=65):
     body_bytes = json.dumps({
@@ -4196,7 +4196,7 @@ try:
         DAILY, ReportOutput, Risk, StrategyInput, TAIPEI, preview
     )
     from services.api.personal_research_worker import (
-        SYSTEM, _compact_report_context, _extract_json_object, _normalize_symbol
+        FlashClient, SYSTEM, _build_report_prompt, _extract_json_object, _normalize_symbol
     )
 
     repo = PostgresWorkspaceRepository(os.environ["PRIVATE_DATABASE_URL"])
@@ -4239,61 +4239,29 @@ try:
         ),
     ))
 
-    # Test 1: Compact concise report (target <= 12KB prompt + tiny schema hint + concise length)
-    compact_ctx = {
-        "chapters": list(DAILY),
-        "mode": "postmarket",
-        "required_covered_symbols": symbols,
-        "holdings": [
-            {"symbol": h.get("symbol"), "shares": h.get("shares"), "pool": h.get("pool")}
-            for h in (snap.get("holdings") or [])
-        ],
-        "watchlist": [
-            {"symbol": w.get("symbol"), "tier": w.get("tier")}
-            for w in (snap.get("watchlist") or [])
-        ],
-        "cash_status": (snap.get("cash") or {}).get("cash_status"),
-        "strategy_template": "stock",
-        "insight_v2_deltas": {
-            k: ((v.get("summary_30s") or {}).get("key_delta") if isinstance(v.get("summary_30s"), dict) else None)
-            for k, v in (snap.get("insight_v2") or {}).items()
-            if isinstance(v, dict)
-        },
-    }
-    schema_hint = (
-        '{"sections":[{"body":"..."}],"support":["..."],"opposition":["..."],'
-        '"invalidation":["..."],"consistency":"...","missing":[],"covered_symbols":["..."],"delta":[]}'
-    )
-    prompt1 = (
-        SYSTEM + "\n依固定學派與風險產出盤後報告。sections長度剛好6，順序對應chapters。"
-        "每章精簡控制在100字以內，全文不超過1200字，確保完整單一JSON不被截斷。"
-        "covered_symbols必須原字包含required_covered_symbols全部代號（不加.TW/.TWO後綴）。"
-        "缺值放missing，禁止新增交易金額/股數/進出價。只輸出單一JSON，無Markdown圍欄，格式："
-        + schema_hint + "\n" + encoded(compact_ctx)
-    )
-    res1 = _gw_post(synthetic_owner, prompt1)
-    raw1 = res1.pop("text", "")
-    if raw1:
-        try:
-            parsed1 = ReportOutput.model_validate_json(_extract_json_object(raw1))
-            norm_cov = {_normalize_symbol(s) for s in parsed1.covered_symbols}
-            norm_exp = {_normalize_symbol(s) for s in symbols}
-            res1["parsed_ok"] = True
-            res1["sections_count"] = len(parsed1.sections)
-            res1["expected_sections"] = len(DAILY)
-            res1["covered_count"] = len(norm_cov)
-            res1["expected_symbols_count"] = len(norm_exp)
-            res1["missing_symbols"] = sorted(norm_exp - norm_cov)[:10]
-            res1["status"] = "PASS" if (len(parsed1.sections) == len(DAILY) and norm_cov == norm_exp) else "COVERAGE_MISMATCH"
-        except Exception as exc:
-            res1["parsed_ok"] = False
-            res1["parse_error"] = f"{type(exc).__name__}:{str(exc)[:140]}"
-            res1["status"] = "INVALID_JSON"
-    else:
-        res1["status"] = "HTTP_ERROR"
-    out["compact_concise_report"] = res1
+    # Test 1: Production FlashClient strategy generation (zero DB writes)
+    t_strat = time.monotonic()
+    try:
+        client = FlashClient()
+        client.bind_context(synthetic_owner, uuid4())
+        client.select()
+        strat_text, _ = client.generate(
+            "說明以下已固定策略規則的適用方式、風險與待補條件，不改數值／規則，不查個人持股。只輸出Markdown，不使用HTML。\n"
+            + encoded(prepared)
+        )
+        out["strategy_gen"] = {
+            "status": "PASS" if isinstance(strat_text, str) and len(strat_text.strip()) > 0 else "EMPTY",
+            "elapsed_ms": round((time.monotonic() - t_strat) * 1000),
+            "reply_chars": len(strat_text or ""),
+        }
+    except Exception as exc:
+        out["strategy_gen"] = {
+            "status": "FAILED",
+            "elapsed_ms": round((time.monotonic() - t_strat) * 1000),
+            "error": f"{type(exc).__name__}:{str(exc)[:140]}",
+        }
 
-    # Test 2: Exact diagnostic on original 24KB + full Pydantic schema prompt
+    # Test 2: Production _build_report_prompt -> live Gateway -> ReportOutput validator (zero DB writes)
     test_snap = dict(snap)
     test_snap["strategy"] = {
         "version_id": str(uuid4()),
@@ -4301,25 +4269,42 @@ try:
         "paused": False,
         "rules": prepared["rules"],
     }
-    test_snap["_mode"] = "postmarket"
     external = {
-        "facts": [{"source": "janus_verified_db", "symbols": symbols}],
+        "facts": [{
+            "source": "janus_verified_db",
+            "symbols": symbols,
+            "insight_v2_count": len(snap.get("insight_v2") or {}),
+            "products_count": len(snap.get("products") or []),
+            "last_quotes_count": len(snap.get("last_quotes") or []),
+        }],
         "sources": [],
         "missing": [],
         "queried_at": datetime.now(TAIPEI).isoformat(),
     }
-    ctx2 = _compact_report_context(test_snap, external, DAILY, symbols)
-    ctx2.pop("mode", None)
-    prompt2 = (
-        SYSTEM + "\n依固定學派與風險產出報告。sections陣列長度必須剛好等於" + str(len(DAILY)) + "。"
-        "covered_symbols必須原字包含required_covered_symbols內全部代號。"
-        "只輸出符合以下JSON Schema的JSON，不加Markdown圍欄：\n"
-        + encoded(ReportOutput.model_json_schema()) + "\n"
-        + encoded({"mode": "postmarket", **ctx2})
+    prod_prompt = SYSTEM + "\n" + _build_report_prompt(
+        "postmarket", test_snap, external, DAILY, symbols, concise_schema=True
     )
-    res2 = _gw_post(synthetic_owner, prompt2)
-    res2.pop("text", None)
-    out["orig_24k_diag"] = res2
+    res_rep = _gw_post(synthetic_owner, prod_prompt)
+    raw_rep = res_rep.pop("text", "")
+    if raw_rep:
+        try:
+            parsed_rep = ReportOutput.model_validate_json(_extract_json_object(raw_rep))
+            norm_cov = {_normalize_symbol(s) for s in parsed_rep.covered_symbols}
+            norm_exp = {_normalize_symbol(s) for s in symbols}
+            res_rep["parsed_ok"] = True
+            res_rep["sections_count"] = len(parsed_rep.sections)
+            res_rep["expected_sections"] = len(DAILY)
+            res_rep["covered_count"] = len(norm_cov)
+            res_rep["expected_symbols_count"] = len(norm_exp)
+            res_rep["missing_symbols"] = sorted(norm_exp - norm_cov)[:10]
+            res_rep["status"] = "PASS" if (len(parsed_rep.sections) == len(DAILY) and norm_cov == norm_exp) else "COVERAGE_MISMATCH"
+        except Exception as exc:
+            res_rep["parsed_ok"] = False
+            res_rep["parse_error"] = f"{type(exc).__name__}:{str(exc)[:140]}"
+            res_rep["status"] = "INVALID_JSON"
+    else:
+        res_rep["status"] = "HTTP_ERROR"
+    out["production_report_gen"] = res_rep
 except Exception as exc:
     out["error"] = f"{type(exc).__name__}:{str(exc)[:180]}"
 
@@ -4411,7 +4396,9 @@ try:
                 def __init__(self, inner):
                     self._inner = inner
                     self.last_output = None
+                    self.last_prompt_bytes = None
                 def invoke(self, role, role_input, *, should_stop=None):
+                    self.last_prompt_bytes = len(_prompt(role, role_input).encode("utf-8"))
                     res = self._inner.invoke(role, role_input, should_stop=should_stop)
                     self.last_output = res.output
                     return res
@@ -4429,7 +4416,8 @@ try:
                 "symbol": sym,
                 "analysis_as_of": baseline.get("analysis_as_of"),
                 "raw_bytes": raw_bytes,
-                "prompt_bytes": prompt_bytes,
+                "prompt_bytes": spy.last_prompt_bytes,
+                "gateway_url": os.environ.get("MART_OMNI_GATEWAY_URL"),
                 "state": state,
                 "reason": reason,
                 "has_report": report is not None,

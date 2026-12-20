@@ -187,23 +187,26 @@ def persist_products(connection, manifest, store, bucket):
                 raise ValueError("immutable product projection conflict")
 
 
-def _compact_ceo_fact_pack(baseline, *, max_evidence=10, max_plain=260, max_missing=12):
+def _compact_ceo_fact_pack(baseline, *, max_evidence=4, max_plain=120, max_missing=6):
     market = baseline.get("market_context")
     compact_market = None
     if isinstance(market, dict):
         compact_market = {
-            k: market[k] for k in ("analysis_as_of", "cohort_size", "candidate_rank", "cross_sectional_rank", "metrics")
+            k: market[k] for k in ("analysis_as_of", "cohort_size", "candidate_rank", "cross_sectional_rank")
             if k in market and market[k] is not None
         }
+        if isinstance(market.get("metrics"), dict):
+            compact_market["metrics"] = {mk: mv for mk, mv in market["metrics"].items() if mv is not None}
     compact_specialists = []
     for item in baseline.get("specialists") or []:
+        metrics = item.get("metrics") if isinstance(item.get("metrics"), dict) else {}
         compact_specialists.append({
             "role": item.get("role"),
             "status": item.get("status"),
             "baseline_status": item.get("baseline_status"),
             "output_hash": item.get("output_hash"),
             "analysis_as_of": item.get("analysis_as_of"),
-            "metrics": item.get("metrics") or {},
+            "metrics": {mk: mv for mk, mv in metrics.items() if mv is not None},
             "missing_data": list(item.get("missing_data") or [])[:max_missing],
             "evidence_ids": list(item.get("evidence_ids") or [])[:max_evidence],
             "plain_language": str(item.get("plain_language") or "")[:max_plain],
@@ -252,8 +255,8 @@ def execute_ceo(request, router, *, should_stop=None):
         inputs["fact_pack"] = compact_pack
         inputs["validated_specialists"] = compact_specialists
         inputs["previous_analysis"] = _compact_previous_report(request.get("previous_report"))
-        if len(_prompt("ceo", inputs).encode("utf-8")) > 28_000:
-            compact_pack = _compact_ceo_fact_pack(baseline, max_evidence=4, max_plain=120, max_missing=8)
+        if len(_prompt("ceo", inputs).encode("utf-8")) > 16_000:
+            compact_pack = _compact_ceo_fact_pack(baseline, max_evidence=2, max_plain=60, max_missing=4)
             compact_specialists = compact_pack.pop("specialists")
             inputs["fact_pack"] = compact_pack
             inputs["validated_specialists"] = compact_specialists

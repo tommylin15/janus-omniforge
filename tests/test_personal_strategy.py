@@ -565,7 +565,12 @@ def test_personal_research_trigger_omits_container_name(monkeypatch):
 
 def test_summarize_specialist_product_and_gateway_report_fenced_json():
     from services.api.personal_strategy import _summarize_specialist_product
-    from services.api.personal_research_worker import _extract_json_object, _compact_report_context
+    from services.api.personal_research_worker import (
+        _REPORT_SCHEMA_HINT,
+        _build_report_prompt,
+        _compact_report_context,
+        _extract_json_object,
+    )
 
     huge_row = {
         "symbol": "2330",
@@ -588,13 +593,21 @@ def test_summarize_specialist_product_and_gateway_report_fenced_json():
     parsed = ReportOutput.model_validate_json(_extract_json_object(fenced))
     assert len(parsed.sections) == 6
 
-    ctx = _compact_report_context(
-        {"products": [compact] * 27, "strategy": {"rules": {"custom_text": "z" * 10000}}, "insight_v2": {"2330": {"as_of": "2026-12-18", "review_status": "OK", "summary_30s": {"key_delta": "d"}}}},
-        {"facts": [], "sources": [], "missing": []},
-        DAILY,
-        ["2330"],
-    )
-    assert len(encoded(ctx).encode("utf-8")) <= 24000
+    symbols_23 = [f"{2300 + i}" for i in range(23)]
+    snap_23 = {
+        "holdings": [{"symbol": s, "shares": 1000, "pool": "general", "avg_cost": 100.0} for s in symbols_23[:9]],
+        "watchlist": [{"symbol": s, "tier": "A", "sync_locked": False} for s in symbols_23[9:]],
+        "cash": {"cash_status": "available", "total_twd": 500000, "available_twd": 200000, "cash_ratio": 0.2},
+        "products": [compact] * 27,
+        "strategy": {"paused": False, "rules": {"template_id": "stock", "b_capacity": 8, "custom_text": "z" * 10000, "risk": {"tolerance": "moderate", "horizon": "medium"}}},
+        "insight_v2": {s: {"as_of": "2026-12-18", "review_status": "OK", "summary_30s": {"key_delta": "營收創高" * 40}} for s in symbols_23},
+    }
+    ctx = _compact_report_context(snap_23, {"facts": [], "sources": [], "missing": []}, DAILY, symbols_23)
+    assert len(encoded(ctx).encode("utf-8")) <= 18000
+    prompt = _build_report_prompt("postmarket", snap_23, {"facts": [], "sources": [], "missing": []}, DAILY, symbols_23, concise_schema=True)
+    assert len(prompt.encode("utf-8")) < 10000
+    assert _REPORT_SCHEMA_HINT in prompt
+    assert "$defs" not in prompt
 
 
 def test_worker_skips_search_when_client_supports_search_false():
@@ -607,6 +620,7 @@ def test_worker_skips_search_when_client_supports_search_false():
         def select(self, pinned=None): return "gemini-3.5-flash-lite"
         def generate(self, prompt, *, search=False, schema=None):
             assert search is False
+            assert schema is None
             calls.append(prompt)
             return '```json\n' + json.dumps({
                 "sections": [{"body": f"Ch {i}"} for i in range(6)],

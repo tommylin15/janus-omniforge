@@ -505,3 +505,42 @@ def test_omni_gateway_accepts_markdown_fenced_json(monkeypatch):
     provider = _omni_test_provider(monkeypatch, lambda *a, **k: BytesIO(json.dumps(reply).encode()))
     result = provider.invoke("ceo", {})
     assert result.status == "succeeded" and result.output == _output()
+
+
+def test_omni_gateway_maps_camelcase_usage_and_safe_validation_tags(monkeypatch):
+    import intelligence_mart.provider_routing as routing
+    monkeypatch.setattr(routing, "_prompt", lambda *args: "bounded")
+    reply_ok = {
+        "status": "completed", "project": "market-mart",
+        "ownerId": "00000000-0000-4000-8000-000000000001",
+        "requestId": "00000000-0000-4000-8000-000000000002",
+        "model": "gemini-3.5-flash-lite",
+        "result": {"text": json.dumps(_output())},
+        "usage": {"promptTokens": 120, "candidateTokens": 45, "totalTokens": 165, "ignored": "secret"},
+    }
+    res_ok = _omni_test_provider(
+        monkeypatch, lambda *a, **k: BytesIO(json.dumps(reply_ok).encode())
+    ).invoke("ceo", {})
+    assert res_ok.status == "succeeded"
+    assert res_ok.attempts[0]["usage"] == {"input_tokens": 120, "output_tokens": 45, "total_tokens": 165}
+
+    cases = [
+        ("not-json-private-text", ["json_syntax"]),
+        (json.dumps({**_output(), "unexpected_secret_key": "private"}), ["extra_key"]),
+        (json.dumps({**_output(), "stance": "bullish", "thesis": None}), ["model_rule"]),
+    ]
+    for raw_text, expected_tags in cases:
+        reply_bad = {
+            "status": "completed", "project": "market-mart",
+            "ownerId": "00000000-0000-4000-8000-000000000001",
+            "requestId": "00000000-0000-4000-8000-000000000002",
+            "model": "gemini-3.5-flash-lite",
+            "result": {"text": raw_text},
+        }
+        res_bad = _omni_test_provider(
+            monkeypatch, lambda *a, **k: BytesIO(json.dumps(reply_bad).encode())
+        ).invoke("ceo", {})
+        assert res_bad.status == "failed" and res_bad.reason == "invalid_structured_output"
+        assert res_bad.attempts[0]["invalid_fields"] == expected_tags
+        dumped = json.dumps(res_bad.attempts)
+        assert "private" not in dumped and "unexpected_secret_key" not in dumped

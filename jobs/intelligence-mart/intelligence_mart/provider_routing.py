@@ -65,9 +65,73 @@ def _strip_json_fences(raw: str) -> str:
     return text
 
 
+_CEO_COMPACT_SCHEMA = {
+    "additionalProperties": False,
+    "required_16_keys_only": {
+        "schema_version": "literal '1.0.0'",
+        "role": "literal 'ceo'",
+        "stance": "bullish|neutral|bearish|insufficient_data",
+        "thesis": "Claim|null (if stance!=insufficient_data MUST be Claim with >=1 ev-id; if insufficient_data may be null)",
+        "missing_information": "string[] (no digits; >=1 item when any specialist unavailable or missing_data non-empty)",
+        "confidence": "number 0..1",
+        "evidence_ids": "string[] (exact ev-ids from validated_specialists)",
+        "supporting_roles": "('fundamental'|'valuation'|'quant'|'risk'|'event')[]",
+        "opposing_roles": "('fundamental'|'valuation'|'quant'|'risk'|'event')[]",
+        "contradictions": "Claim[]",
+        "bull_case": "Claim[]",
+        "bear_case": "Claim[]",
+        "principal_risks": "Claim[]",
+        "watch_items": "Claim[]",
+        "change_since_previous_analysis": "Claim[] ([] when previous_analysis is null)",
+        "validated_role_artifact_hashes": "string[5] (exact copy of input 5 sha256 in order)",
+    },
+    "Claim": {"text": "string (<=35 chars, NO digits 0-9)", "evidence_ids": "string[] (>=1 exact ev-id)"},
+}
+
+_SAFE_ERROR_TYPE_TAGS = {
+    "json_invalid": "json_syntax",
+    "extra_forbidden": "extra_key",
+    "value_error": "model_rule",
+}
+
+
+def _safe_validation_fields(role: str, error: ValidationError) -> list[str]:
+    allowed = set(OUTPUT_MODELS[role].model_fields)
+    errors = error.errors(include_input=False)
+    fields = sorted({
+        str(item["loc"][0]) for item in errors
+        if item.get("loc") and str(item["loc"][0]) in allowed
+    })[:12]
+    if fields:
+        return fields
+    tags = sorted({
+        _SAFE_ERROR_TYPE_TAGS.get(str(item.get("type") or ""), "json")
+        for item in errors
+    })[:12]
+    return tags or ["json"]
+
+
+def _normalize_gateway_usage(observed: Any) -> dict[str, int] | None:
+    if not isinstance(observed, dict):
+        return None
+    mapping = (
+        ("input_tokens", ("input_tokens", "promptTokens")),
+        ("output_tokens", ("output_tokens", "candidateTokens")),
+        ("total_tokens", ("total_tokens", "totalTokens")),
+    )
+    usage: dict[str, int] = {}
+    for target, candidates in mapping:
+        for source in candidates:
+            value = observed.get(source)
+            if type(value) is int and value >= 0:
+                usage[target] = value
+                break
+    return usage or None
+
+
 def _prompt(role: str, role_input: dict[str, Any]) -> str:
     methodology = contract_bundle()["prompts"][role]["methodology"]
-    schema = OUTPUT_MODELS[role].model_json_schema()
+    schema = _CEO_COMPACT_SCHEMA if role == "ceo" else OUTPUT_MODELS[role].model_json_schema()
     example = {
         "schema_version": "1.0.0", "role": "ceo",
         "stance": "insufficient_data", "thesis": None,
@@ -81,18 +145,16 @@ def _prompt(role: str, role_input: dict[str, Any]) -> str:
     }
     return (
         f"{SYSTEM_GUARDRAIL}\n\nROLE METHODOLOGY:\n{methodology}\n\n"
-        "只輸出單一 JSON object，不要 Markdown 圍欄或額外欄位。所有 schema required 欄位必填。"
-        "stance 限 bullish, neutral, bearish, insufficient_data；thesis 可為 null，"
-        "但方向性立場須有附 evidence_ids 的 thesis。所有 claim 必須含 text/evidence_ids，"
-        "所有 evidence_ids 必須逐字抄自 validated_specialists[].evidence_ids，嚴禁杜撰 ev-。"
+        "只輸出單一 JSON object，不要 Markdown 圍欄。頂層嚴禁新增以下 16 鍵以外的任何欄位（如 symbol/analysis_as_of/summary）。"
+        "stance 若非 insufficient_data，thesis 絕不可為 null，必須是含 text 與至少一個 ev-id 的物件；若無可用 ev-id，stance 必須為 insufficient_data 且 thesis 為 null。"
+        "所有 Claim 的 evidence_ids 必須至少一個且逐字抄自 validated_specialists[].evidence_ids，嚴禁杜撰。"
+        "所有陣列各最多 2 條，每條 text 限 35 字以內；所有文字欄位（含 text 與 missing_information）嚴禁出現任何阿拉伯數字 0-9"
+        "（不可寫日期、股號、天數或第1點／20日／2330／2026；改用純中文如本標的、近期、第一）。"
         "confidence 是 0 到 1 的 JSON number，不是獲利機率。"
-        "validated_role_artifact_hashes 必須逐一照抄輸入的五個 sha256，不能換順序或數值。"
-        "previous_analysis 為 null 時 change_since_previous_analysis 必須是空陣列。"
-        "硬性規定：所有文字欄位（含 text 與 missing_information）嚴禁出現任何未以 numeric_facts key=value 綁定的阿拉伯數字 0-9"
-        "（不可寫日期、股號、天數或第1點／20日／2330／2026；請改寫為中文如第一、近期、本標的）。"
+        "validated_role_artifact_hashes 必須逐一照抄輸入的五個 sha256，不可改變順序或數值。"
+        "previous_analysis 為 null 時 change_since_previous_analysis 必須是空陣列 []。"
         "只要任一 specialist 的 baseline_status 不是 available 或 missing_data 非空，missing_information 必須至少包含一則不含數字的純中文缺口說明。"
-        "沒有足夠證據就用 insufficient_data、thesis=null。"
-        "以下示例為安全的資訊不足情境，實際輸出請以真實證據決定。\n"
+        "沒有足夠證據就用 insufficient_data、thesis=null。\n"
         "REQUIRED_JSON_SCHEMA:\n"
         + json.dumps(schema, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
         + "\nJSON_EXAMPLE:\n"
@@ -554,11 +616,7 @@ class OmniGatewayGeminiProvider:
                             answer = document["result"].get("text")
                             if not isinstance(answer, str) or not answer.strip() or len(answer) > 32000:
                                 raise ValueError("gateway text invalid")
-                            observed = document.get("usage")
-                            if isinstance(observed, dict):
-                                usage = {key: value for key, value in observed.items()
-                                         if key in {"input_tokens", "output_tokens", "total_tokens"}
-                                         and type(value) is int and value >= 0} or None
+                            usage = _normalize_gateway_usage(document.get("usage"))
                             parsed = OUTPUT_MODELS[role].model_validate_json(_strip_json_fences(answer)).model_dump()
                         except HTTPError as error:
                             reason = _safe_reason(error.code)
@@ -566,11 +624,7 @@ class OmniGatewayGeminiProvider:
                             reason = "provider_unavailable"
                         except ValidationError as error:
                             reason = "invalid_structured_output"
-                            allowed = set(OUTPUT_MODELS[role].model_fields)
-                            invalid_fields = sorted({
-                                str(item["loc"][0]) for item in error.errors(include_input=False)
-                                if item.get("loc") and str(item["loc"][0]) in allowed
-                            })[:12] or ["json"]
+                            invalid_fields = _safe_validation_fields(role, error)
                         except Exception:
                             reason = "gateway_contract_mismatch"
         attempt = _attempt(

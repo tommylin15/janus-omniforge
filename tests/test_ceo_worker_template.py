@@ -88,6 +88,29 @@ def test_existing_worker_update_is_image_only_and_etag_fenced():
         update_payload(old, desired)
 
 
+def test_existing_worker_update_ignores_gcloud_client_version_metadata():
+    sys.path.insert(0, str(path.parent))
+    from ceo_worker_deploy import update_payload
+    old = worker.template(source(), 'ghcr.io/tommylin15/janus-intelligence-mart@sha256:'+'1'*64, 'a'*40)
+    old['etag'] = 'fence'
+    old['template']['client'] = 'gcloud'
+    old['template']['clientVersion'] = '568.0.0'
+    desired = worker.template(source(), 'ghcr.io/tommylin15/janus-intelligence-mart@sha256:'+'2'*64, 'b'*40)
+    desired['template']['client'] = 'gcloud'
+    desired['template']['clientVersion'] = '577.0.0'
+    assert update_payload(old, desired)['etag'] == 'fence'
+    desired['template'].pop('clientVersion')
+    assert update_payload(old, desired)['etag'] == 'fence'
+    old['template']['template']['timeout'] = '1800s'
+    with pytest.raises(AssertionError, match='CEO configuration drift'):
+        update_payload(old, desired)
+    old['template']['template']['timeout'] = '480s'
+    old['template']['template']['containers'][0]['env'].append(
+        {'name': 'MART_OMNI_GATEWAY_URL', 'value': 'https://evil.invalid'})
+    with pytest.raises(AssertionError, match='CEO configuration drift'):
+        update_payload(old, desired)
+
+
 def test_worker_migrates_only_exact_retired_codex_env_to_gemini_lite():
     sys.path.insert(0, str(path.parent))
     from ceo_worker_deploy import update_payload
