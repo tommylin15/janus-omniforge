@@ -1,12 +1,12 @@
 {
   "intent": "dev-api-zero-traffic",
-  "sha": "31c71437a1f4e0b607762093ab291a7487fde568",
+  "sha": "bfc415a4387d3c3e467512d4282b901eb7f1e01e",
   "digest": "",
-  "release_run": "50586530422",
+  "release_run": "50626320405",
   "promotion": false,
   "scope": "janus-api-only",
   "allow_service_traffic_promotion": false,
   "allow_job_image_update": false,
-  "purpose": "2026-12-20 Stock Detail v2 runtime fixes (31c7f5ea)：market-activity hyphen lookup + streaming mart pubs；完整 Release #50586530422 PASS；部署 0% Candidate（不切流，Dev API 維持 3fc7f5ea）。",
-  "request_attempt": 93
+  "purpose": "2026-12-20 AI reports end-to-end fixes (bfc415a4): StockInsightV2 refresh + PersonalStrategy & CEO Gateway pipelines; Release #50626320405 PASS; deploy 0% candidate only.",
+  "request_attempt": 94
 }
