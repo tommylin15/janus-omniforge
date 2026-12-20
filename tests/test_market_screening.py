@@ -93,13 +93,13 @@ def test_reuse_precedes_read_canary_failure_is_audited_and_tampering_fails(monke
 
 def test_eod_batch_runs_full_screening_after_ingestion():
     from ingestion_core.batch_controller import due_batches, occurrence_env
-    # Wednesday 18:30 Taipei; screening waits for the same EOD ingestion.
-    now = datetime(2026, 10, 7, 10, 30, tzinfo=timezone.utc)
+    # Wednesday 22:30 Taipei; screening waits for the same EOD ingestion.
+    now = datetime(2026, 10, 7, 14, 30, tzinfo=timezone.utc)
     rows = [r for r in due_batches(now) if r[1].name == "market-screening"]
     assert len(rows) == 1
     early = rows[0]
-    assert early[0] == "market-screening/2026-10-07/18"
-    assert early[3] == ["ingestion/2026-10-07/18"]
+    assert early[0] == "market-screening/2026-10-07/22"
+    assert early[3] == ["ingestion/2026-10-07/22"]
     env = dict(occurrence_env(early[1], early[2]))
     assert env["SCREENING_DATE"] == "2026-10-07"
     assert env["MART_OOS_EVALUATION"] == "false"

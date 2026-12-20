@@ -30,9 +30,20 @@ def run():
             corporate_actions = {"status": "unavailable", "error_code": type(error).__name__[:64]}
 
     collection = run_scheduled_collection()
+
+    stock_detail_v2 = {"status": "disabled"}
+    if os.getenv("JANUS_STOCK_DETAIL_V2_SYNC_ENABLED", "true").lower() == "true":
+        try:
+            from .stock_detail_v2_sync import run_daily_sync
+            stock_detail_v2 = run_daily_sync()
+        except Exception as error:
+            # Non-blocking: optional v2 enrichment must never fail canonical EOD collection.
+            stock_detail_v2 = {"status": "unavailable", "error_code": type(error).__name__[:64]}
+
     failed = collection.get("status") != "succeeded"
     failed = failed or (demand is not None and demand.get("status") in {"partial", "failed", "retrying"})
     return {"component": "ingestion-core", "operation": "unified-collection",
             "status": "partial" if failed else collection.get("status", "unknown"),
             "collection": collection, "stock_supplement": demand,
-            "etf_catalog": etf_catalog, "corporate_actions": corporate_actions}
+            "etf_catalog": etf_catalog, "corporate_actions": corporate_actions,
+            "stock_detail_v2": stock_detail_v2}

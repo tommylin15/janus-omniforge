@@ -116,7 +116,7 @@ class PublishedRevenueYoyOut(BaseModel):
 class PublicVisualSeriesOut(BaseModel):
     schema_version: Literal["visual-series.v1"]
     symbol: str
-    metric: Literal["close", "pe", "pb", "yield", "foreign", "investment_trust", "dealer", "revenue", "eps"]
+    metric: Literal["close", "pe", "pb", "yield", "foreign", "investment_trust", "dealer", "revenue", "eps", "margin_balance", "margin_short_balance", "sbl_short_balance", "day_trade_shares"]
     unit: str
     data_status: Literal["available", "partial", "missing", "unavailable"]
     points: list[VisualSeriesPointOut]

@@ -137,13 +137,15 @@ class CoreQueryService:
                  *, max_limit: int = 200,
                  serving_series: Callable[[str, str, int], Sequence[Mapping[str, Any]] | None] | None = None,
                  serving_home_market_snapshot: Callable[[], Mapping[str, Any] | None] | None = None,
-                 serving_valuation_profile: Callable[[str, str], Mapping[str, Any] | None] | None = None) -> None:
+                 serving_valuation_profile: Callable[[str, str], Mapping[str, Any] | None] | None = None,
+                 serving_stock_detail_v2: Callable[[str], Mapping[str, Any] | None] | None = None) -> None:
         if not 1 <= max_limit <= 10_000:
             raise ValueError("max_limit must be between 1 and 10000")
         self._query = query
         self._serving_series = serving_series
         self._serving_home_market_snapshot = serving_home_market_snapshot
         self._serving_valuation_profile = serving_valuation_profile
+        self._serving_stock_detail_v2 = serving_stock_detail_v2
         self.max_limit = max_limit
 
     def page(self, dataset_id: str, symbol: str, *, limit: int = 50, offset: int = 0) -> QueryPage:
@@ -182,6 +184,10 @@ class CoreQueryService:
             "dealer": ("institutional", "trade_date", "net_shares", "shares"),
             "revenue": ("financials", "fiscal_period_end", "value", "TWD_thousands"),
             "eps": ("financials", "fiscal_period_end", "value", "TWD_per_share"),
+            "margin_balance": ("market-activity", "trade_date", "value", "trading_units"),
+            "margin_short_balance": ("market-activity", "trade_date", "value", "shares"),
+            "sbl_short_balance": ("market-activity", "trade_date", "value", "shares"),
+            "day_trade_shares": ("market-activity", "trade_date", "value", "shares"),
         }
         if metric not in mapping or not 2 <= limit <= min(self.max_limit, 200):
             raise QueryValidationError("invalid visual series metric or limit")
@@ -196,6 +202,7 @@ class CoreQueryService:
         if self._serving_series is None:
             return response
         raw = self._serving_series(dataset, normalized, 600 if dataset == 'financials' else
+                                   min(limit * 11, 1500) if dataset == "market-activity" else
                                    limit * 3 if dataset in {"institutional", "ohlcv", "valuation"} else limit)
         if raw is None:
             return response
@@ -203,6 +210,8 @@ class CoreQueryService:
         response["missing_reason"] = "no_published_points"
         if dataset == "institutional":
             raw = [row for row in raw if row.get("investor_type") == metric][:limit]
+        elif dataset == "market-activity":
+            raw = [row for row in raw if row.get("metric") == metric][:limit]
         elif dataset == 'financials':
             raw = ([row for row in raw if row.get('unit') == unit and
                      row.get('metric') == 'monthly_revenue' and row.get('period_basis') == 'monthly' and row.get('fiscal_month') is not None]
@@ -232,7 +241,7 @@ class CoreQueryService:
                 if row.get(value_key) is not None:
                     candidate = Decimal(str(row[value_key]))
                     if candidate.is_finite() and (dataset == "institutional" or metric == 'eps' or
-                            candidate >= 0 and (metric in {"yield", "revenue"} or candidate > 0)):
+                            candidate >= 0 and (dataset == "market-activity" or metric in {"yield", "revenue"} or candidate > 0)):
                         number = candidate
             except (InvalidOperation, ValueError, TypeError):
                 pass
@@ -598,6 +607,47 @@ class CoreQueryService:
                 }),
                 "associations": self._associations(rows),
             }
+        return result
+
+    def stock_detail_v2(self, symbol: str) -> dict[str, Any]:
+        """Read-only Stock Detail v2 publications (zero Iceberg/Core scans)."""
+        normalized = self._symbol(symbol)
+        result: dict[str, Any] = {
+            "schema_version": "stock-detail-v2.v1",
+            "symbol": normalized,
+            "data_status": "unavailable",
+            "company_profile": None,
+            "peer_pe": None,
+            "attributes_v1": None,
+            "bull_bear_v1": None,
+            "tdcc_chips_v1": None,
+            "investor_conferences_v1": None,
+            "financial_ratios_v1": None,
+        }
+        if self._serving_stock_detail_v2 is None:
+            return result
+        raw = self._serving_stock_detail_v2(normalized)
+        if raw is None:
+            return result
+        prof = raw.get("company_profile")
+        pubs = raw.get("publications") if isinstance(raw.get("publications"), Mapping) else {}
+        if isinstance(prof, Mapping):
+            result["company_profile"] = _safe_record(prof)
+        mapping = (
+            ("peer_pe", "peer_pe_v1"),
+            ("attributes_v1", "attributes_v1"),
+            ("bull_bear_v1", "bull_bear_v1"),
+            ("tdcc_chips_v1", "tdcc_chips_v1"),
+            ("investor_conferences_v1", "investor_conferences_v1"),
+            ("financial_ratios_v1", "financial_ratios_v1"),
+        )
+        present = 1 if result["company_profile"] is not None else 0
+        for out_key, pub_key in mapping:
+            val = pubs.get(pub_key)
+            if isinstance(val, Mapping):
+                result[out_key] = _safe_record(val)
+                present += 1
+        result["data_status"] = "available" if present == 7 else ("partial" if present > 0 else "missing")
         return result
 
     @classmethod

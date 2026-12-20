@@ -26,10 +26,10 @@ def test_chain_reconciles_without_holding_writer_lock_during_wait(monkeypatch):
     calls = []
     control = MagicMock()
     cursor = control.__enter__.return_value.connection.cursor.return_value.__enter__.return_value
-    cursor.fetchall.side_effect = [[("ingestion/day/18", "running")], [("ingestion/day/18", "succeeded")]]
+    cursor.fetchall.side_effect = [[("ingestion/day/22", "running")], [("ingestion/day/22", "succeeded")]]
     monkeypatch.setattr(worker, "_control_plane", lambda: control)
     monkeypatch.setattr(controller, "run", lambda **kwargs: calls.append("tick") or
-        {"status": "tick_completed", "chain_keys": ["ingestion/day/18"]})
+        {"status": "tick_completed", "chain_keys": ["ingestion/day/22"]})
     def sleep(seconds):
         assert control.__exit__.call_count == 1
         calls.append("wait")
@@ -94,7 +94,7 @@ def test_prune_limits_deletion_to_rebuildable_serving(monkeypatch):
     result = StockServingProjection(lambda: connection).prune_tiered()
     assert result == {"status": "succeeded", "ohlcv_deleted": 0, "financial_deleted": 0}
     sql = " ".join(call.args[0] for call in cursor.execute.call_args_list)
-    assert "750 days" in sql and "120 days" in sql and "25 months" in sql and "40 months" in sql
+    assert "750 days" in sql and "120 days" in sql and "61 months" in sql and "40 months" in sql
     assert "30 days" not in sql and "stock_supplement_requests" not in sql
     assert "rank<=150" in sql and "effective_from<=now()" in sql
     deletion = next(call for call in cursor.execute.call_args_list if "WITH targets" in call.args[0])

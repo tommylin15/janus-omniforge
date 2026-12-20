@@ -102,7 +102,7 @@ class StockServingProjection:
                     f"DELETE FROM control.{table} "
                     "WHERE dataset_id=%s AND sort_at < now() - (%s * interval '1 day')",
                     (dataset_id, 750 if dataset_id == "ohlcv" else
-                     max(self.retention_days,1240) if dataset_id=='financials' else self.retention_days),
+                     max(self.retention_days,1900) if dataset_id=='financials' else self.retention_days),
                 )
         return len(prepared)
 
@@ -123,7 +123,7 @@ class StockServingProjection:
                   "6488", "8069", "5347", "3293"],))
             deleted = cursor.rowcount
             cursor.execute("""DELETE FROM control.market_serving_recent WHERE dataset_id='financials' AND
-                ((payload_json->>'metric'='monthly_revenue' AND sort_at < now()-interval '25 months')
+                ((payload_json->>'metric'='monthly_revenue' AND sort_at < now()-interval '61 months')
                  OR (payload_json->>'metric'='eps_single_quarter' AND sort_at < now()-interval '40 months'))""")
             financial_deleted = cursor.rowcount
         return {"status": "succeeded", "ohlcv_deleted": deleted, "financial_deleted": financial_deleted}

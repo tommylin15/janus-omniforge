@@ -4,6 +4,7 @@ import 'final_changes.dart';
 import 'package:flutter/material.dart';
 
 import 'final_charts.dart';
+import 'final_stock_detail_v2.dart';
 import 'final_stock_fundamentals.dart';
 import 'final_perf.dart';
 import 'final_analysis.dart';
@@ -25,7 +26,8 @@ FvTableSummary _visualTableSummary(String? metric) => switch (metric) {
       'revenue' ||
       'foreign' ||
       'investment_trust' ||
-      'dealer' =>
+      'dealer' ||
+      'day_trade_shares' =>
         FvTableSummary.sum,
       'pe' || 'pb' || 'yield' => FvTableSummary.average,
       _ => FvTableSummary.latest,
@@ -133,7 +135,8 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
   int klineGeneration = 0;
   int chartDays = 66;
   bool candleChart = false;
-  bool showKd = false;
+  String techIndicator = 'none'; // 'none' | 'kd' | 'macd' | 'rsi'
+  bool get showKd => techIndicator == 'kd';
   String section = 'overview';
   String pricePeriod = 'day';
   final scrollController = ScrollController();
@@ -220,7 +223,7 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
       section = 'overview';
       pricePeriod = 'day';
       candleChart = false;
-      showKd = false;
+      techIndicator = 'none';
       selectedVisual = null;
       loadingVisual.clear();
       unawaited(loadPrimary());
@@ -283,6 +286,8 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
         '/api/v1/me/analysis/${Uri.encodeComponent(widget.symbol)}/changes'));
     unawaited(safe('health',
         '/api/v1/public/stock-health/${Uri.encodeComponent(widget.symbol)}'));
+    unawaited(safe('detail-v2',
+        '/api/v1/public/stocks/${Uri.encodeComponent(widget.symbol)}/detail-v2'));
     unawaited(loadKline());
     try {
       await Future.wait([
@@ -381,7 +386,8 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
                             child: FvPeriodKChart(
                                 payload: period,
                                 maxBars: chartDays,
-                                showKd: showKd))
+                                showKd: showKd,
+                                indicator: techIndicator))
                         : FvKlineChart(
                             rows: rows,
                             maxPoints: chartDays,
@@ -449,7 +455,11 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
       'investment_trust',
       'dealer',
       'revenue',
-      'eps'
+      'eps',
+      'margin_balance',
+      'margin_short_balance',
+      'sbl_short_balance',
+      'day_trade_shares',
     }.contains(metric)) return;
     final key = 'visual-$metric';
     if ((values.containsKey(key) && !errors.contains(key)) ||
@@ -506,7 +516,8 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
                                     'investment_trust',
                                     'dealer',
                                     'revenue',
-                                    'eps'
+                                    'eps',
+                                    'day_trade_shares',
                                   }.contains(result['metric'])))),
                     ],
                   )),
@@ -547,6 +558,8 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
     final evidence = fvMap(
       report['provenance'] ?? health['provenance'] ?? health['sources'],
     );
+    final detailV2 = fvMap(values['detail-v2']);
+    final latestCloseNum = fvNumber(header['close']);
 
     return Scaffold(
       backgroundColor: fvCanvas,
@@ -718,6 +731,11 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
                               ),
                             ),
                           if (section == 'overview' && !nonEquity) ...[
+                            if (fvMap(detailV2['investor_conferences_v1']).isNotEmpty)
+                              FvInvestorConferenceCard(
+                                conferences: fvMap(detailV2['investor_conferences_v1']),
+                                compact: true,
+                              ),
                             FinalChangeCard(fvMap(values['changes'])),
                             if (errors.contains('changes'))
                               TextButton(
@@ -749,7 +767,11 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
                                 _ => const {
                                     'foreign': '外資',
                                     'investment_trust': '投信',
-                                    'dealer': '自營商'
+                                    'dealer': '自營商',
+                                    'margin_balance': '融資餘額',
+                                    'margin_short_balance': '融券餘額',
+                                    'sbl_short_balance': '借券賣出',
+                                    'day_trade_shares': '當沖量',
                                   },
                               })
                                   .entries)
@@ -843,9 +865,21 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
                                 FilterChip(
                                     key: const Key('stock-chart-kd-filter'),
                                     label: const Text('KD(9,3)'),
-                                    selected: showKd,
-                                    onSelected: (val) =>
-                                        setState(() => showKd = val)),
+                                    selected: techIndicator == 'kd',
+                                    onSelected: (val) => setState(() =>
+                                        techIndicator = val ? 'kd' : 'none')),
+                                FilterChip(
+                                    key: const Key('stock-chart-macd-filter'),
+                                    label: const Text('MACD'),
+                                    selected: techIndicator == 'macd',
+                                    onSelected: (val) => setState(() =>
+                                        techIndicator = val ? 'macd' : 'none')),
+                                FilterChip(
+                                    key: const Key('stock-chart-rsi-filter'),
+                                    label: const Text('RSI'),
+                                    selected: techIndicator == 'rsi',
+                                    onSelected: (val) => setState(() =>
+                                        techIndicator = val ? 'rsi' : 'none')),
                               ]),
                             if (section == 'technical' && candleChart) ...[
                               if (loadingVisual
@@ -870,14 +904,16 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
                                             payload: fvMap(
                                                 values['price-$pricePeriod']),
                                             maxBars: chartDays,
-                                            showKd: showKd),
+                                            showKd: showKd,
+                                            indicator: techIndicator),
                                     ]))
                               else
                                 FvPeriodKChart(
                                     payload:
                                         fvMap(values['price-$pricePeriod']),
                                     maxBars: chartDays,
-                                    showKd: showKd),
+                                    showKd: showKd,
+                                    indicator: techIndicator),
                             ] else ...[
                               if (klineLoading &&
                                   fvRows(values['kline']).isEmpty)
@@ -917,7 +953,11 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
                               'investment_trust',
                               'dealer',
                               'revenue',
-                              'eps'
+                              'eps',
+                              'margin_balance',
+                              'margin_short_balance',
+                              'sbl_short_balance',
+                              'day_trade_shares',
                             }.contains(selectedVisual)) ...[
                               if (loadingVisual
                                   .contains('visual-$selectedVisual'))
@@ -946,7 +986,11 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
                                     'investment_trust': '投信買賣超',
                                     'dealer': '自營商買賣超',
                                     'revenue': '月營收',
-                                    'eps': '單季 EPS'
+                                    'eps': '單季 EPS',
+                                    'margin_balance': '融資餘額',
+                                    'margin_short_balance': '融券餘額',
+                                    'sbl_short_balance': '借券賣出',
+                                    'day_trade_shares': '當沖量',
                                   }[selectedVisual]!;
                                   final usable = points
                                       .map(fvMap)
@@ -1060,7 +1104,8 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
                                           'investment_trust',
                                           'dealer',
                                           'revenue',
-                                          'eps'
+                                          'eps',
+                                          'day_trade_shares',
                                         }.contains(selectedVisual)),
                                     Text(
                                         '來源：${fvRows(result['source_ids']).join('、')}',
@@ -1112,6 +1157,41 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
                                   style:
                                       TextStyle(color: fvMuted, fontSize: 11)),
                             ),
+                          if (section == 'overview' && !nonEquity) ...[
+                            if (fvMap(detailV2['company_profile']).isNotEmpty)
+                              FvCompanyProfileCard(
+                                profile: fvMap(detailV2['company_profile']),
+                                latestClose: latestCloseNum,
+                              ),
+                            if (fvMap(detailV2['attributes_v1']).isNotEmpty)
+                              FvAttributesCard(
+                                attributes: fvMap(detailV2['attributes_v1']),
+                              ),
+                            if (fvMap(detailV2['bull_bear_v1']).isNotEmpty)
+                              FvBullBearCard(
+                                bullBear: fvMap(detailV2['bull_bear_v1']),
+                              ),
+                          ],
+                          if (section == 'fundamentals' && !nonEquity) ...[
+                            if (fvMap(detailV2['financial_ratios_v1']).isNotEmpty)
+                              FvFinancialRatiosCard(
+                                ratios: fvMap(detailV2['financial_ratios_v1']),
+                              ),
+                            if (fvMap(detailV2['investor_conferences_v1']).isNotEmpty)
+                              FvInvestorConferenceCard(
+                                conferences: fvMap(detailV2['investor_conferences_v1']),
+                              ),
+                          ],
+                          if (section == 'valuation' && !nonEquity) ...[
+                            if (fvMap(detailV2['peer_pe']).isNotEmpty)
+                              FvPeerPeCard(peerPe: fvMap(detailV2['peer_pe'])),
+                          ],
+                          if (section == 'chips' && !nonEquity) ...[
+                            if (fvMap(detailV2['tdcc_chips_v1']).isNotEmpty)
+                              FvTdccChipsCard(
+                                tdcc: fvMap(detailV2['tdcc_chips_v1']),
+                              ),
+                          ],
                           if (section == 'overview') ...[
                             TextButton.icon(
                                 key: const Key('stock-open-technical'),

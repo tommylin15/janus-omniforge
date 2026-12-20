@@ -868,7 +868,7 @@ def create_app(repository: Any | None = None, store: Any | None = None,
 
     @public_router.get("/stocks/{symbol}/visual-series", response_model=PublicVisualSeriesOut)
     def stock_visual_series(symbol: str,
-                            metric: str = Query(..., pattern="^(close|pe|pb|yield|foreign|investment_trust|dealer|revenue|eps)$"),
+                            metric: str = Query(..., pattern="^(close|pe|pb|yield|foreign|investment_trust|dealer|revenue|eps|margin_balance|margin_short_balance|sbl_short_balance|day_trade_shares)$"),
                             limit: int = Query(120, ge=2, le=200)):
         symbol = public.require_enabled_symbol(symbol)
         # Only a published serving projection is eligible; no request-time Core scan.
@@ -882,6 +882,28 @@ def create_app(repository: Any | None = None, store: Any | None = None,
                     "missing_reason": "serving_unavailable",
                     "calculation_version": "published-raw-v1"}
         return jsonable_encoder(series(symbol, metric, limit=limit))
+
+    @public_router.get("/stocks/{symbol}/detail-v2")
+    def stock_detail_v2(symbol: str):
+        symbol = public.require_enabled_symbol(symbol)
+        getter = getattr(query_core, "stock_detail_v2", None)
+        if getter is None:
+            return {
+                "schema_version": "stock-detail-v2.v1",
+                "symbol": symbol,
+                "data_status": "unavailable",
+                "company_profile": None,
+                "peer_pe": None,
+                "attributes_v1": None,
+                "bull_bear_v1": None,
+                "tdcc_chips_v1": None,
+                "investor_conferences_v1": None,
+                "financial_ratios_v1": None,
+            }
+        try:
+            return jsonable_encoder(getter(symbol))
+        except RuntimeError as error:
+            raise HTTPException(status_code=503, detail="public data unavailable") from error
 
     @public_router.get("/stocks/{symbol}/price-series")
     def stock_price_series(symbol: str,

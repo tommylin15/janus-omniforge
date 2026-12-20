@@ -294,6 +294,12 @@ def main() -> None:
                     "operation": "etf-catalog-sync",
                     **run_weekly(),
                 }
+            elif supplement_mode == "stock-detail-v2-sync":
+                from .stock_detail_v2_sync import run_daily_sync
+                result = run_daily_sync(include_profiles=True)
+            elif supplement_mode == "revenue-5y-backfill":
+                from .stock_detail_v2_sync import run_revenue_5y_backfill
+                result = run_revenue_5y_backfill()
             elif supplement_mode == "market-history":
                 from .market_history import run_market_history
                 result = run_market_history()

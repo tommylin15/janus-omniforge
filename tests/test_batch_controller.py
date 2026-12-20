@@ -60,21 +60,26 @@ def test_weekly_eod_core_requires_new_eod_receipt():
     from ingestion_core.batch_controller import weekly_eod_core_evidence
     db = MagicMock()
     cursor = db.cursor.return_value.__enter__.return_value
-    friday_eod = datetime(2026, 10, 16, 10, 30, tzinfo=timezone.utc)  # Friday 18:30
+    friday_eod = datetime(2026, 10, 16, 14, 30, tzinfo=timezone.utc)  # Friday 22:30
     slot = datetime(2026, 10, 17, 14, 30, tzinfo=timezone.utc)  # Saturday 22:30
     ready = ("sha256:" + "a" * 64,
              "gs://janus-dev-core/executions/eod-1/core-snapshot.json", "2026-10-16")
     cursor.fetchall.side_effect = [
-        [("ingestion/2026-10-16/18", friday_eod)], [ready]]
+        [("ingestion/2026-10-16/22", friday_eod)], [ready]]
     evidence = weekly_eod_core_evidence(db, slot)
     assert evidence == {
-        "source_occurrence": "ingestion/2026-10-16/18", "source_date": "2026-10-16",
+        "source_occurrence": "ingestion/2026-10-16/22", "source_date": "2026-10-16",
         "core_snapshot_id": ready[0], "core_snapshot_uri": ready[1]}
     assert cursor.execute.call_count == 2
     assert "created_at >= %s" in cursor.execute.call_args.args[0]
     cursor.reset_mock()
+    # Legacy /18 transition receipt remains accepted.
     cursor.fetchall.side_effect = [
-        [("ingestion/2026-10-16/18", friday_eod)],
+        [("ingestion/2026-10-16/18", friday_eod)], [ready]]
+    assert weekly_eod_core_evidence(db, slot)["source_occurrence"] == "ingestion/2026-10-16/18"
+    cursor.reset_mock()
+    cursor.fetchall.side_effect = [
+        [("ingestion/2026-10-16/22", friday_eod)],
         [("sha256:invalid", ready[1], ready[2])]]
     assert weekly_eod_core_evidence(db, slot) is None
     cursor.fetchall.side_effect = [[], []]
@@ -89,28 +94,28 @@ def test_weekly_eod_core_requires_new_eod_receipt():
 def test_private_pipeline_effective_schedule_is_controller_owned():
     from ingestion_core.batch_controller import BATCHES
     private = next(b for b in BATCHES if b.name == "private")
-    assert private.hours == (18,)
+    assert private.hours == (22,)
     assert private.dependencies == ("market-screening",)
     assert private.independent_hours == ()
-    rows = [r for r in due_batches(datetime(2026, 10, 2, 10, 30, tzinfo=timezone.utc))
+    rows = [r for r in due_batches(datetime(2026, 10, 2, 14, 30, tzinfo=timezone.utc))
             if r[1].name == "private"]
-    assert [r[3] for r in rows] == [["market-screening/2026-10-02/18"]]
+    assert [r[3] for r in rows] == [["market-screening/2026-10-02/22"]]
 
 
 def test_preopen_ingestion_and_screening_use_real_data_date():
     from ingestion_core.batch_controller import BATCHES
     batches = {b.name: b for b in BATCHES}
     assert batches["ledger-backup"].hours == (0,)
-    assert batches["ingestion"].hours == (18,)
-    assert batches["market-screening"].hours == (18,)
-    assert batches["private"].hours == (18,)
-    at_private = datetime(2026, 10, 2, 10, 30, tzinfo=timezone.utc)  # Friday 06:30 Taipei
+    assert batches["ingestion"].hours == (22,)
+    assert batches["market-screening"].hours == (22,)
+    assert batches["private"].hours == (22,)
+    at_private = datetime(2026, 10, 2, 14, 30, tzinfo=timezone.utc)  # Friday 22:30 Taipei
     rows = {row[0]: row for row in due_batches(at_private)}
-    assert rows["market-screening/2026-10-02/18"][3] == ["ingestion/2026-10-02/18"]
-    assert rows["private/2026-10-02/18"][3] == ["market-screening/2026-10-02/18"]
-    ingestion = rows["ingestion/2026-10-02/18"]
+    assert rows["market-screening/2026-10-02/22"][3] == ["ingestion/2026-10-02/22"]
+    assert rows["private/2026-10-02/22"][3] == ["market-screening/2026-10-02/22"]
+    ingestion = rows["ingestion/2026-10-02/22"]
     assert dict(occurrence_env(ingestion[1], ingestion[2]))["INGESTION_DATE"] == "2026-10-02"
-    screening = rows["market-screening/2026-10-02/18"]
+    screening = rows["market-screening/2026-10-02/22"]
     assert dict(occurrence_env(screening[1], screening[2]))["SCREENING_DATE"] == "2026-10-02"
     assert dict(occurrence_env(ingestion[1], ingestion[2]))["JANUS_UNIFIED_COLLECTION"] == "true"
 
@@ -147,15 +152,15 @@ def test_live_tick_closes_private_when_early_market_failed_or_skipped(monkeypatc
     monkeypatch.setenv("BATCH_CONTROLLER_NOT_BEFORE", "2026-10-01T00:00:00Z")
     monkeypatch.setattr(controller, "probe_mobile_ledger_queue",
                         lambda **kwargs: {"pending": False})
-    day = "private/2026-10-15/18"
+    day = "private/2026-10-15/22"
     state = {"batch": "private", "job": "janus-private-pipeline",
-             "status": "pending", "dependencies": ["market-screening/2026-10-15/18"],
-             "scheduled_at": "2026-10-15T18:30:00+08:00", "env": []}
+             "status": "pending", "dependencies": ["market-screening/2026-10-15/22"],
+             "scheduled_at": "2026-10-15T22:30:00+08:00", "env": []}
     db = MagicMock()
     db.execute.return_value.fetchone.return_value = (True,)
     cursor = db.cursor.return_value.__enter__.return_value
     cursor.fetchall.side_effect = [[], [(day, state)],
-                                   [("market-screening/2026-10-15/18", upstream_status)]]
+                                   [("market-screening/2026-10-15/22", upstream_status)]]
     cursor.fetchone.return_value = None
     session = Mock()
     record = Mock()
@@ -329,7 +334,7 @@ def test_mobile_ledger_slot_is_current_hour_only_and_conditionally_dispatched():
 
 
 def test_regular_private_slot_suppresses_same_hour_mobile_trigger():
-    rows = scheduled_batches(datetime(2026, 10, 6, 10, 30, tzinfo=timezone.utc), True)
+    rows = scheduled_batches(datetime(2026, 10, 6, 14, 30, tzinfo=timezone.utc), True)
     assert len([r for r in rows if r[1].name == "private"]) == 1
     assert not [r for r in rows if r[1].name == "mobile-ledger"]
 

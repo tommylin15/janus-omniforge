@@ -473,6 +473,15 @@ class SQLiteControlPlane:
                 [(row["symbol"], row["stock_name"], row["market"], timestamp, timestamp) for row in rows],
             )
 
+    def upsert_stock_company_profiles(self, rows: tuple[dict[str, Any], ...] | list[dict[str, Any]]) -> int:
+        return 0
+
+    def read_stock_detail_publications(self, pub_kind: str) -> dict[str, dict[str, Any]]:
+        return {}
+
+    def upsert_stock_detail_publications(self, rows: list[tuple[str, str, str, list[str], str, dict[str, Any]]]) -> int:
+        return 0
+
     def portfolio_coverage_symbols(self) -> tuple[str, ...]:
         rows = self.connection.execute(
             """SELECT DISTINCT cs.symbol FROM collection_symbols cs

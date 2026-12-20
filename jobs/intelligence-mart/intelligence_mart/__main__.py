@@ -57,6 +57,9 @@ def main():
         elif name == "ai-insight-v2":
             from .ai_insight_batch import run_ai_insight_v2_batch
             operation = run_ai_insight_v2_batch
+        elif name == "stock-detail-pub":
+            from .stock_detail_pub import run_stock_detail_publications
+            operation = run_stock_detail_publications
         elif name in {"", "postgres-smoke"}:
             operation = postgres_smoke
         else:

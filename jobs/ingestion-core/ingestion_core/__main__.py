@@ -500,7 +500,7 @@ def collect_stage(*, execution_id: str | None = None, symbols: tuple[str, ...] |
                                 control.save_item(ExecutionItem(execution_id, item_key, adapter.source_id, adapter.dataset_id,
                                                                DataState.EMPTY, 0, 0, False, key == "finmind", None, "source returned no rows"))
                             continue
-                        raise ValueError("source returned no rows for configured symbols")
+                        raise ValueError(f"source returned no rows for configured symbols ({key}, {as_of.isoformat()})")
                     quarantine_violations: list[dict[str, str]] = []
                     if adapter.dataset_id == "ohlcv":
                         dq = validate_ohlcv((dict(row) for row in response.rows), analysis_as_of=as_of)
@@ -548,8 +548,11 @@ def collect_stage(*, execution_id: str | None = None, symbols: tuple[str, ...] |
                         )
                     if adapter.dataset_id == "stock-profile":
                         profile_market = getattr(adapter, "market", "")
-                        control.refresh_official_stock_profiles(tuple(dict(row) for row in response.rows))
-                        official_profiles[profile_market] = [dict(row) for row in response.rows]
+                        profile_rows = tuple(dict(row) for row in response.rows)
+                        control.refresh_official_stock_profiles(profile_rows)
+                        if hasattr(control, "upsert_stock_company_profiles"):
+                            control.upsert_stock_company_profiles(profile_rows)
+                        official_profiles[profile_market] = list(profile_rows)
                         profile_snapshots[profile_market] = {"snapshot_id": committed.snapshot_id, "provenance_id": result.idempotency_key}
                         if set(official_profiles) == {"TWSE", "TPEX"} and hasattr(control, "publish_full_market"):
                             control.publish_full_market([row for group in official_profiles.values() for row in group], source_snapshot=profile_snapshots)

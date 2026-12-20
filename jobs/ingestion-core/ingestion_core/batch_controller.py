@@ -37,14 +37,14 @@ class Batch:
 
 BATCHES = (
     Batch("ledger-backup", "janus-batch-controller", (0,)),
-    Batch("ingestion", "janus-ingestion-core", (18,), tuple(range(5)), env=(("JANUS_UNIFIED_COLLECTION", "true"), ("INGESTION_DATASETS", ""), ("INGESTION_DATE", ""), ("JANUS_DATA_SUPPLEMENT_MODE", ""), ("QUEUE_CONSUMER", "false"), ("MART_JOB", ""), ("ICEBERG_MAINTENANCE_MODE", ""))),
-    Batch("market-screening", "janus-intelligence-mart", (18,), tuple(range(5)), ("ingestion",),
+    Batch("ingestion", "janus-ingestion-core", (22,), tuple(range(5)), env=(("JANUS_UNIFIED_COLLECTION", "true"), ("INGESTION_DATASETS", ""), ("INGESTION_DATE", ""), ("JANUS_DATA_SUPPLEMENT_MODE", ""), ("QUEUE_CONSUMER", "false"), ("MART_JOB", ""), ("ICEBERG_MAINTENANCE_MODE", ""))),
+    Batch("market-screening", "janus-intelligence-mart", (22,), tuple(range(5)), ("ingestion",),
           (("MART_OPERATION", "market-cycle"), ("QUEUE_EXECUTION_ID", ""), ("MART_OOS_EVALUATION", "false"),
            ("MART_AI_ENABLED", "false"), ("MART_RISK_SHADOW_ENABLED", "false")),
           exclusive_jobs=("janus-ingestion-core", "janus-intelligence-mart")),
-    Batch("private", "janus-private-pipeline", (18,), tuple(range(5)),
+    Batch("private", "janus-private-pipeline", (22,), tuple(range(5)),
           ("market-screening",)),
-    Batch("serving-prune", "janus-ingestion-core", (18,), tuple(range(5)), ("private",),
+    Batch("serving-prune", "janus-ingestion-core", (22,), tuple(range(5)), ("private",),
           (("JANUS_SERVING_PRUNE", "true"),)),
     Batch("postgres-maintenance", "janus-batch-controller", (22,), (5,), ("core-cleanup",)),
     # Independent daily 48h Stage TTL: reuse existing ingestion Job, not weekly Iceberg scans.
@@ -96,7 +96,7 @@ def effective_batches():
 def weekly_eod_core_evidence(connection, scheduled_at: datetime, observed_at=None):
     """Require a recent immutable Core receipt from a completed EOD ingestion.
 
-    Only the new 18:30 EOD collection can attest the maintenance input.
+    Only the new 22:30 EOD collection (or legacy 18:30 transition receipt) can attest the maintenance input.
     Missing receipts fail closed without deleting any current Iceberg files.
     """
     local_day = scheduled_at.astimezone(ZoneInfo("Asia/Taipei")).date()
@@ -125,7 +125,7 @@ def weekly_eod_core_evidence(connection, scheduled_at: datetime, observed_at=Non
             raise RuntimeError("weekly EOD timestamp lacks timezone")
         day = (date.fromisoformat(key.split("/")[2]) if key.startswith("controlled/")
                else slot.astimezone(ZoneInfo("Asia/Taipei")).date())
-        if key.removeprefix("controlled/") != f"ingestion/{day.isoformat()}/18":
+        if key.removeprefix("controlled/") not in {f"ingestion/{day.isoformat()}/22", f"ingestion/{day.isoformat()}/18"}:
             continue
         # Match a real receipt written after this scheduled collection began,
         # rather than guessing that analysisAsOf equals the calendar day.
@@ -626,7 +626,7 @@ def controlled_rows(now, group, source_day):
         if slot > local:
             raise ValueError("controlled compensation slot has not elapsed")
         return [(f"controlled/mobile-ledger/{day.isoformat()}/00", batch, slot, [])]
-    if group == "eod" and day == local.date() and local.hour < 19:
+    if group == "eod" and day == local.date() and local.hour < 23:
         raise ValueError("controlled run requires a completed source day")
     names = {"eod": {"ingestion", "market-screening", "private", "serving-prune"},
              "maintenance": MAINTENANCE_NAMES | {"stage-cleanup"},

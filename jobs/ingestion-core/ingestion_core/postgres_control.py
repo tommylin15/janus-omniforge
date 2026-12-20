@@ -83,6 +83,136 @@ class PostgreSQLControlPlane:
                 [(row["symbol"], row["stock_name"], row["market"]) for row in rows],
             )
 
+    def upsert_stock_company_profiles(self, rows: tuple[dict[str, Any], ...] | list[dict[str, Any]]) -> int:
+        """Upsert rich official TWSE/TPEx company profiles (no-op before migration 084)."""
+        if not rows:
+            return 0
+        with self._tx() as cur:
+            cur.execute("SELECT to_regclass('control.stock_company_profiles')")
+            exists = cur.fetchone()
+            if not exists or exists[0] is None:
+                return 0
+            cur.execute("SELECT symbol FROM control.stock_master")
+            known = {str(r[0]) for r in cur.fetchall()}
+            prepared = []
+            for row in rows:
+                sym = str(row.get("symbol") or "").strip().upper()
+                if not sym or sym not in known:
+                    continue
+                market = str(row.get("market") or "").strip().upper()
+                if market not in {"TWSE", "TPEX"}:
+                    continue
+                as_of = str(row.get("as_of_date") or row.get("observed_date") or "").strip()[:10]
+                if not as_of:
+                    continue
+                payload = {k: v for k, v in row.items() if k != "raw_payload"}
+                prepared.append((
+                    sym,
+                    market,
+                    row.get("company_name"),
+                    row.get("industry_code"),
+                    row.get("industry_name"),
+                    row.get("incorporation_date"),
+                    row.get("listing_date"),
+                    row.get("par_value_text"),
+                    row.get("paid_in_capital_twd"),
+                    row.get("issued_shares"),
+                    row.get("foreign_registration"),
+                    row.get("website"),
+                    row.get("business_summary"),
+                    str(row.get("source_id") or market.lower()),
+                    as_of,
+                    json.dumps(payload, ensure_ascii=False, default=str),
+                ))
+            if not prepared:
+                return 0
+            cur.executemany(
+                """INSERT INTO control.stock_company_profiles(
+                       symbol, market, company_name, industry_code, industry_name,
+                       incorporation_date, listing_date, par_value_text, paid_in_capital_twd,
+                       issued_shares, foreign_registration, website, business_summary,
+                       source_id, as_of_date, payload_json, updated_at
+                   )
+                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,now())
+                   ON CONFLICT (symbol) DO UPDATE SET
+                       market=EXCLUDED.market,
+                       company_name=COALESCE(EXCLUDED.company_name, control.stock_company_profiles.company_name),
+                       industry_code=COALESCE(EXCLUDED.industry_code, control.stock_company_profiles.industry_code),
+                       industry_name=COALESCE(EXCLUDED.industry_name, control.stock_company_profiles.industry_name),
+                       incorporation_date=COALESCE(EXCLUDED.incorporation_date, control.stock_company_profiles.incorporation_date),
+                       listing_date=COALESCE(EXCLUDED.listing_date, control.stock_company_profiles.listing_date),
+                       par_value_text=COALESCE(EXCLUDED.par_value_text, control.stock_company_profiles.par_value_text),
+                       paid_in_capital_twd=COALESCE(EXCLUDED.paid_in_capital_twd, control.stock_company_profiles.paid_in_capital_twd),
+                       issued_shares=COALESCE(EXCLUDED.issued_shares, control.stock_company_profiles.issued_shares),
+                       foreign_registration=COALESCE(EXCLUDED.foreign_registration, control.stock_company_profiles.foreign_registration),
+                       website=COALESCE(EXCLUDED.website, control.stock_company_profiles.website),
+                       business_summary=COALESCE(EXCLUDED.business_summary, control.stock_company_profiles.business_summary),
+                       source_id=EXCLUDED.source_id,
+                       as_of_date=EXCLUDED.as_of_date,
+                       payload_json=EXCLUDED.payload_json,
+                       updated_at=now()""",
+                prepared,
+            )
+            return len(prepared)
+
+    def read_stock_detail_publications(self, pub_kind: str) -> dict[str, dict[str, Any]]:
+        """Read existing Stock Detail v2 publication payloads by symbol (empty before 084)."""
+        with self.connection.cursor() as cur:
+            cur.execute("SELECT to_regclass('control.stock_detail_publications')")
+            exists = cur.fetchone()
+            if not exists or exists[0] is None:
+                return {}
+            cur.execute(
+                "SELECT symbol, payload_json FROM control.stock_detail_publications WHERE pub_kind = %s",
+                (pub_kind,),
+            )
+            out: dict[str, dict[str, Any]] = {}
+            for sym, payload in cur.fetchall():
+                out[str(sym)] = payload if isinstance(payload, dict) else json.loads(payload)
+            return out
+
+    def upsert_stock_detail_publications(self, rows: list[tuple[str, str, str, list[str], str, dict[str, Any]]]) -> int:
+        """Batch-upsert (symbol, pub_kind, as_of_date, source_ids, calc_version, payload)."""
+        if not rows:
+            return 0
+        with self._tx() as cur:
+            cur.execute("SELECT to_regclass('control.stock_detail_publications')")
+            exists = cur.fetchone()
+            if not exists or exists[0] is None:
+                return 0
+            cur.execute("SELECT symbol FROM control.stock_master")
+            known = {str(r[0]) for r in cur.fetchall()}
+            prepared = [
+                (
+                    str(sym).strip().upper(),
+                    pub_kind,
+                    as_of_date,
+                    json.dumps(list(source_ids), ensure_ascii=False),
+                    calc_version,
+                    json.dumps(payload, ensure_ascii=False, default=str),
+                )
+                for sym, pub_kind, as_of_date, source_ids, calc_version, payload in rows
+                if str(sym).strip().upper() in known
+            ]
+            if not prepared:
+                return 0
+            chunk_size = 500
+            for offset in range(0, len(prepared), chunk_size):
+                cur.executemany(
+                    """INSERT INTO control.stock_detail_publications(
+                           symbol, pub_kind, as_of_date, source_ids, calculation_version, payload_json, updated_at
+                       )
+                       VALUES (%s,%s,%s,%s::jsonb,%s,%s::jsonb,now())
+                       ON CONFLICT (symbol, pub_kind) DO UPDATE SET
+                           as_of_date=EXCLUDED.as_of_date,
+                           source_ids=EXCLUDED.source_ids,
+                           calculation_version=EXCLUDED.calculation_version,
+                           payload_json=EXCLUDED.payload_json,
+                           updated_at=now()""",
+                    prepared[offset:offset + chunk_size],
+                )
+            return len(prepared)
+
     def portfolio_coverage_symbols(self) -> tuple[str, ...]:
         with self.connection.cursor() as cur:
             cur.execute("""SELECT DISTINCT cs.symbol FROM control.collection_symbols cs

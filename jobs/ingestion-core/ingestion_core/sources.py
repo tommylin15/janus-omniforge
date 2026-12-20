@@ -310,11 +310,15 @@ class CompanyProfileAdapter:
         validate_source_url(self.endpoint)
 
     def fetch(self, request: CollectionRequest) -> SourceResponse:
+        from packages.stock_detail_v2 import parse_company_profile_row
+
         raw = self.transport(self.endpoint) if self.transport else ExchangeOhlcvAdapter._https(self.endpoint)
         document = _load_json_bytes(raw)
         if not isinstance(document, list) or not document:
             raise ValueError("company profile response is empty or invalid")
         observed = datetime.now(timezone.utc)
+        observed_date = observed.date().isoformat()
+        observed_iso = observed.isoformat().replace("+00:00", "Z")
         rows = []
         for item in document:
             if not isinstance(item, dict) or self.code_field not in item or self.name_field not in item:
@@ -325,9 +329,19 @@ class CompanyProfileAdapter:
             name = str(item[self.name_field]).strip()
             if not name:
                 raise ValueError("company profile has unnamed stock")
-            rows.append({"symbol": symbol, "stock_name": name, "market": self.market,
-                         "observed_date": observed.date().isoformat(), "source_id": self.source_id,
-                         "observed_at": observed.isoformat().replace("+00:00", "Z")})
+            parsed = parse_company_profile_row(
+                item,
+                market=self.market,
+                source_id=self.source_id,
+                as_of_date=observed_date,
+            )
+            if parsed is None:
+                parsed = {"symbol": symbol, "stock_name": name, "market": self.market, "source_id": self.source_id, "as_of_date": observed_date}
+            rows.append({
+                **parsed,
+                "observed_date": observed_date,
+                "observed_at": observed_iso,
+            })
         if len(rows) < 500:
             raise ValueError("company profile has too few stocks")
         return SourceResponse(rows=tuple(rows), observed_at=observed, raw_payload=raw,

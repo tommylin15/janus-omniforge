@@ -19,13 +19,14 @@ def market_serving_query(identifier: str, parameters: Sequence[Any]):
     if dataset is None:
         return None
     table = "publication.market_serving_recent"
-    if dataset in {"institutional", "financials"} and len(parameters) == 3:
+    if dataset in {"institutional", "financials", "market-activity"} and len(parameters) == 3:
         symbol, limit, offset = parameters
         if not isinstance(limit, int) or not isinstance(offset, int):
             return None
+        max_cap = 1500 if dataset == "market-activity" else 600
         return (f"SELECT payload_json FROM {table} WHERE dataset_id=%s AND symbol=%s "
                 "ORDER BY sort_at DESC,natural_key LIMIT %s OFFSET %s",
-                (dataset, str(symbol).upper(), min(max(limit, 1), 600), max(offset, 0)), True)
+                (dataset, str(symbol).upper(), min(max(limit, 1), max_cap), max(offset, 0)), True)
     if dataset == "benchmark":
         if len(parameters) != 2 or parameters[0] != "TAIEX" or not isinstance(parameters[1], int):
             return None
@@ -288,10 +289,87 @@ def build_core_service() -> CoreQueryService:
         with serving_lock:
             return read_home_market_snapshot()
 
+    def read_stock_detail_v2(symbol: str) -> dict[str, Any] | None:
+        # Read-only publication lookup by PK; gracefully returns None before migration 084.
+        nonlocal serving_connection
+        for attempt in range(2):
+            try:
+                serving_connection = serving_connection or connect_serving()
+                with serving_connection.cursor() as cursor:
+                    cursor.execute(
+                        """SELECT to_regclass('publication.stock_company_profiles'),
+                                  to_regclass('publication.stock_detail_publications')"""
+                    )
+                    reg = cursor.fetchone()
+                    if not reg or reg[0] is None or reg[1] is None:
+                        return None
+                    cursor.execute(
+                        """SELECT symbol, market, company_name, industry_code, industry_name,
+                                  incorporation_date::text, listing_date::text, par_value_text,
+                                  paid_in_capital_twd::text, issued_shares, foreign_registration,
+                                  website, business_summary, source_id, as_of_date::text, payload_json
+                           FROM publication.stock_company_profiles
+                           WHERE symbol = %s LIMIT 1""",
+                        (symbol,),
+                    )
+                    prof_row = cursor.fetchone()
+                    company_profile = None
+                    if prof_row is not None:
+                        company_profile = {
+                            "symbol": prof_row[0],
+                            "market": prof_row[1],
+                            "company_name": prof_row[2],
+                            "industry_code": prof_row[3],
+                            "industry_name": prof_row[4],
+                            "incorporation_date": prof_row[5],
+                            "listing_date": prof_row[6],
+                            "par_value_text": prof_row[7],
+                            "paid_in_capital_twd": prof_row[8],
+                            "issued_shares": int(prof_row[9]) if prof_row[9] is not None else None,
+                            "foreign_registration": prof_row[10],
+                            "website": prof_row[11],
+                            "business_summary": prof_row[12],
+                            "source_id": prof_row[13],
+                            "as_of_date": prof_row[14],
+                        }
+                    cursor.execute(
+                        """SELECT pub_kind, as_of_date::text, source_ids, calculation_version, payload_json
+                           FROM publication.stock_detail_publications
+                           WHERE symbol = %s""",
+                        (symbol,),
+                    )
+                    pubs: dict[str, Any] = {}
+                    for kind, as_of_d, src_ids, calc_ver, payload in cursor.fetchall():
+                        doc = payload if isinstance(payload, dict) else json.loads(payload)
+                        pubs[str(kind)] = {
+                            **doc,
+                            "as_of_date": as_of_d,
+                            "source_ids": src_ids if isinstance(src_ids, list) else json.loads(src_ids or "[]"),
+                            "calculation_version": calc_ver,
+                        }
+                    return {"company_profile": company_profile, "publications": pubs}
+            except Exception as error:
+                disconnected = bool(getattr(serving_connection, "closed", False)) or str(
+                    getattr(error, "sqlstate", "")).startswith("08")
+                if serving_connection is not None:
+                    try:
+                        serving_connection.close()
+                    except Exception:
+                        pass
+                    serving_connection = None
+                if attempt or not disconnected:
+                    return None
+        return None
+
+    def serving_stock_detail_v2(symbol: str) -> dict[str, Any] | None:
+        with serving_lock:
+            return read_stock_detail_v2(symbol)
+
     return CoreQueryService(query, max_limit=int(os.environ.get("WEB_QUERY_MAX_ROWS", "200")),
                             serving_series=serving_series,
                             serving_home_market_snapshot=serving_home_market_snapshot,
-                            serving_valuation_profile=serving_valuation_profile)
+                            serving_valuation_profile=serving_valuation_profile,
+                            serving_stock_detail_v2=serving_stock_detail_v2)
 
 
 def build_public_service() -> PublicMartService:

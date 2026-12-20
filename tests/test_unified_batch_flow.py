@@ -20,15 +20,15 @@ def test_every_scheduled_slot_aligns_with_two_hour_tick():
 def test_seq04_four_main_slots_once_per_taipei_day():
     from datetime import datetime, timezone
     from ingestion_core.batch_controller import due_batches
-    # Tuesday 06:30 Taipei; do not restore retired multi-run business slots.
-    rows = due_batches(datetime(2026, 10, 20, 10, 30, tzinfo=timezone.utc))
+    # Tuesday 22:30 Taipei; do not restore retired multi-run business slots.
+    rows = due_batches(datetime(2026, 10, 20, 14, 30, tzinfo=timezone.utc))
     main = [(key, dependencies) for key, batch, _, dependencies in rows
             if batch.name in {"ledger-backup", "ingestion", "market-screening", "private"}]
     assert main == [
         ("ledger-backup/2026-10-20/00", []),
-        ("ingestion/2026-10-20/18", []),
-        ("market-screening/2026-10-20/18", ["ingestion/2026-10-20/18"]),
-        ("private/2026-10-20/18", ["market-screening/2026-10-20/18"]),
+        ("ingestion/2026-10-20/22", []),
+        ("market-screening/2026-10-20/22", ["ingestion/2026-10-20/22"]),
+        ("private/2026-10-20/22", ["market-screening/2026-10-20/22"]),
     ]
     # Before the first slot, even the backup is not prematurely due.
     assert not [row for row in due_batches(

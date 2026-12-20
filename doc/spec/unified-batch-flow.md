@@ -12,9 +12,11 @@
 
 Cloud Scheduler `30 */2 * * *`，`Asia/Taipei`，唯一目標既有 `janus-batch-controller`。不新增 Scheduler／Job／PubSub／Cloud Tasks，GitHub Actions 不執行日常業務 cron。既有 VM 一分鐘 timer 只領取 Controller 已建立的備份／維護 request，不自行建立業務日期工作。
 
+> **2026-12-20 盤後時段調整（L19）**：Stage 0.5 實證 TWSE／TPEx 融資融券、借券賣出與當沖報表（`MI_MARGN`、`TWT93U`、`TWTB4U`、`tpex/margin/*`、`intraday/stat`）於 `20:30–22:30` Asia/Taipei 才會完成公布，導致 `18:30` 排程連續失敗。Pipeline A 對齊既有 Cloud Scheduler `30 */2 * * *` 改排交易日 **`22:30` Asia/Taipei**（不新增 Scheduler 或 Job）；週維護 `weekly_eod_core_evidence()` 過渡期間同時接受 `/22` 與舊 `/18` 收據。
+
 | 管線／實際工作 | 時段 | 執行與依賴 |
 |---|---|---|
-| A：`ingestion`→`market-screening`→`private`→`serving-prune` | 交易日18:30 | 真實收取→Core／Serving→四模型與報告→私人估值→分層修剪；前一步成功後直接接續，休市不捏造行情 |
+| A：`ingestion`→`market-screening`→`private`→`serving-prune` | 交易日22:30 | 真實收取→Core／Serving→AI 分析與報告→私人估值→分層修剪；前一步成功後直接接續，休市不捏造行情 |
 | B：`mobile-ledger` | 每偶數小時:30，有工作才派送 | 檢查手機與Owner重算佇列；空佇列不開額外Worker；既有即時記帳不等待cron |
 | C：`ledger-backup` | 每日00:30 | Controller request→既有VM備份、讀回與保留清理 |
 | C：`stage-cleanup` | 每日22:30 | Stage 48h、有效租約與固定generation；不降為每週才清 |
@@ -112,7 +114,7 @@ Private snapshot 是 current Iceberg table 的資料列，不是舊 Iceberg snap
 
 ```mermaid
 flowchart TD
-    subgraph Pipeline_A["管線 A：交易日收盤一條龍主鏈 (EOD Master Pipeline · 平日 18:30)"]
+    subgraph Pipeline_A["管線 A：交易日收盤一條龍主鏈 (EOD Master Pipeline · 平日 22:30)"]
         A1["1. 公開行情與財報收取<br/>(TWSE/TPEx + Yahoo備援)"] --> A2["2. Core 寫入與熱快取投影<br/>(PostgreSQL Serving)"]
         A2 --> A3["3. 內建特徵工程與四模型推論<br/>(Quant / Risk / Fund / Valuation)"]
         A3 --> A4["4. 個人持股估值與變更分析<br/>(Private Pipeline)"]
@@ -133,7 +135,7 @@ flowchart TD
 
 #### 精簡重點說明：
 1. **盤後一條龍直通（Pipeline A）**：
-   - 交易日 **18:30** 啟動單一主鏈，不保留舊批次時段相容與補跑。
+   - 交易日 **22:30** 啟動單一主鏈（對齊證交所／櫃買中心盤後信用與當沖公布時間），不保留舊批次時段相容與補跑。
    - Ingestion 完成後直接鏈式觸發 Intelligence Mart 與 Private Pipeline，App／API 讀取相同資料日的行情、模型與持股估值；19:00 前完成是待實測的時效目標，記錄實際起訖與瓶頸，不先保證。
 2. **四模型因子計算完全零額外批次負擔**：
    - 四個分析師模型（Quant15、Risk12、Fund15、Valuation）所需的因子特徵已內建於 `intelligence_mart.analyst_inputs`。
@@ -155,7 +157,7 @@ flowchart TD
 | 排程與部署 | 讀回單一 Scheduler、Asia/Taipei 時區、Controller／Worker 固定 digest、既有 VM executor 版本 | 每兩小時 :30 喚醒，交易日18:30主鏈、每日00:30備份／22:30 Stage、週六22:30維護定義正確；舊02:30／04:30／06:30鏈及重複業務 cron 停用，手動入口保留；休市日不捏造當日行情 |
 | 重複、失敗與恢復 | 適用離線測試涵蓋重複觸發、上游失敗、來源延遲、執行中斷、回應不明及版本並行變更；live 讀回實際鎖與持久狀態 | 防重複與busy／lease有效；上游失敗不發布假的最新值，保留上次成功內容；中斷可依持久狀態恢復，不盲重派 ambiguous 工作。避免為故障演練破壞 live 資料 |
 
-Serving 修剪依 [歷史保存契約](history-seed-pipeline.md)：Tier 1 保留750日，含持股／關注、既有12檔種子焦點及既有有效排序前150檔；只依目前有效對象計算，不保留舊需求或30天降格緩衝；其他Tier 2保留120日。營收25月、EPS40月為申報余裕，支援24月／12季展示；一般publish也不得先截斷此窗口。依本節新版時段，Serving滾動修剪隨18:30主鏈，舊文件週六02:00等獨立時段不再另派；不變更全市場准入或四模型僅持股／關注深度分析範圍。
+Serving 修剪依 [歷史保存契約](history-seed-pipeline.md)：Tier 1 保留750日，含持股／關注、既有12檔種子焦點及既有有效排序前150檔；只依目前有效對象計算，不保留舊需求或30天降格緩衝；其他Tier 2保留120日。營收61月（5年）、EPS40月為申報余裕，支援年度走勢與24月／12季展示；一般publish也不得先截斷此窗口。依本節新版時段，Serving滾動修剪隨22:30主鏈，舊文件週六02:00等獨立時段不再另派；不變更全市場准入。
 
 「空佇列」只承諾不派送額外 Worker，不宣稱0秒或零成本。備份成功與保留清理成功分列；PG還原不等於GCS／Iceberg完整備份，仍按 §5 的有界現役物件讀回確認依賴。19:00是觀測目標，本項不另設未量測的硬性完成時限。
 

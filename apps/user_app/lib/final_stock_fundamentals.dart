@@ -69,13 +69,72 @@ List<({double k, double d})> _kd(List<_Bar> bars) {
   return out;
 }
 
-/// 日/週/月 K 線＋MA5/20/60/240＋成交量＋KD(9)。資料來自 /price-series。
+List<({double? dif, double? dea, double? osc})> _macd(List<_Bar> bars) {
+  if (bars.isEmpty) return const [];
+  final out = <({double? dif, double? dea, double? osc})>[];
+  double? ema12;
+  double? ema26;
+  double? dea;
+  const k12 = 2 / 13;
+  const k26 = 2 / 27;
+  const k9 = 2 / 10;
+  for (var i = 0; i < bars.length; i++) {
+    final c = bars[i].close;
+    ema12 = ema12 == null ? c : ema12 + k12 * (c - ema12);
+    ema26 = ema26 == null ? c : ema26 + k26 * (c - ema26);
+    if (i < 25) {
+      out.add((dif: null, dea: null, osc: null));
+      continue;
+    }
+    final dif = ema12 - ema26;
+    dea = dea == null ? dif : dea + k9 * (dif - dea);
+    final osc = 2 * (dif - dea);
+    out.add((dif: dif, dea: dea, osc: osc));
+  }
+  return out;
+}
+
+List<double?> _rsi(List<_Bar> bars, int period) {
+  final out = List<double?>.filled(bars.length, null);
+  if (bars.length <= period) return out;
+  var avgGain = 0.0;
+  var avgLoss = 0.0;
+  for (var i = 1; i <= period; i++) {
+    final diff = bars[i].close - bars[i - 1].close;
+    if (diff >= 0) {
+      avgGain += diff;
+    } else {
+      avgLoss += -diff;
+    }
+  }
+  avgGain /= period;
+  avgLoss /= period;
+  out[period] = avgLoss == 0 ? (avgGain == 0 ? 50.0 : 100.0) : 100 - 100 / (1 + avgGain / avgLoss);
+  for (var i = period + 1; i < bars.length; i++) {
+    final diff = bars[i].close - bars[i - 1].close;
+    final gain = diff > 0 ? diff : 0.0;
+    final loss = diff < 0 ? -diff : 0.0;
+    avgGain = (avgGain * (period - 1) + gain) / period;
+    avgLoss = (avgLoss * (period - 1) + loss) / period;
+    out[i] = avgLoss == 0 ? (avgGain == 0 ? 50.0 : 100.0) : 100 - 100 / (1 + avgGain / avgLoss);
+  }
+  return out;
+}
+
+/// 日/週/月 K 線＋MA5/20/60/240＋成交量＋技術指標（KD / MACD / RSI）。資料來自 /price-series。
 class FvPeriodKChart extends StatelessWidget {
-  const FvPeriodKChart({required this.payload, this.maxBars = 66, this.showKd = true, super.key});
+  const FvPeriodKChart({
+    required this.payload,
+    this.maxBars = 66,
+    this.showKd = true,
+    this.indicator,
+    super.key,
+  });
 
   final Map<String, dynamic> payload;
   final int maxBars;
   final bool showKd;
+  final String? indicator;
 
   @override
   Widget build(BuildContext context) {
@@ -83,15 +142,29 @@ class FvPeriodKChart extends StatelessWidget {
     if (all.length < 2) {
       return fvBoundedState('K 線資料不足（${fvText(payload['missing_reason'], missing: '無已發布行情')}），不顯示示意圖');
     }
-    final kdAll = _kd(all);
+    final activeIndicator = indicator ?? (showKd ? 'kd' : 'none');
+    final hasSub = activeIndicator != 'none';
     final start = math.max(0, all.length - maxBars);
     final bars = all.sublist(start);
-    final kd = kdAll.sublist(start);
+    final kd = activeIndicator == 'kd' ? _kd(all).sublist(start) : const <({double k, double d})>[];
+    final macd = activeIndicator == 'macd'
+        ? _macd(all).sublist(start)
+        : const <({double? dif, double? dea, double? osc})>[];
+    final rsi6 = activeIndicator == 'rsi' ? _rsi(all, 6).sublist(start) : const <double?>[];
+    final rsi12 = activeIndicator == 'rsi' ? _rsi(all, 12).sublist(start) : const <double?>[];
     final last = bars.last;
     final prev = bars.length > 1 ? bars[bars.length - 2].close : null;
     final change = prev == null ? null : last.close - prev;
     final period = fvText(payload['period']);
     final unitLabel = const {'day': '日', 'week': '週', 'month': '月'}[period] ?? '';
+    final subCaption = switch (activeIndicator) {
+      'kd' => ' · K(9) ${kd.last.k.toStringAsFixed(2)} D(9) ${kd.last.d.toStringAsFixed(2)}',
+      'macd' => macd.last.dif == null
+          ? ' · MACD(12,26,9) 資料不足'
+          : ' · DIF ${macd.last.dif!.toStringAsFixed(2)} DEA ${macd.last.dea!.toStringAsFixed(2)} OSC ${macd.last.osc!.toStringAsFixed(2)}',
+      'rsi' => ' · RSI6 ${rsi6.last?.toStringAsFixed(1) ?? '—'} RSI12 ${rsi12.last?.toStringAsFixed(1) ?? '—'}',
+      _ => '',
+    };
     return fvPanel(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Text(
         '開 ${last.open.toStringAsFixed(2)} 高 ${last.high.toStringAsFixed(2)} 低 ${last.low.toStringAsFixed(2)} 收 ${last.close.toStringAsFixed(2)}'
@@ -106,17 +179,18 @@ class FvPeriodKChart extends StatelessWidget {
       ]),
       const SizedBox(height: 6),
       SizedBox(
-        height: showKd ? 340 : 260,
+        height: hasSub ? 340 : 260,
         width: double.infinity,
-        child: CustomPaint(key: const Key('fv-period-k-chart'), painter: _PeriodKPainter(bars, showKd ? kd : const [])),
+        child: CustomPaint(
+          key: const Key('fv-period-k-chart'),
+          painter: _PeriodKPainter(bars, kd, activeIndicator, macd, rsi6, rsi12),
+        ),
       ),
       const SizedBox(height: 4),
-      Row(children: [
-        Expanded(child: Text(
-          '成交量 ${last.volume == null ? '—' : '${(last.volume! / 1000).toStringAsFixed(0)} 張'}'
-          '${showKd ? ' · K(9) ${kd.last.k.toStringAsFixed(2)} D(9) ${kd.last.d.toStringAsFixed(2)}' : ''}',
-          style: const TextStyle(color: fvMuted, fontSize: 11))),
-      ]),
+      Text(
+        '成交量 ${last.volume == null ? '—' : '${(last.volume! / 1000).toStringAsFixed(0)} 張'}$subCaption',
+        style: const TextStyle(color: fvMuted, fontSize: 11),
+      ),
       Text('$unitLabel K · 官方原始價量，未還原除權息；均線不足期數時不畫。來源 ${fvRows(payload['source_ids']).join('、')}',
           style: const TextStyle(color: fvMuted, fontSize: 10)),
     ]));
@@ -124,20 +198,24 @@ class FvPeriodKChart extends StatelessWidget {
 }
 
 class _PeriodKPainter extends CustomPainter {
-  _PeriodKPainter(this.bars, this.kd);
+  _PeriodKPainter(this.bars, this.kd, this.indicator, this.macd, this.rsi6, this.rsi12);
   final List<_Bar> bars;
   final List<({double k, double d})> kd;
+  final String indicator;
+  final List<({double? dif, double? dea, double? osc})> macd;
+  final List<double?> rsi6;
+  final List<double?> rsi12;
 
   @override
   void paint(Canvas canvas, Size size) {
     const left = 4.0, right = 44.0;
     final width = size.width - left - right;
-    final hasKd = kd.length == bars.length && kd.isNotEmpty;
-    final priceH = size.height * (hasKd ? .55 : .70);
+    final hasSub = indicator != 'none';
+    final priceH = size.height * (hasSub ? .55 : .70);
     final volTop = priceH + 10;
-    final volH = size.height * (hasKd ? .17 : .24);
-    final kdTop = volTop + volH + 10;
-    final kdH = size.height - kdTop - 12;
+    final volH = size.height * (hasSub ? .17 : .24);
+    final subTop = volTop + volH + 10;
+    final subH = size.height - subTop - 12;
     var hi = bars.first.high, lo = bars.first.low;
     for (final b in bars) {
       hi = math.max(hi, b.high);
@@ -195,8 +273,8 @@ class _PeriodKPainter extends CustomPainter {
       canvas.drawPath(path, Paint()..color = entry.value..strokeWidth = 1.3..style = PaintingStyle.stroke);
     }
     if (maxVol > 0) _label(canvas, '${(maxVol / 1000).toStringAsFixed(0)}張', Offset(size.width - right + 3, volTop + 4));
-    if (hasKd) {
-      double ky(double v) => kdTop + (100 - v.clamp(0, 100)) / 100 * kdH;
+    if (indicator == 'kd' && kd.length == bars.length) {
+      double ky(double v) => subTop + (100 - v.clamp(0, 100)) / 100 * subH;
       for (final ref in const [20.0, 80.0]) {
         canvas.drawLine(Offset(left, ky(ref)), Offset(left + width, ky(ref)), grid);
         _label(canvas, ref.toStringAsFixed(0), Offset(size.width - right + 3, ky(ref)));
@@ -214,13 +292,75 @@ class _PeriodKPainter extends CustomPainter {
       }
       canvas.drawPath(kp, Paint()..color = const Color(0xFF00897B)..strokeWidth = 1.4..style = PaintingStyle.stroke);
       canvas.drawPath(dp, Paint()..color = fvGain..strokeWidth = 1.4..style = PaintingStyle.stroke);
+    } else if (indicator == 'macd' && macd.length == bars.length) {
+      final vals = <double>[];
+      for (final m in macd) {
+        if (m.dif != null) vals.add(m.dif!);
+        if (m.dea != null) vals.add(m.dea!);
+        if (m.osc != null) vals.add(m.osc!);
+      }
+      if (vals.isNotEmpty) {
+        final absMax = math.max(vals.map((v) => v.abs()).reduce(math.max), 0.01);
+        double my(double v) => subTop + (absMax - v) / (2 * absMax) * subH;
+        canvas.drawLine(Offset(left, my(0)), Offset(left + width, my(0)), grid);
+        _label(canvas, absMax.toStringAsFixed(1), Offset(size.width - right + 3, subTop + 4));
+        _label(canvas, (-absMax).toStringAsFixed(1), Offset(size.width - right + 3, subTop + subH - 4));
+        final difP = Path(), deaP = Path();
+        var started = false;
+        for (var i = 0; i < macd.length; i++) {
+          final m = macd[i];
+          final x = left + step * (i + .5);
+          if (m.osc != null) {
+            final c = m.osc! >= 0 ? fvGain : fvLoss;
+            canvas.drawRect(
+              Rect.fromLTRB(x - bodyW / 2, math.min(my(m.osc!), my(0)), x + bodyW / 2, math.max(my(m.osc!), my(0))),
+              Paint()..color = c.withValues(alpha: .75),
+            );
+          }
+          if (m.dif != null && m.dea != null) {
+            if (!started) {
+              difP.moveTo(x, my(m.dif!));
+              deaP.moveTo(x, my(m.dea!));
+              started = true;
+            } else {
+              difP.lineTo(x, my(m.dif!));
+              deaP.lineTo(x, my(m.dea!));
+            }
+          }
+        }
+        canvas.drawPath(difP, Paint()..color = const Color(0xFF1565C0)..strokeWidth = 1.3..style = PaintingStyle.stroke);
+        canvas.drawPath(deaP, Paint()..color = const Color(0xFFE65100)..strokeWidth = 1.3..style = PaintingStyle.stroke);
+      }
+    } else if (indicator == 'rsi' && rsi6.length == bars.length) {
+      double ry(double v) => subTop + (100 - v.clamp(0, 100)) / 100 * subH;
+      for (final ref in const [30.0, 70.0]) {
+        canvas.drawLine(Offset(left, ry(ref)), Offset(left + width, ry(ref)), grid);
+        _label(canvas, ref.toStringAsFixed(0), Offset(size.width - right + 3, ry(ref)));
+      }
+      for (final pair in [(rsi6, const Color(0xFF00897B)), (rsi12, const Color(0xFF8E24AA))]) {
+        final path = Path();
+        var started = false;
+        for (var i = 0; i < pair.$1.length; i++) {
+          final v = pair.$1[i];
+          if (v == null) continue;
+          final x = left + step * (i + .5);
+          if (!started) {
+            path.moveTo(x, ry(v));
+            started = true;
+          } else {
+            path.lineTo(x, ry(v));
+          }
+        }
+        canvas.drawPath(path, Paint()..color = pair.$2..strokeWidth = 1.4..style = PaintingStyle.stroke);
+      }
     }
     _label(canvas, bars.first.day.toIso8601String().substring(0, 10), Offset(left, size.height - 5));
     _label(canvas, bars.last.day.toIso8601String().substring(0, 10), Offset(left + width, size.height - 5), alignRight: true);
   }
 
   @override
-  bool shouldRepaint(covariant _PeriodKPainter old) => old.bars != bars || old.kd != kd;
+  bool shouldRepaint(covariant _PeriodKPainter old) =>
+      old.bars != bars || old.kd != kd || old.indicator != indicator || old.macd != macd;
 }
 
 void _label(Canvas canvas, String text, Offset anchor, {bool alignRight = false, Color color = fvMuted}) {
@@ -324,28 +464,36 @@ Widget _cell(String text, {bool header = false, TextAlign align = TextAlign.righ
         fontSize: header ? 11 : 12,
         fontWeight: header ? FontWeight.w700 : FontWeight.w500));
 
-Widget _table(List<String> header, List<List<Widget>> rows) => Table(
-      columnWidths: const {0: FlexColumnWidth(1.1)},
-      children: [
-        TableRow(
-          decoration: const BoxDecoration(color: Color(0xFF6F7C86)),
-          children: [
-            for (final h in header)
-              Padding(padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 4),
-                  child: _cell(h, header: true, align: TextAlign.center)),
-          ],
-        ),
-        for (var i = 0; i < rows.length; i++)
-          TableRow(
-            decoration: BoxDecoration(color: fvDatedRowColor(i)),
+Widget _table(List<String> header, List<List<Widget>> rows) => LayoutBuilder(
+      builder: (context, constraints) => SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minWidth: constraints.maxWidth),
+          child: Table(
+            defaultColumnWidth: const IntrinsicColumnWidth(),
             children: [
-              for (final c in rows[i]) Padding(padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4), child: c),
+              TableRow(
+                decoration: const BoxDecoration(color: Color(0xFF6F7C86)),
+                children: [
+                  for (final h in header)
+                    Padding(padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 6),
+                        child: _cell(h, header: true, align: TextAlign.center)),
+                ],
+              ),
+              for (var i = 0; i < rows.length; i++)
+                TableRow(
+                  decoration: BoxDecoration(color: fvDatedRowColor(i)),
+                  children: [
+                    for (final c in rows[i]) Padding(padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6), child: c),
+                  ],
+                ),
             ],
           ),
-      ],
+        ),
+      ),
     );
 
-/// 月營收：單月 / 累計月營收，柱狀＋月底股價，表格含年增率、月增率。
+/// 月營收：單月 / 累計月營收 / 年度走勢，柱狀＋月底股價，表格含年增率、月增率、累計年增率。
 class FvRevenueChart extends StatefulWidget {
   const FvRevenueChart({required this.points, required this.monthlyClose, super.key});
 
@@ -358,7 +506,7 @@ class FvRevenueChart extends StatefulWidget {
 }
 
 class _FvRevenueChartState extends State<FvRevenueChart> {
-  bool cumulative = false;
+  String mode = 'monthly'; // 'monthly' | 'cumulative' | 'annual'
 
   @override
   Widget build(BuildContext context) {
@@ -389,6 +537,22 @@ class _FvRevenueChartState extends State<FvRevenueChart> {
       }
       cum[k] = complete ? total : null;
     }
+    // 完整 12 個月年度加總
+    final byYear = <String, List<double>>{};
+    for (final k in keys) {
+      byYear.putIfAbsent(k.substring(0, 4), () => []).add(monthly[k]!);
+    }
+    final completeYears = byYear.entries
+        .where((e) => e.value.length == 12)
+        .map((e) => e.key)
+        .toList()
+      ..sort();
+    final annualTotals = <String, double>{
+      for (final y in completeYears) y: byYear[y]!.reduce((a, b) => a + b),
+    };
+
+    final cumulative = mode == 'cumulative';
+    final annual = mode == 'annual';
     double? series(String k) => cumulative ? cum[k] : monthly[k];
     String prevYear(String k) => '${int.parse(k.substring(0, 4)) - 1}${k.substring(4)}';
     String prevMonth(String k) {
@@ -397,43 +561,109 @@ class _FvRevenueChartState extends State<FvRevenueChart> {
     }
 
     double? growth(double? now, double? old) => now == null || old == null || old == 0 ? null : (now - old) / old.abs() * 100;
-    final chartKeys = keys.length > 48 ? keys.sublist(keys.length - 48) : keys;
+    final chartKeys = keys.length > 60 ? keys.sublist(keys.length - 60) : keys;
     final latestYear = keys.last.substring(0, 4);
     final lastYear = '${int.parse(latestYear) - 1}';
     final tableKeys = keys.where((k) => k.startsWith(latestYear)).toList().reversed.toList();
+    final latestVal = monthly[keys.last]!;
+    final maxAll = keys.map((k) => monthly[k]!).reduce(math.max);
+    final windowHigh = keys.length >= 6 && latestVal >= maxAll;
+
     return fvPanel(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Row(children: [
-        Expanded(child: ChoiceChip(
-            key: const Key('revenue-monthly'), label: const Center(child: Text('單月營收')),
-            selected: !cumulative, onSelected: (_) => setState(() => cumulative = false))),
-        const SizedBox(width: 8),
-        Expanded(child: ChoiceChip(
-            key: const Key('revenue-cumulative'), label: const Center(child: Text('累計月營收')),
-            selected: cumulative, onSelected: (_) => setState(() => cumulative = true))),
+      if (windowHigh) ...[
+        Container(
+          key: const Key('revenue-window-high-banner'),
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+          decoration: BoxDecoration(
+            color: fvLimitUpFill,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: fvGain.withValues(alpha: .4)),
+          ),
+          child: Text(
+            '本月營收創近 ${keys.length} 個月新高（${latestVal.toStringAsFixed(2)} 億元）',
+            style: const TextStyle(color: fvLimitUpInk, fontSize: 12, fontWeight: FontWeight.w800),
+          ),
+        ),
+        const SizedBox(height: 8),
+      ],
+      Wrap(spacing: 8, runSpacing: 6, children: [
+        ChoiceChip(
+          key: const Key('revenue-monthly'),
+          label: const Text('單月營收'),
+          selected: mode == 'monthly',
+          onSelected: (_) => setState(() => mode = 'monthly'),
+        ),
+        ChoiceChip(
+          key: const Key('revenue-cumulative'),
+          label: const Text('累計月營收'),
+          selected: mode == 'cumulative',
+          onSelected: (_) => setState(() => mode = 'cumulative'),
+        ),
+        ChoiceChip(
+          key: const Key('revenue-annual'),
+          label: const Text('年度走勢'),
+          selected: mode == 'annual',
+          onSelected: (_) => setState(() => mode = 'annual'),
+        ),
       ]),
       const SizedBox(height: 8),
-      Wrap(spacing: 14, children: [_legend(const Color(0xFF4FC3F7), '月營收（億元）'), _legend(const Color(0xFF8D4A1F), '股價（元）')]),
-      SizedBox(
-        height: 230,
-        width: double.infinity,
-        child: CustomPaint(painter: _BarLinePainter(
-          chartKeys, [for (final k in chartKeys) series(k)], [for (final k in chartKeys) widget.monthlyClose[k]],
-          const Color(0xFF4FC3F7), const Color(0xFF8D4A1F))),
-      ),
-      const SizedBox(height: 8),
-      _table(
-        ['月', '$latestYear年', '$lastYear年', '年增率(YOY)', if (!cumulative) '月增率(MOM)'],
-        [
-          for (final k in tableKeys)
+      if (annual) ...[
+        if (completeYears.length < 3)
+          fvBoundedState('年度走勢需滿 3 個完整年度（目前 ${completeYears.length} 年），已放寬保存至 5 年持續累積中')
+        else ...[
+          Wrap(spacing: 14, children: [_legend(const Color(0xFF26A69A), '年營收（億元）')]),
+          SizedBox(
+            height: 220,
+            width: double.infinity,
+            child: CustomPaint(
+              painter: _BarLinePainter(
+                [for (final y in completeYears) '$y-12'],
+                [for (final y in completeYears) annualTotals[y]],
+                const [],
+                const Color(0xFF26A69A),
+                const Color(0xFF8D4A1F),
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          _table(
+            const ['年度', '年營收(億)', '年增率(YoY)'],
             [
-              _cell('${int.parse(k.substring(5))}', align: TextAlign.center),
-              _cell(series(k)?.toStringAsFixed(2) ?? '—'),
-              _cell(series(prevYear(k))?.toStringAsFixed(2) ?? '—'),
-              _pctCell(growth(series(k), series(prevYear(k)))),
-              if (!cumulative) _pctCell(growth(monthly[k], monthly[prevMonth(k)])),
+              for (final y in completeYears.reversed)
+                [
+                  _cell(y, align: TextAlign.center),
+                  _cell(annualTotals[y]!.toStringAsFixed(2)),
+                  _pctCell(growth(annualTotals[y], annualTotals['${int.parse(y) - 1}'])),
+                ],
             ],
+          ),
         ],
-      ),
+      ] else ...[
+        Wrap(spacing: 14, children: [_legend(const Color(0xFF4FC3F7), '月營收（億元）'), _legend(const Color(0xFF8D4A1F), '股價（元）')]),
+        SizedBox(
+          height: 230,
+          width: double.infinity,
+          child: CustomPaint(painter: _BarLinePainter(
+            chartKeys, [for (final k in chartKeys) series(k)], [for (final k in chartKeys) widget.monthlyClose[k]],
+            const Color(0xFF4FC3F7), const Color(0xFF8D4A1F))),
+        ),
+        const SizedBox(height: 8),
+        _table(
+          ['月', '$latestYear年', '$lastYear年', 'YoY', if (!cumulative) 'MoM', if (!cumulative) '累計YoY'],
+          [
+            for (final k in tableKeys)
+              [
+                _cell('${int.parse(k.substring(5))}', align: TextAlign.center),
+                _cell(series(k)?.toStringAsFixed(2) ?? '—'),
+                _cell(series(prevYear(k))?.toStringAsFixed(2) ?? '—'),
+                _pctCell(growth(series(k), series(prevYear(k)))),
+                if (!cumulative) _pctCell(growth(monthly[k], monthly[prevMonth(k)])),
+                if (!cumulative) _pctCell(growth(cum[k], cum[prevYear(k)])),
+              ],
+          ],
+        ),
+      ],
       const SizedBox(height: 4),
       const Text('單位：億元。缺月不補值；累計值遇缺月顯示「—」。股價為月底收盤（未還原）。',
           style: TextStyle(color: fvMuted, fontSize: 10)),
@@ -516,8 +746,7 @@ class FvEpsChart extends StatelessWidget {
         ],
       ),
       const SizedBox(height: 4),
-      const Text('本益比 = 季底收盤 ÷ 近四季 EPS 合計；缺任一季或 EPS ≤ 0 時不計算。'
-          '同業本益比、收益比、本業佔比、ROE、ROA 目前尚無已發布資料，暫不顯示。',
+      const Text('本益比 = 季底收盤 ÷ 近四季 EPS 合計；缺任一季或 EPS ≤ 0 時不計算。',
           style: TextStyle(color: fvMuted, fontSize: 10)),
     ]));
   }
