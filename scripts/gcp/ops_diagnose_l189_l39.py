@@ -3419,6 +3419,61 @@ print("OPS_S05_CAP=" + json.dumps(cap_out, sort_keys=True, ensure_ascii=True), f
 """
 
 
+POPULATE_SDV2_ING_SCRIPT = r"""
+import json
+from ingestion_core.stock_detail_v2_sync import run_daily_sync, run_revenue_5y_backfill
+from ingestion_core.__main__ import _control_plane
+
+out = {"sync": None, "rev5y": None, "sample_conf_symbols": [], "table_counts": {}}
+try:
+    out["sync"] = run_daily_sync(include_profiles=True)
+except Exception as exc:
+    out["sync"] = {"status": "error", "err": f"{type(exc).__name__}:{str(exc)[:160]}"}
+
+try:
+    out["rev5y"] = run_revenue_5y_backfill(max_symbols=60, start_year=2021)
+except Exception as exc:
+    out["rev5y"] = {"status": "error", "err": f"{type(exc).__name__}:{str(exc)[:160]}"}
+
+try:
+    with _control_plane() as control:
+        with control.connection.cursor() as cur:
+            cur.execute("SELECT count(*) FROM control.stock_company_profiles")
+            out["table_counts"]["profiles"] = int(cur.fetchone()[0])
+            cur.execute(
+                "SELECT pub_kind, count(*) FROM control.stock_detail_publications GROUP BY pub_kind ORDER BY pub_kind"
+            )
+            out["table_counts"]["pubs"] = {str(r[0]): int(r[1]) for r in cur.fetchall()}
+            cur.execute(
+                "SELECT symbol, payload_json->'next_conference'->>'conference_date' "
+                "FROM control.stock_detail_publications "
+                "WHERE pub_kind='investor_conferences_v1' "
+                "  AND payload_json->'next_conference' IS NOT NULL "
+                "  AND jsonb_typeof(payload_json->'next_conference') = 'object' "
+                "ORDER BY symbol LIMIT 5"
+            )
+            out["sample_conf_symbols"] = [{"sym": str(r[0]), "date": r[1]} for r in cur.fetchall()]
+except Exception as exc:
+    out["counts_err"] = f"{type(exc).__name__}:{str(exc)[:140]}"
+
+print("OPS_S2_ING=" + json.dumps(out, sort_keys=True, ensure_ascii=True), flush=True)
+"""
+
+
+POPULATE_SDV2_MART_SCRIPT = r"""
+import json
+from intelligence_mart.stock_detail_pub import run_stock_detail_publications
+
+out = {}
+try:
+    out = run_stock_detail_publications()
+except Exception as exc:
+    out = {"status": "error", "err": f"{type(exc).__name__}:{str(exc)[:180]}"}
+
+print("OPS_S2_MART=" + json.dumps(out, sort_keys=True, ensure_ascii=True), flush=True)
+"""
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Stage B1/B1.5/B2/D1/D1.5/D2 ops diagnostics and controlled checks.")
     parser.add_argument(
@@ -3433,11 +3488,36 @@ def main() -> None:
             "verify-daily-fix",
             "probe-stock-detail-v2",
             "probe-stage05",
+            "populate-stock-detail-v2",
         ),
         default="full",
     )
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
+
+    if args.mode == "populate-stock-detail-v2":
+        result: dict[str, Any] = {"populate_stock_detail_v2": {}}
+        try:
+            ing = _run_ephemeral_diag(
+                job_name="janus-ingestion-core",
+                script=POPULATE_SDV2_ING_SCRIPT,
+                marker="OPS_S2_ING=",
+                timeout_seconds="300s",
+            )
+            mart = _run_ephemeral_diag(
+                job_name="janus-intelligence-mart",
+                script=POPULATE_SDV2_MART_SCRIPT,
+                marker="OPS_S2_MART=",
+                timeout_seconds="300s",
+            )
+            result["populate_stock_detail_v2"] = {"ing": ing, "mart": mart}
+        except Exception as exc:
+            result["fatal_error"] = f"{type(exc).__name__}:{str(exc)[:180]}"
+            raise
+        finally:
+            args.output.parent.mkdir(parents=True, exist_ok=True)
+            args.output.write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        return
 
     if args.mode == "probe-stage05":
         result: dict[str, Any] = {"probe_stage05": {}}
