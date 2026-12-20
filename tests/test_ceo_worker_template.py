@@ -33,9 +33,9 @@ def test_dedicated_worker_preserves_private_network_and_secret_references():
     assert env['MART_GEMINI_MODEL']['value'] == 'gemini-3.5-flash-lite'
     assert env['MART_CEO_GEMINI_VIA_OMNIAGENT']['value'] == 'true'
     assert env['MART_OMNI_GATEWAY_URL']['value'] == (
-        'https://ghcr-965b05542a35---omniagent-agent-gateway-2oo7qbkd5q-uc.a.run.app')
+        'https://omniagent-agent-gateway-2oo7qbkd5q-uc.a.run.app')
     assert all('api_key' not in e['name'].lower() for e in env.values())
-    assert 'MART_CODEX_AUTH_SECRET' not in env and 'GEMINI_API_KEY' not in env
+    assert 'MART_CODEX_AUTH_SECRET' not in env and 'GEMINI_API_KEY' not in env and 'GEMINI_KEY_BUNDLE' not in env
 
 
 def test_worker_rejects_mutable_image_and_wrong_source():
@@ -115,9 +115,21 @@ def test_worker_migrates_only_approved_gateway_0_percent_url():
     gateway = next(e for e in env if e['name']=='MART_OMNI_GATEWAY_URL')
     gateway['value']='https://gemini-p0v-b03e5f55---omniagent-agent-gateway-2oo7qbkd5q-uc.a.run.app'
     assert update_payload(old, desired)['etag']=='old'
+    gateway['value']='https://ghcr-965b05542a35---omniagent-agent-gateway-2oo7qbkd5q-uc.a.run.app'
+    assert update_payload(old, desired)['etag']=='old'
     gateway['value']='https://unapproved-0percent---omniagent-agent-gateway-2oo7qbkd5q-uc.a.run.app'
     with pytest.raises(AssertionError,match='drift'):
         update_payload(old,desired)
+
+
+def test_worker_excludes_gemini_key_bundle_from_mart_source():
+    old = source()
+    old['template']['template']['containers'][0]['env'].append(
+        {'name': 'GEMINI_KEY_BUNDLE', 'valueSource': {'secretKeyRef': {'secret': 'gemini-key-bundle', 'version': 'latest'}}}
+    )
+    result = worker.template(old, 'ghcr.io/tommylin15/janus-intelligence-mart@sha256:'+'1'*64, 'a'*40)
+    env_names = {e['name'] for e in result['template']['template']['containers'][0]['env']}
+    assert 'GEMINI_KEY_BUNDLE' not in env_names
 
 
 def test_worker_fence_checks_later_execution_pages(monkeypatch):

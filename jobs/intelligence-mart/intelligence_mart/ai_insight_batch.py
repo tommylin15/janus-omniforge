@@ -79,6 +79,7 @@ def _build_facts_and_events(
     ohlcv_rows: Sequence[dict[str, Any]],
     valuation_rows: Sequence[dict[str, Any]],
     event_rows: Sequence[dict[str, Any]],
+    institutional_rows: Sequence[dict[str, Any]] = (),
 ) -> tuple[date, list[DeterministicFact], list[RecentEvent], list[dict[str, Any]], str]:
     facts: list[DeterministicFact] = []
     price_as_of = as_of_date
@@ -170,6 +171,39 @@ def _build_facts_and_events(
                     deep_link="janus://stock/valuation",
                 )
             )
+
+    seen_inst: set[str] = set()
+    for inst in institutional_rows:
+        inv_type = str(inst.get("investor_type") or "").strip().lower()
+        if inv_type not in {"foreign", "investment_trust"} or inv_type in seen_inst:
+            continue
+        net_shares = _safe_float(inst.get("net_shares"))
+        if net_shares is None:
+            continue
+        seen_inst.add(inv_type)
+        inst_date = price_as_of
+        inst_date_raw = str(inst.get("trade_date") or inst.get("as_of_date") or "")[:10]
+        if inst_date_raw:
+            try:
+                inst_date = date.fromisoformat(inst_date_raw)
+            except ValueError:
+                pass
+        net_lots = net_shares / 1000.0
+        inv_label = "外資買賣超" if inv_type == "foreign" else "投信買賣超"
+        facts.append(
+            DeterministicFact(
+                evidence_id=f"fact:inst:{symbol}:{inv_type}:{inst_date.isoformat()}",
+                category="institutional",
+                metric=f"{inv_type}_net_lots",
+                label=inv_label,
+                value=round(net_lots, 1),
+                display_value=f"{net_lots:+,.1f} 張",
+                currency="N/A",
+                source_name="TWSE/TPEx",
+                as_of=inst_date,
+                deep_link="janus://stock/chips",
+            )
+        )
 
     recent_events: list[RecentEvent] = []
     review_events: list[dict[str, Any]] = []
@@ -312,6 +346,7 @@ def run_ai_insight_v2_batch(
     max_tokens = max(1000, int(os.getenv("MAX_DAILY_TOKENS", "500000")))
     explicit_raw = os.getenv("INSIGHT_V2_SYMBOLS", "").strip()
     explicit_symbols = [s.strip().upper() for s in explicit_raw.split(",") if s.strip()]
+    force_refresh = os.getenv("INSIGHT_V2_FORCE_REFRESH", "false").strip().lower() in {"1", "true", "yes", "on"}
 
     budget = DailyLLMBudget(max_calls=max_calls, max_tokens=max_tokens)
     caller = llm_caller
@@ -338,6 +373,7 @@ def run_ai_insight_v2_batch(
             ohlcv_rows = _load_recent_rows(conn, symbol, "ohlcv", 2)
             val_rows = _load_recent_rows(conn, symbol, "valuation", 1)
             event_rows = _load_recent_rows(conn, symbol, "events", 10)
+            inst_rows = _load_recent_rows(conn, symbol, "institutional", 6)
 
             price_as_of, facts, recent_events, review_events, source_status = _build_facts_and_events(
                 symbol=symbol,
@@ -345,6 +381,7 @@ def run_ai_insight_v2_batch(
                 ohlcv_rows=ohlcv_rows,
                 valuation_rows=val_rows,
                 event_rows=event_rows,
+                institutional_rows=inst_rows,
             )
             review = evaluate_deterministic_review(
                 security_type=security_type,
@@ -383,7 +420,7 @@ def run_ai_insight_v2_batch(
             err_before = len(budget.last_errors)
             insight = synthesize_stock_insight(
                 input_data,
-                cached_insight=cached,
+                cached_insight=None if force_refresh else cached,
                 llm_caller=caller,
                 budget=budget,
                 source_status=source_status,
@@ -418,6 +455,7 @@ def run_ai_insight_v2_batch(
             "thinking_level": get_llm_thinking_level(),
             "key_source": getattr(caller, "key_source", "injected" if llm_caller is not None else "none"),
             "ai_synthesis_enabled": is_ai_synthesis_enabled(),
+            "force_refresh": force_refresh,
             "gemini_configured": gemini_configured,
             "symbols_processed": len(targets),
             "ai_synthesis_count": ai_count,

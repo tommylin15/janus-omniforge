@@ -4,18 +4,74 @@ import 'final_visual_common.dart';
 import 'main.dart' as legacy;
 
 class FinalChangeCard extends StatelessWidget {
-  const FinalChangeCard(this.data, {super.key});
+  const FinalChangeCard(
+    this.data, {
+    this.onRefreshInsight,
+    this.refreshingInsight = false,
+    this.refreshError,
+    super.key,
+  });
   final Map<String, dynamic> data;
+  final VoidCallback? onRefreshInsight;
+  final bool refreshingInsight;
+  final String? refreshError;
+
+  Widget _refreshRow({required String label}) {
+    if (onRefreshInsight == null && (refreshError == null || refreshError!.isEmpty)) {
+      return const SizedBox.shrink();
+    }
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (onRefreshInsight != null)
+            OutlinedButton.icon(
+              key: const Key('insight-v2-refresh-button'),
+              onPressed: refreshingInsight ? null : onRefreshInsight,
+              icon: refreshingInsight
+                  ? const SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.auto_awesome, size: 16),
+              label: Text(refreshingInsight ? 'AI 產出中…' : label),
+            ),
+          if (refreshError != null && refreshError!.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                refreshError!,
+                style: const TextStyle(color: Colors.orange, fontSize: 12),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final v2 = fvMap(data['insight_v2']);
     if (v2['schema_version'] == 'insight.v2') {
-      return _InsightV2Card(v2: v2, parentData: data);
+      return _InsightV2Card(
+        v2: v2,
+        parentData: data,
+        refreshRow: _refreshRow(label: '更新 AI 洞察'),
+      );
     }
     final rows = fvRows(data['observations']).map(fvMap).toList();
     if (rows.isEmpty) {
-      return fvPanel(child: const Text('目前缺少可核對事實，等待資料更新。'));
+      return fvPanel(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('目前缺少可核對事實，等待資料更新。'),
+            _refreshRow(label: '立即產出 AI 洞察'),
+          ],
+        ),
+      );
     }
     final usable = rows.where((r) => r['status'] == 'available').toList();
     const kindOrder = ['operation', 'valuation', 'price', 'event'];
@@ -114,15 +170,21 @@ class FinalChangeCard extends StatelessWidget {
                       return '${fvText(ref['source_id'])} · 可得時間 ${fvText(row['source_available_at'])}\n${fvText(ref['location'])}';
                     }).join('\n')}')),
             ]),
+      _refreshRow(label: '立即產出 AI 洞察'),
     ]));
   }
 }
 
 class _InsightV2Card extends StatelessWidget {
-  const _InsightV2Card({required this.v2, required this.parentData});
+  const _InsightV2Card({
+    required this.v2,
+    required this.parentData,
+    required this.refreshRow,
+  });
 
   final Map<String, dynamic> v2;
   final Map<String, dynamic> parentData;
+  final Widget refreshRow;
 
   (String, Color, Color) _reviewBadge(String status) => switch (status) {
         'REVIEW' => ('REVIEW · 建議優先人工覆核', const Color(0xFFB3261E), const Color(0xFFFFECEA)),
@@ -269,6 +331,7 @@ class _InsightV2Card extends StatelessWidget {
               ],
             ),
           ],
+          refreshRow,
         ],
       ),
     );

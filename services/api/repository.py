@@ -2536,6 +2536,13 @@ class PostgresWorkspaceRepository:
         clean_symbols = sorted({str(s).strip().upper() for s in symbols if str(s).strip()})
         if not clean_symbols:
             return {}
+        candidates: list[str] = []
+        for sym in clean_symbols:
+            if "." in sym:
+                candidates.append(sym)
+            else:
+                candidates.extend((sym, f"{sym}.TW", f"{sym}.TWO"))
+        candidates = sorted(set(candidates))
         mapped_session = "pre_market" if session == "premarket" else "post_market"
         with self._connection() as connection:
             rel = connection.execute(
@@ -2549,17 +2556,28 @@ class PostgresWorkspaceRepository:
                     WHERE canonical_symbol = ANY(%s)
                       AND session IN (%s, 'holiday')
                     ORDER BY canonical_symbol, as_of_date DESC, updated_at DESC""",
-                (clean_symbols, mapped_session),
+                (candidates, mapped_session),
             ).fetchall()
-        return {
-            str(row["canonical_symbol"]): (
-                json.loads(row["payload_json"])
-                if isinstance(row["payload_json"], str)
-                else dict(row["payload_json"])
+        result: dict[str, dict[str, Any]] = {}
+        exact_bare: set[str] = set()
+        for row in rows:
+            raw_payload = row.get("payload_json")
+            if raw_payload is None:
+                continue
+            payload = (
+                json.loads(raw_payload)
+                if isinstance(raw_payload, str)
+                else dict(raw_payload)
             )
-            for row in rows
-            if row.get("payload_json") is not None
-        }
+            canonical = str(row["canonical_symbol"]).strip().upper()
+            result[canonical] = payload
+            bare = canonical.split(".", 1)[0]
+            if canonical == bare:
+                result[bare] = payload
+                exact_bare.add(bare)
+            elif bare not in exact_bare and bare not in result:
+                result[bare] = payload
+        return result
 
 
 def repository_from_env() -> PostgresWorkspaceRepository:

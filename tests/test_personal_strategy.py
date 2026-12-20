@@ -537,3 +537,117 @@ def test_personal_strategy_access_boundary():
     state["allowed"] = True
     assert client.get(root + "/access").json() == {"allowed": True}
     assert client.get(root + "/templates").status_code == 200
+
+
+def test_personal_research_trigger_omits_container_name(monkeypatch):
+    from services.api.personal_strategy import PersonalResearchTrigger
+    from services.api.private_recalc_queue import CloudRunPrivateRecalcTrigger
+
+    captured = {}
+    class FakeResp:
+        status_code = 200
+    class FakeTrigger:
+        project = "p"
+        region = "r"
+        job = "janus-private-pipeline"
+        def _request(self, url, **kwargs):
+            captured["url"] = url
+            captured["json"] = kwargs["json"]
+            return FakeResp()
+
+    monkeypatch.setattr(CloudRunPrivateRecalcTrigger, "from_env", classmethod(lambda cls: FakeTrigger()))
+    req_id = uuid4()
+    PersonalResearchTrigger().start(req_id)
+    ov = captured["json"]["overrides"]["containerOverrides"][0]
+    assert "name" not in ov
+    assert {"name": "PERSONAL_RESEARCH_REQUEST_ID", "value": str(req_id)} in ov["env"]
+
+
+def test_summarize_specialist_product_and_gateway_report_fenced_json():
+    from services.api.personal_strategy import _summarize_specialist_product
+    from services.api.personal_research_worker import _extract_json_object, _compact_report_context
+
+    huge_row = {
+        "symbol": "2330",
+        "analysis_as_of": "2026-12-18",
+        "payload_json": {
+            "specialists": [
+                {"role": "quant", "status": "ready", "metrics": {"return_20d_percent": 5.2}, "plain_language": "x" * 5000}
+            ],
+            "change_analysis": {
+                "postmarket": {"price_date": "2026-12-18", "observations": [{"headline": "量增價揚" * 500}]}
+            },
+            "analyst_inputs": {"blob": "y" * 200000},
+        },
+    }
+    compact = _summarize_specialist_product(huge_row)
+    assert len(encoded(compact).encode("utf-8")) < 1000
+    assert compact["symbol"] == "2330" and compact["price_date"] == "2026-12-18"
+
+    fenced = '```json\n{"sections":[{"body":"a"},{"body":"b"},{"body":"c"},{"body":"d"},{"body":"e"},{"body":"f"}],"support":["s"],"opposition":["o"],"invalidation":["i"],"consistency":"ok","missing":[],"covered_symbols":["2330"],"delta":[]}\n```'
+    parsed = ReportOutput.model_validate_json(_extract_json_object(fenced))
+    assert len(parsed.sections) == 6
+
+    ctx = _compact_report_context(
+        {"products": [compact] * 27, "strategy": {"rules": {"custom_text": "z" * 10000}}, "insight_v2": {"2330": {"as_of": "2026-12-18", "review_status": "OK", "summary_30s": {"key_delta": "d"}}}},
+        {"facts": [], "sources": [], "missing": []},
+        DAILY,
+        ["2330"],
+    )
+    assert len(encoded(ctx).encode("utf-8")) <= 24000
+
+
+def test_worker_skips_search_when_client_supports_search_false():
+    symbols = ["2330"]
+    calls = []
+
+    class NoSearchClient:
+        supports_search = False
+        def bind_context(self, owner, request_id): pass
+        def select(self, pinned=None): return "gemini-3.5-flash-lite"
+        def generate(self, prompt, *, search=False, schema=None):
+            assert search is False
+            calls.append(prompt)
+            return '```json\n' + json.dumps({
+                "sections": [{"body": f"Ch {i}"} for i in range(6)],
+                "support": ["s"], "opposition": ["o"], "invalidation": ["i"],
+                "consistency": "ok", "missing": [], "covered_symbols": ["2330.TW"],
+                "delta": []
+            }) + '\n```', {}
+
+    finished = {}
+    class WorkerRepo(MockRepo):
+        def _connection(self):
+            class Ctx:
+                def __enter__(self):
+                    cur = MockCursor()
+                    cur.execute = lambda sql, params=None: cur
+                    cur.fetchone = lambda: {
+                        "request_id": uuid4(), "user_id": uuid4(), "kind": "postmarket",
+                        "period_start": datetime.now(TAIPEI).date(), "checkpoint": {},
+                        "input_json": {
+                            "payload": {"report_type": "postmarket"},
+                            "snapshot": {
+                                "holdings": [{"symbol": "2330", "shares": 1000}],
+                                "watchlist": [],
+                                "cash": {"cash_status": "available"},
+                                "strategy": {"version_id": str(uuid4()), "rules": {"template_id": "stock", "b_capacity": 8}},
+                                "products": [{"symbol": "2330"}],
+                                "insight_v2": {"2330": {"as_of": "2026-12-18"}},
+                                "last_quotes": [],
+                                "captured_at": datetime.now(TAIPEI).isoformat(),
+                                "version": "v1",
+                            },
+                        },
+                    }
+                    return cur
+                def __exit__(self, *args): pass
+            return Ctx()
+
+    worker = Worker(WorkerRepo(), client_factory=NoSearchClient)
+    worker.finish_report = lambda req, tok, out, ext, model: finished.update(covered=out.covered_symbols, missing=ext["missing"])
+    res = worker.run(uuid4())
+    assert res == {"status": "published"}
+    assert len(calls) == 1
+    assert finished["covered"] == ["2330"]
+    assert finished["missing"] == []

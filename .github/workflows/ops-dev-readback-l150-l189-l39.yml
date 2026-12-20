@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: diagnose-l189-l39, probe-tpex-etf, jobs-baseline, controlled-etf-sync, probe-daily-failure, probe-daily-details, verify-daily-fix, probe-stock-detail-v2, probe-stage05, populate-stock-detail-v2, probe-ai-reports, or full-readback
+        description: diagnose-l189-l39, probe-tpex-etf, jobs-baseline, controlled-etf-sync, probe-daily-failure, probe-daily-details, verify-daily-fix, probe-stock-detail-v2, probe-stage05, populate-stock-detail-v2, probe-ai-reports, activate-and-verify-ai-reports, or full-readback
         required: false
         default: 'diagnose-l189-l39'
         type: string
@@ -21,7 +21,7 @@ jobs:
   readback:
     runs-on: ubuntu-latest
     environment: dev
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: google-github-actions/auth@v2
@@ -782,6 +782,38 @@ jobs:
           emit_chunks("ai-gcp", body.get("gcp", {"missing": True}))
           emit_chunks("ai-priv", body.get("priv", {"missing": True}))
           emit_chunks("ai-mart", body.get("mart", {"missing": True}))
+          PY
+
+      - name: Install skopeo for CEO worker deployment
+        if: inputs.mode == 'activate-and-verify-ai-reports'
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends skopeo
+
+      - name: Activate IAM, deploy CEO Job, and verify all 3 AI features live
+        if: inputs.mode == 'activate-and-verify-ai-reports'
+        run: |
+          python3 scripts/gcp/ops_diagnose_l189_l39.py --mode activate-and-verify-ai-reports --output /tmp/activate-ai-reports.json
+
+      - name: Emit activate-and-verify AI reports notices
+        if: always() && inputs.mode == 'activate-and-verify-ai-reports'
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          def emit_chunks(prefix, obj):
+              text = json.dumps(obj, ensure_ascii=True, separators=(",", ":"))
+              size = 2800
+              parts = [text[i:i+size] for i in range(0, max(1, len(text)), size)]
+              for idx, part in enumerate(parts[:10], 1):
+                  print(f"::notice title={prefix}-{idx}of{len(parts)}::{part}")
+
+          p = Path("/tmp/activate-ai-reports.json")
+          data = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {"missing": True}
+          body = data.get("activate_and_verify_ai_reports") if isinstance(data.get("activate_and_verify_ai_reports"), dict) else data
+          emit_chunks("ai-act-gcp", body.get("gcp", {"missing": True}))
+          emit_chunks("ai-act-f1", body.get("f1", {"missing": True}))
+          emit_chunks("ai-act-f2", body.get("f2", {"missing": True}))
+          emit_chunks("ai-act-f3", body.get("f3", {"missing": True}))
           PY
 
       - name: Upload ops readback artifact

@@ -94,7 +94,7 @@ class _PersonalStrategyPageState extends State<PersonalStrategyPage> with Widget
       if (widget.active && foreground && _list(summary['requests']).any((v) => ['QUEUED', 'RUNNING'].contains(v['status']))) {
         timer = Timer(const Duration(seconds: 8), load);
       }
-    } catch (e) { if (mounted && ticket == generation) setState(() { error = '$e'; loading = false; }); }
+    } catch (e) { if (mounted && ticket == generation) setState(() { error = '$e'.replaceFirst('Exception: ', ''); loading = false; }); }
   }
   Future<void> run() async {
     bool? sync;
@@ -108,7 +108,7 @@ class _PersonalStrategyPageState extends State<PersonalStrategyPage> with Widget
     }
     setState(() { busy = true; error = null; });
     try { await widget.api.post('$_root/reports', {'report_type': type, 'sync_watchlist': sync}); await load(); }
-    catch (e) { await load(); if (mounted) setState(() => error = '$e'); }
+    catch (e) { await load(); if (mounted) setState(() => error = '$e'.replaceFirst('Exception: ', '')); }
     finally { if (mounted) setState(() => busy = false); }
   }
   @override
@@ -168,7 +168,7 @@ class _PersonalStrategyPageState extends State<PersonalStrategyPage> with Widget
         onChanged: busy ? null : (value) async {
           setState(() => busy = true);
           try { await widget.api.put('$_root/pause', {'paused': value}); await load(); }
-          catch (e) { if (mounted) setState(() => error = '$e'); }
+          catch (e) { if (mounted) setState(() => error = '$e'.replaceFirst('Exception: ', '')); }
           finally { if (mounted) setState(() => busy = false); }
         }),
       Wrap(spacing: 8, children: _types.entries.map((e) => ChoiceChip(label: Text(e.value), selected: type == e.key,
@@ -183,7 +183,7 @@ class _PersonalStrategyPageState extends State<PersonalStrategyPage> with Widget
           trailing: ['FAILED', 'QUEUED', 'RUNNING'].contains(item['status']) ? TextButton(onPressed: busy ? null : () async {
             setState(() => busy = true);
             try { await widget.api.post('$_root/requests/${item['request_id']}/retry', {}); await load(); }
-            catch (e) { if (mounted) setState(() => error = '$e'); }
+            catch (e) { if (mounted) setState(() => error = '$e'.replaceFirst('Exception: ', '')); }
             finally { if (mounted) setState(() => busy = false); }
           }, child: const Text('重試原請求')) : null)),
       for (final item in reports) Card(child: Padding(padding: const EdgeInsets.all(16), child: Column(

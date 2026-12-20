@@ -304,3 +304,104 @@ def test_migration_083_files_and_allowlists_registered() -> None:
     assert "083_ai_insight_v2_target_symbols_owner" in sql_down
     assert "083_ai_insight_v2_target_symbols_owner" in bootstrap
     assert "083_ai_insight_v2_target_symbols_owner" in workflow
+
+
+def test_ai_insight_v2_force_refresh_and_market_cycle_hook(monkeypatch: pytest.MonkeyPatch) -> None:
+    from intelligence_mart import ai_insight_batch, market_cycle
+
+    monkeypatch.setenv("INSIGHT_V2_AS_OF_DATE", "2026-11-28")
+    monkeypatch.setenv("INSIGHT_V2_FORCE_REFRESH", "true")
+    monkeypatch.delenv("INSIGHT_V2_SYMBOLS", raising=False)
+    monkeypatch.setenv("AI_SYNTHESIS_ENABLED", "true")
+
+    conn = _FakeConnection()
+    r1 = run_ai_insight_v2_batch(connection=conn)
+    assert r1["force_refresh"] is True
+    existing = json.loads(str(conn.upserted[0][-1]))
+
+    # Even with identical facts_events_hash, force_refresh must call LLM again.
+    called = {"count": 0}
+    def fake_caller(_sys: str, _usr: str, _model: str) -> GeminiCallResult:
+        called["count"] += 1
+        return GeminiCallResult(
+            text=json.dumps({
+                "summary_30s": {
+                    "current_state": "台積電收盤 1,050.00 元。",
+                    "key_delta": "最新收盤維持 1,050.00 元。",
+                    "top_watch": "持續觀察量價與公告。",
+                },
+                "primary_insights": [{
+                    "previous_id": None,
+                    "statement_type": "ai_synthesis",
+                    "category": "price",
+                    "state": "ongoing",
+                    "rank_reason": "price_volume_anomaly",
+                    "headline": "收盤價維持 1,050.00 元",
+                    "meaning": None,
+                    "next_check": "觀察下個交易日收盤價量。",
+                    "invalidation_condition": "若後續收盤跌破 1,050.00 元則重新檢視。",
+                    "evidence_ids": ["fact:price:2330:close:2026-11-28"],
+                }],
+            }, ensure_ascii=False),
+            prompt_tokens=100,
+            candidates_tokens=50,
+            total_tokens=150,
+        )
+
+    existing["generation_meta"]["mode"] = "ai_synthesis"
+    conn2 = _FakeConnection(existing_snapshot=existing)
+    r2 = run_ai_insight_v2_batch(connection=conn2, llm_caller=fake_caller)
+    assert called["count"] == 1
+    assert r2["ai_synthesis_count"] == 1
+    assert r2["cache_hit_count"] == 0
+
+    # Non-blocking market_cycle hook records tokens honestly and survives exceptions.
+    monkeypatch.setenv("SCREENING_DATE", "2026-11-28")
+    monkeypatch.setenv("MART_STOCK_DETAIL_PUB_ENABLED", "false")
+    monkeypatch.setenv("MART_AI_INSIGHT_V2_ENABLED", "true")
+    monkeypatch.delenv("INSIGHT_V2_AS_OF_DATE", raising=False)
+    monkeypatch.setattr("intelligence_mart.market_screening.run_daily", lambda: {"screening_count": 1})
+    monkeypatch.setattr("intelligence_mart.runtime.run_queued_analysis", lambda: {"claimed": False, "status": "idle"})
+    monkeypatch.setattr(ai_insight_batch, "run_ai_insight_v2_batch", lambda: {"status": "succeeded", "total_tokens": 150})
+    mc_ok = market_cycle.run()
+    assert mc_ok["status"] == "succeeded"
+    assert mc_ok["llm_api_tokens"] == 150
+
+    def boom():
+        raise RuntimeError("transient")
+    monkeypatch.setattr(ai_insight_batch, "run_ai_insight_v2_batch", boom)
+    mc_fail = market_cycle.run()
+    assert mc_fail["status"] == "succeeded"
+    assert mc_fail["ai_insight_v2"]["status"] == "unavailable"
+    assert mc_fail["llm_api_tokens"] == 0
+
+
+def test_list_latest_insight_v2_matches_bare_and_canonical_symbols() -> None:
+    from services.api.repository import PostgresWorkspaceRepository
+
+    class FakeRepo(PostgresWorkspaceRepository):
+        def __init__(self):
+            pass
+
+        def _connection(self):
+            class Ctx:
+                def __enter__(self_inner):
+                    class Conn:
+                        def execute(self_c, sql, params=()):
+                            if "to_regclass" in sql:
+                                return _FakeCursor([{"rel": "control.stock_insight_v2_snapshots"}])
+                            self_c.last_params = params
+                            assert "2330.TW" in params[0] and "2330.TWO" in params[0]
+                            return _FakeCursor([
+                                {"canonical_symbol": "2330.TW", "payload_json": {"schema_version": "insight.v2", "canonical_symbol": "2330.TW"}},
+                                {"canonical_symbol": "6488.TWO", "payload_json": {"schema_version": "insight.v2", "canonical_symbol": "6488.TWO"}},
+                            ])
+                    return Conn()
+                def __exit__(self_inner, *_args):
+                    pass
+            return Ctx()
+
+    res = FakeRepo().list_latest_insight_v2(["2330", "6488"], "postmarket")
+    assert res["2330"]["canonical_symbol"] == "2330.TW"
+    assert res["2330.TW"]["canonical_symbol"] == "2330.TW"
+    assert res["6488"]["canonical_symbol"] == "6488.TWO"

@@ -163,3 +163,27 @@ def test_approved_risk_forecast_keeps_original_baseline_immutable_and_validated(
                    {'core_snapshot_id': 'future'}):
         with pytest.raises(ValueError):
             approved_first_release_risk_projection(candidate, dict(prediction, **change))
+
+
+def test_compact_ceo_fact_pack_bounds_272kb_baseline_under_28kb():
+    from intelligence_mart.product_runtime import _compact_ceo_fact_pack
+    from intelligence_mart.provider_routing import _prompt
+
+    product = baseline_projection(*product_inputs())
+    bloated = deepcopy(product)
+    bloated['change_analysis'] = {'postmarket': {'observations': [{'headline': 'x' * 50000}] * 3}}
+    bloated['analyst_inputs'] = {'big': 'y' * 120000}
+    bloated['stock_report'] = {'big': 'z' * 40000}
+    compact = _compact_ceo_fact_pack(bloated)
+    inputs = {
+        'fact_pack': compact,
+        'validated_role_artifact_hashes': [a['output_hash'] for a in bloated['specialists']],
+        'canonical_numbers_are_read_only': True,
+        'previous_analysis': None,
+        'numeric_facts': {},
+        'numeric_claim_policy': 'no digits',
+    }
+    prompt = _prompt('ceo', inputs)
+    assert len(prompt.encode('utf-8')) < 28000
+    assert len(compact['specialists']) == 5
+    assert [s['output_hash'] for s in compact['specialists']] == [a['output_hash'] for a in bloated['specialists']]

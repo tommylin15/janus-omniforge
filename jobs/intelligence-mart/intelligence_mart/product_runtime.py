@@ -187,20 +187,71 @@ def persist_products(connection, manifest, store, bucket):
                 raise ValueError("immutable product projection conflict")
 
 
+def _compact_ceo_fact_pack(baseline, *, max_evidence=10, max_plain=260, max_missing=12):
+    market = baseline.get("market_context")
+    compact_market = None
+    if isinstance(market, dict):
+        compact_market = {
+            k: market[k] for k in ("analysis_as_of", "cohort_size", "candidate_rank", "cross_sectional_rank", "metrics")
+            if k in market and market[k] is not None
+        }
+    compact_specialists = []
+    for item in baseline.get("specialists") or []:
+        compact_specialists.append({
+            "role": item.get("role"),
+            "status": item.get("status"),
+            "baseline_status": item.get("baseline_status"),
+            "output_hash": item.get("output_hash"),
+            "analysis_as_of": item.get("analysis_as_of"),
+            "metrics": item.get("metrics") or {},
+            "missing_data": list(item.get("missing_data") or [])[:max_missing],
+            "evidence_ids": list(item.get("evidence_ids") or [])[:max_evidence],
+            "plain_language": str(item.get("plain_language") or "")[:max_plain],
+        })
+    return {
+        "schema_version": baseline.get("schema_version"),
+        "symbol": baseline.get("symbol"),
+        "analysis_as_of": baseline.get("analysis_as_of"),
+        "core_snapshot_id": baseline.get("core_snapshot_id"),
+        "content_hash": baseline.get("content_hash"),
+        "market_context": compact_market,
+        "specialists": compact_specialists,
+    }
+
+
+def _compact_previous_report(previous_report):
+    if not isinstance(previous_report, dict):
+        return None
+    out = previous_report.get("output") if isinstance(previous_report.get("output"), dict) else {}
+    return {
+        "analysis_as_of": previous_report.get("analysis_as_of"),
+        "stance": out.get("stance"),
+        "thesis": out.get("thesis"),
+        "missing_information": list(out.get("missing_information") or [])[:6],
+    }
+
+
 def execute_ceo(request, router, *, should_stop=None):
     """No fitting, scraping, canonical write or model promotion in this path."""
+    from .provider_routing import _prompt
     baseline = request["baseline_json"]
     if (baseline["content_hash"] != request["baseline_hash"] or
             content_hash({k: v for k, v in baseline.items() if k != "content_hash"}) != request["baseline_hash"]):
         raise ValueError("CEO immutable input mismatch")
-    inputs = {"fact_pack": baseline, "validated_specialists": baseline["specialists"],
+    inputs = {
+        "fact_pack": _compact_ceo_fact_pack(baseline),
         "validated_role_artifact_hashes": [a["output_hash"] for a in baseline["specialists"]],
-        "canonical_numbers_are_read_only": True}
-    inputs['previous_analysis'] = request.get('previous_report')
-    inputs['numeric_facts'] = numeric_facts(baseline)
-    inputs['numeric_claim_policy'] = ('Prefer narrative prose without numbers. Any number in claim text or missing_information '
-        'must appear as an exact numeric_facts key=value binding. Do not repeat numeric dates, horizons or stock codes '
-        'outside a binding. The canonical UI already displays formatted numbers.')
+        "canonical_numbers_are_read_only": True,
+        "previous_analysis": _compact_previous_report(request.get("previous_report")),
+        "numeric_facts": numeric_facts(baseline),
+        "numeric_claim_policy": (
+            "Prefer narrative prose without ANY digits 0-9. Any number in claim text or missing_information "
+            "must appear as an exact numeric_facts key=value binding. Do not write dates, stock codes, day counts, "
+            "or numbered bullets outside a binding. The canonical UI already displays formatted numbers."
+        ),
+    }
+    if len(_prompt("ceo", inputs).encode("utf-8")) > 28_000:
+        inputs["fact_pack"] = _compact_ceo_fact_pack(baseline, max_evidence=4, max_plain=120, max_missing=8)
     result = router.invoke("ceo", inputs, **({"should_stop": should_stop} if should_stop else {}))
     # Never publish raw provider payload, stderr, credentials or arbitrary metadata.
     keys = {"provider", "transport", "model", "attempt", "duration_ms", "status", "reason", "usage",

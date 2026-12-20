@@ -191,3 +191,106 @@ def test_seq07_owner_report_history_auth_limit_and_no_dispatch():
     assert response.json()['items'] == []
     assert service.calls == [('stock_report_history', OWNER_B, '2330', 5)]
     assert all(call[0] != 'enqueue' for call in service.calls)
+
+
+def test_insight_v2_refresh_route_cooldown_and_unnamed_container(monkeypatch):
+    from services.api.analysis import AnalysisService, InsightV2JobTrigger
+    from fastapi import HTTPException
+
+    api, service = client()
+    service.refresh_insight_v2 = lambda owner, sym: {'status': 'QUEUED', 'symbol': sym, 'operation': 'op-1'}
+    assert api.post('/api/v1/me/analysis/2330/insight-v2/refresh').status_code == 401
+    r = api.post('/api/v1/me/analysis/2330/insight-v2/refresh', headers=auth())
+    assert r.status_code == 202 and r.json()['symbol'] == '2330'
+
+    calls = []
+    class FakeTrigger:
+        def start(self, sym):
+            calls.append(sym)
+            return {'operation': 'operations/1'}
+    svc = AnalysisService(object(), insight_trigger=FakeTrigger())
+    assert svc.refresh_insight_v2(OWNER_A, '2330')['status'] == 'QUEUED'
+    with pytest.raises(HTTPException) as exc:
+        svc.refresh_insight_v2(OWNER_A, '2330')
+    assert exc.value.status_code == 429
+    assert calls == ['2330']
+
+    captured = {}
+    class FakeResp:
+        status_code = 200
+        def json(self): return {'name': 'operations/abc'}
+    class FakeSession:
+        def __init__(self, creds): pass
+        def post(self, url, json=None, timeout=None):
+            captured['url'] = url
+            captured['json'] = json
+            return FakeResp()
+    import sys
+    import types
+    fake_auth = types.ModuleType('google.auth')
+    fake_auth.default = lambda scopes=None: (object(), 'test-proj')
+    fake_req = types.ModuleType('google.auth.transport.requests')
+    fake_req.AuthorizedSession = FakeSession
+    fake_transport = types.ModuleType('google.auth.transport')
+    fake_transport.requests = fake_req
+    fake_google = types.ModuleType('google')
+    fake_google.auth = fake_auth
+    monkeypatch.setenv('GCP_PROJECT_ID', 'test-proj')
+    monkeypatch.setenv('GCP_REGION', 'us-central1')
+    monkeypatch.setitem(sys.modules, 'google', fake_google)
+    monkeypatch.setitem(sys.modules, 'google.auth', fake_auth)
+    monkeypatch.setitem(sys.modules, 'google.auth.transport', fake_transport)
+    monkeypatch.setitem(sys.modules, 'google.auth.transport.requests', fake_req)
+    res = InsightV2JobTrigger().start('2330')
+    assert res == {'operation': 'operations/abc'}
+    ov = captured['json']['overrides']['containerOverrides'][0]
+    assert 'name' not in ov
+    assert {'name': 'INSIGHT_V2_FORCE_REFRESH', 'value': 'true'} in ov['env']
+
+
+def test_ceo_enqueue_allows_partial_blocked_but_rejects_all_blocked():
+    from contextlib import contextmanager
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    from fastapi import HTTPException
+    from services.api.analysis import AnalysisService
+
+    today = datetime.now(ZoneInfo('Asia/Taipei')).date().isoformat()
+
+    class FakeConn:
+        def execute(self, sql, params=()):
+            self._sql = sql
+            return self
+        def fetchone(self):
+            if 'idempotency_key' in self._sql:
+                return None
+            if 'ceo_capability_revisions' in self._sql:
+                return {'enabled': True, 'daily_quota': 5, 'cooldown_seconds': 60}
+            if 'ceo_profile_revisions' in self._sql:
+                return {'version': 2, 'approved': True, 'route_json': {'providers': ['codex_cli', 'openrouter', 'gemini']}}
+            if 'FILTER(WHERE status IN' in self._sql:
+                return {'active': 0, 'today': 0, 'cooling': False}
+            return None
+
+    class FakeRepo:
+        @contextmanager
+        def _connection(self):
+            yield FakeConn()
+
+    svc = AnalysisService(FakeRepo(), trigger=None)
+    # All blocked -> 409
+    svc.baseline = lambda sym: {
+        'symbol': sym, 'analysis_as_of': today, 'freshness': 'current', 'content_hash': 'sha256:' + 'a' * 64,
+        'specialists': [{'role': 'quant', 'status': 'blocked'}, {'role': 'risk', 'status': 'blocked'}],
+    }
+    with pytest.raises(HTTPException) as exc:
+        svc.enqueue(OWNER_A, '2330', 'default', 'k1')
+    assert exc.value.status_code == 409 and '全部受阻' in exc.value.detail
+
+    # Partial blocked -> allowed to enqueue
+    svc.baseline = lambda sym: {
+        'symbol': sym, 'analysis_as_of': today, 'freshness': 'current', 'content_hash': 'sha256:' + 'a' * 64,
+        'specialists': [{'role': 'quant', 'status': 'blocked'}, {'role': 'risk', 'status': 'ready'}],
+    }
+    res = svc.enqueue(OWNER_A, '2330', 'default', 'k2')
+    assert res['status'] == 'QUEUED'

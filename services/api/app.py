@@ -52,7 +52,7 @@ from .store import PrivateIcebergStore
 from .intraday_quotes import MisQuotes, TAIPEI, market_phase, value_holdings
 from .quote_router import QuoteRouter, ROUTE_VERSION
 from .shioaji_quotes import ShioajiQuotes
-from .analysis import AnalysisService, CEOJobTrigger, CEORequestIn, CEOCapabilityIn, CEOProfileIn
+from .analysis import AnalysisService, CEOJobTrigger, InsightV2JobTrigger, CEORequestIn, CEOCapabilityIn, CEOProfileIn
 from .usage import UsageBatch, UsagePreference, UsageService, UsageBodyLimit
 
 
@@ -259,7 +259,7 @@ def create_app(repository: Any | None = None, store: Any | None = None,
     quotes = quotes or (ShioajiQuotes() if os.getenv("JANUS_SHIOAJI_QUOTES_ENABLED", "true").lower() == "true" else MisQuotes())
     repository = repository or _Lazy(repository_from_env)
     quote_router = QuoteRouter(repository, quotes)
-    analysis_service = analysis_service or AnalysisService(repository, CEOJobTrigger())
+    analysis_service = analysis_service or AnalysisService(repository, CEOJobTrigger(), InsightV2JobTrigger())
     store = store or _Lazy(PrivateIcebergStore.from_env)
     queued_recalculator = private_recalculator is None
     core = core or _Lazy(CoreContextReader.from_env)
@@ -1011,6 +1011,11 @@ def create_app(repository: Any | None = None, store: Any | None = None,
     def stock_changes(symbol: str, session: str = Query('postmarket', pattern='^(premarket|postmarket)$'),
                       current: AuthenticatedUser = Depends(user)):
         return jsonable_encoder(analysis_service.changes(public.require_enabled_symbol(symbol), session))
+
+    @private.post('/analysis/{symbol}/insight-v2/refresh', status_code=202)
+    def stock_insight_v2_refresh(symbol: str, current: AuthenticatedUser = Depends(user)):
+        return jsonable_encoder(analysis_service.refresh_insight_v2(
+            current.user_id, public.require_enabled_symbol(symbol)))
 
     @private.get('/today-changes')
     def today_changes(session: str = Query('postmarket', pattern='^(premarket|postmarket)$'),

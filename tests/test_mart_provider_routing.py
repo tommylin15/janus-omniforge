@@ -488,3 +488,20 @@ def test_omni_gateway_real_502_is_fail_closed_once_and_never_persists_error_body
     assert result.attempts[0]["reason"] == "provider_unavailable"
     assert "private-model-text" not in json.dumps(result.attempts)
     assert "gemini_execution_failed" not in json.dumps(result.attempts)
+
+
+def test_omni_gateway_accepts_markdown_fenced_json(monkeypatch):
+    import intelligence_mart.provider_routing as routing
+    monkeypatch.setattr(routing, "_prompt", lambda *args: "bounded")
+    fenced = "```json\n" + json.dumps(_output()) + "\n```"
+    reply = {
+        "status": "completed",
+        "project": "market-mart",
+        "ownerId": "00000000-0000-4000-8000-000000000001",
+        "requestId": "00000000-0000-4000-8000-000000000002",
+        "model": "gemini-3.5-flash-lite",
+        "result": {"text": fenced},
+    }
+    provider = _omni_test_provider(monkeypatch, lambda *a, **k: BytesIO(json.dumps(reply).encode()))
+    result = provider.invoke("ceo", {})
+    assert result.status == "succeeded" and result.output == _output()

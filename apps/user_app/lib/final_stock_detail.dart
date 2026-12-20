@@ -127,6 +127,10 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
     with WidgetsBindingObserver {
   final values = <String, dynamic>{};
   Timer? quoteTimer;
+  Timer? _insightPollTimer;
+  bool _refreshingInsight = false;
+  String? _insightRefreshError;
+  int _insightPollCount = 0;
   bool foreground = true;
   final errors = <String>{};
   bool loading = true;
@@ -213,6 +217,10 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
     if (oldWidget.symbol != widget.symbol ||
         !identical(oldWidget.api, widget.api)) {
       quoteTimer?.cancel();
+      _insightPollTimer?.cancel();
+      _refreshingInsight = false;
+      _insightRefreshError = null;
+      _insightPollCount = 0;
       requestEpoch++;
       requestVersions.clear();
       values.clear();
@@ -272,9 +280,75 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
   @override
   void dispose() {
     quoteTimer?.cancel();
+    _insightPollTimer?.cancel();
     scrollController.dispose();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
+  }
+
+  String _currentInsightGeneratedAt() {
+    final changes = fvMap(values['changes']);
+    final v2 = fvMap(changes['insight_v2']);
+    final meta = fvMap(v2['generation_meta']);
+    return fvText(meta['generated_at'], missing: '');
+  }
+
+  Future<void> _refreshInsightV2() async {
+    if (_refreshingInsight) return;
+    _insightPollTimer?.cancel();
+    final baselineTs = _currentInsightGeneratedAt();
+    final requestedSymbol = widget.symbol;
+    final epoch = requestEpoch;
+    setState(() {
+      _refreshingInsight = true;
+      _insightRefreshError = null;
+      _insightPollCount = 0;
+    });
+    try {
+      await widget.api
+          .post(
+            '/api/v1/me/analysis/${Uri.encodeComponent(requestedSymbol)}/insight-v2/refresh',
+            {},
+          )
+          .timeout(const Duration(seconds: 15));
+      if (!mounted || epoch != requestEpoch || widget.symbol != requestedSymbol) return;
+      _insightPollTimer = Timer.periodic(const Duration(seconds: 4), (timer) async {
+        if (!mounted || epoch != requestEpoch || widget.symbol != requestedSymbol) {
+          timer.cancel();
+          return;
+        }
+        _insightPollCount += 1;
+        await safe(
+          'changes',
+          '/api/v1/me/analysis/${Uri.encodeComponent(requestedSymbol)}/changes',
+        );
+        if (!mounted || epoch != requestEpoch || widget.symbol != requestedSymbol) {
+          timer.cancel();
+          return;
+        }
+        final updatedTs = _currentInsightGeneratedAt();
+        if (updatedTs.isNotEmpty && updatedTs != baselineTs) {
+          timer.cancel();
+          setState(() {
+            _refreshingInsight = false;
+            _insightRefreshError = null;
+          });
+        } else if (_insightPollCount >= 12) {
+          timer.cancel();
+          setState(() {
+            _refreshingInsight = false;
+            _insightRefreshError = 'AI 洞察仍在背景處理中，請稍後重新整理查看。';
+          });
+        }
+      });
+    } catch (e) {
+      if (!mounted || epoch != requestEpoch || widget.symbol != requestedSymbol) return;
+      final msg = e.toString().replaceFirst('Exception: ', '').trim();
+      setState(() {
+        _refreshingInsight = false;
+        _insightRefreshError = msg.isEmpty ? 'AI 洞察更新暫時無法送出，請稍後再試。' : msg;
+      });
+    }
   }
 
   Future<void> loadPrimary() async {
@@ -736,7 +810,12 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
                                 conferences: fvMap(detailV2['investor_conferences_v1']),
                                 compact: true,
                               ),
-                            FinalChangeCard(fvMap(values['changes'])),
+                            FinalChangeCard(
+                              fvMap(values['changes']),
+                              onRefreshInsight: _refreshInsightV2,
+                              refreshingInsight: _refreshingInsight,
+                              refreshError: _insightRefreshError,
+                            ),
                             if (errors.contains('changes'))
                               TextButton(
                                   onPressed: () => safe('changes',

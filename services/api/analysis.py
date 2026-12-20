@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 import os
+import threading
+import time
 from typing import Literal
 from uuid import uuid4
 
@@ -45,9 +47,33 @@ class CEOProfileIn(StrictModel):
 
 
 class AnalysisService:
-    def __init__(self, repository, trigger=None):
+    def __init__(self, repository, trigger=None, insight_trigger=None):
         self.repository = repository
         self.trigger = trigger
+        self.insight_trigger = insight_trigger
+        self._insight_cooldowns: dict[str, float] = {}
+        self._insight_lock = threading.Lock()
+
+    def refresh_insight_v2(self, user_id, symbol):
+        clean_symbol = str(symbol).strip().upper()
+        if not clean_symbol:
+            raise HTTPException(422, "股票代號不可為空")
+        if self.insight_trigger is None:
+            raise HTTPException(503, "個股洞察執行環境尚未就緒")
+        now = time.monotonic()
+        with self._insight_lock:
+            last = self._insight_cooldowns.get(clean_symbol)
+            if last is not None and (now - last) < 60.0:
+                raise HTTPException(429, "請稍候再更新個股洞察（每分鐘限一次）")
+            self._insight_cooldowns[clean_symbol] = now
+        try:
+            receipt = self.insight_trigger.start(clean_symbol)
+        except Exception:
+            with self._insight_lock:
+                self._insight_cooldowns.pop(clean_symbol, None)
+            raise HTTPException(503, "個股洞察背景派送暫時失敗，請稍後再試") from None
+        operation = receipt.get("operation") if isinstance(receipt, dict) else None
+        return {"status": "QUEUED", "symbol": clean_symbol, "operation": operation}
 
     def _load_insight_v2_snapshots(self, symbols, session):
         loader = getattr(self.repository, 'list_latest_insight_v2', None)
@@ -348,8 +374,8 @@ class AnalysisService:
         baseline = self.baseline(symbol)
         if not baseline.get("content_hash") or baseline.get("freshness") != "current":
             raise HTTPException(409, "分析基準尚未就緒或已過期")
-        if any(a["status"] == "blocked" for a in baseline["specialists"]):
-            raise HTTPException(409, "分析基準來源受阻")
+        if not baseline.get("specialists") or all(a["status"] == "blocked" for a in baseline["specialists"]):
+            raise HTTPException(409, "分析基準來源全部受阻")
         # Store the immutable projection, not presentation-only status fields.
         baseline = {k: v for k, v in baseline.items() if k not in {"data_status", "freshness"}}
         request_id = uuid4()
@@ -523,3 +549,34 @@ class CEOJobTrigger:
                 {"name": "CEO_REQUEST_ID", "value": str(request_id)}]}]}}, timeout=10)
         if not 200 <= response.status_code < 300:
             raise RuntimeError("CEO dispatch unavailable")
+
+
+class InsightV2JobTrigger:
+    def start(self, symbol):
+        import google.auth
+        from google.auth.transport.requests import AuthorizedSession
+        project = os.environ.get("GCP_PROJECT_ID", "")
+        if not project:
+            raise ValueError("insight-v2 dispatch unavailable")
+        region = os.environ.get("GCP_REGION", "us-central1")
+        job = os.environ.get("MART_JOB_NAME", "janus-intelligence-mart")
+        if not job:
+            raise ValueError("insight-v2 job unavailable")
+        credentials, _ = google.auth.default(scopes=["https://www.googleapis.com/auth/cloud-platform"])
+        # Omit container name because live janus-intelligence-mart has an unnamed container.
+        response = AuthorizedSession(credentials).post(
+            f"https://run.googleapis.com/v2/projects/{project}/locations/{region}/jobs/{job}:run",
+            json={"overrides": {"taskCount": 1, "timeout": "180s", "containerOverrides": [{"env": [
+                {"name": "MART_OPERATION", "value": "ai-insight-v2"},
+                {"name": "INSIGHT_V2_SYMBOLS", "value": str(symbol).strip().upper()},
+                {"name": "INSIGHT_V2_FORCE_REFRESH", "value": "true"},
+                {"name": "AI_SYNTHESIS_ENABLED", "value": "true"},
+                {"name": "JANUS_LLM_MODEL", "value": os.getenv("JANUS_LLM_MODEL", "gemini-4-hydrogen")},
+                {"name": "JANUS_LLM_THINKING_LEVEL", "value": os.getenv("JANUS_LLM_THINKING_LEVEL", "LOW")},
+            ]}]}},
+            timeout=10,
+        )
+        if not 200 <= response.status_code < 300:
+            raise RuntimeError("insight-v2 dispatch unavailable")
+        body = response.json() if hasattr(response, "json") else {}
+        return {"operation": body.get("name") if isinstance(body, dict) else None}

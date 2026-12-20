@@ -19,6 +19,60 @@ def digest(value):
     return hashlib.sha256(encoded(value).encode()).hexdigest()
 
 
+def _summarize_specialist_product(row):
+    payload = row.get('payload_json') if isinstance(row, dict) else None
+    if isinstance(payload, str):
+        try:
+            payload = json.loads(payload)
+        except json.JSONDecodeError:
+            payload = {}
+    if not isinstance(payload, dict):
+        payload = {}
+    roles = []
+    for item in payload.get('specialists') or []:
+        if not isinstance(item, dict):
+            continue
+        metrics = item.get('metrics') if isinstance(item.get('metrics'), dict) else {}
+        compact_metrics = {
+            k: v for k, v in metrics.items()
+            if isinstance(v, (int, float, str)) and v is not None
+        }
+        roles.append({
+            'role': item.get('role'),
+            'status': item.get('status'),
+            'metrics': dict(list(compact_metrics.items())[:6]),
+            'plain': str(item.get('plain_language') or '')[:120],
+        })
+    price_date = None
+    headline = None
+    change_analysis = payload.get('change_analysis')
+    if isinstance(change_analysis, dict):
+        post = change_analysis.get('postmarket')
+        if isinstance(post, dict):
+            price_date = post.get('price_date')
+            obs = post.get('observations')
+            if isinstance(obs, list) and obs and isinstance(obs[0], dict):
+                headline = str(obs[0].get('headline') or '')[:120]
+    return {
+        'symbol': row.get('symbol'),
+        'analysis_as_of': row.get('analysis_as_of'),
+        'price_date': price_date,
+        'headline': headline,
+        'roles': roles[:5],
+    }
+
+
+def _compact_strategy(active):
+    if not isinstance(active, dict):
+        return None
+    return {
+        'version_id': active.get('version_id'),
+        'week_start': active.get('week_start'),
+        'paused': bool(active.get('paused')),
+        'rules': active.get('rules'),
+    }
+
+
 class PersonalStrategyService:
     def __init__(self, repository, trigger=None):
         self.repo = repository
@@ -80,12 +134,40 @@ class PersonalStrategyService:
         for p in positions:
             p['pool'] = 'protected' if p['symbol'] in protected else 'general'
             p['status'] = 'S'
-        products = c.execute('''SELECT DISTINCT ON(symbol) symbol,analysis_as_of,payload_json
+        products_raw = c.execute('''SELECT DISTINCT ON(symbol) symbol,analysis_as_of,payload_json
             FROM private.specialist_product WHERE symbol=ANY(%s) ORDER BY symbol,analysis_as_of DESC,created_at DESC''', (symbols,)).fetchall() if symbols else []
+        products = [_summarize_specialist_product(r) for r in products_raw]
+        insight_v2 = {}
+        if symbols:
+            try:
+                candidates = sorted({s for sym in symbols for s in (sym, f'{sym}.TW', f'{sym}.TWO')})
+                rel = c.execute("SELECT to_regclass('control.stock_insight_v2_snapshots') AS rel").fetchone()
+                if rel and rel.get('rel') is not None:
+                    irows = c.execute('''SELECT DISTINCT ON(canonical_symbol) canonical_symbol,as_of_date,review_status,payload_json->'summary_30s' AS summary_30s
+                        FROM control.stock_insight_v2_snapshots
+                        WHERE canonical_symbol=ANY(%s)
+                        ORDER BY canonical_symbol,as_of_date DESC,updated_at DESC''', (candidates,)).fetchall()
+                    for ir in irows:
+                        bare = str(ir['canonical_symbol']).split('.', 1)[0]
+                        if bare not in insight_v2:
+                            s30 = ir.get('summary_30s')
+                            if isinstance(s30, str):
+                                try:
+                                    s30 = json.loads(s30)
+                                except json.JSONDecodeError:
+                                    s30 = None
+                            insight_v2[bare] = {
+                                'as_of': ir.get('as_of_date'),
+                                'review_status': ir.get('review_status'),
+                                'summary_30s': s30,
+                            }
+            except Exception:
+                insight_v2 = {}
         version = {'user':dict(user), 'watch':watches, 'cash_version':cash.get('cash_version'),
                    'active':str(active['version_id']) if active else None, 'paused':bool(active and active['paused'])}
         return jsonable_encoder({'version': digest(version), 'holdings':positions, 'watchlist':watches,
-            'cash':cash, 'strategy':active, 'stocks':stocks, 'products':products, 'last_quotes':quotes,
+            'cash':cash, 'strategy':_compact_strategy(active), 'stocks':stocks, 'products':products,
+            'insight_v2':insight_v2, 'last_quotes':quotes,
             'trend_signal_status':'not_computed: no verified adjusted daily series supplied',
             'captured_at':datetime.now(TAIPEI)})
 
@@ -226,8 +308,9 @@ class PersonalResearchTrigger:
     def start(self, request_id):
         from .private_recalc_queue import CloudRunPrivateRecalcTrigger
         trigger=CloudRunPrivateRecalcTrigger.from_env()
+        # Omit container name because live janus-private-pipeline has an unnamed container.
         response=trigger._request(f'https://run.googleapis.com/v2/projects/{trigger.project}/locations/{trigger.region}/jobs/{trigger.job}:run',
-            json={'overrides':{'taskCount':1,'containerOverrides':[{'name':trigger.container,'env':[
+            json={'overrides':{'taskCount':1,'containerOverrides':[{'env':[
                 {'name':'PERSONAL_RESEARCH_REQUEST_ID','value':str(request_id)},
                 {'name':'PRIVATE_RECALC_QUEUE_MODE','value':'false'}, {'name':'MOBILE_LEDGER_ONLY','value':'false'}]}]}}, timeout=10)
         if not 200<=response.status_code<300:

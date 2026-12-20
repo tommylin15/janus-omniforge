@@ -53,6 +53,18 @@ def _bounded_int(name: str, default: int, low: int, high: int) -> int:
     return value
 
 
+def _strip_json_fences(raw: str) -> str:
+    text = (raw or "").strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```(?:json)?\s*", "", text, flags=re.IGNORECASE)
+        text = re.sub(r"\s*```$", "", text).strip()
+    start = text.find("{")
+    end = text.rfind("}")
+    if start != -1 and end != -1 and end > start:
+        return text[start:end + 1]
+    return text
+
+
 def _prompt(role: str, role_input: dict[str, Any]) -> str:
     methodology = contract_bundle()["prompts"][role]["methodology"]
     schema = OUTPUT_MODELS[role].model_json_schema()
@@ -69,15 +81,17 @@ def _prompt(role: str, role_input: dict[str, Any]) -> str:
     }
     return (
         f"{SYSTEM_GUARDRAIL}\n\nROLE METHODOLOGY:\n{methodology}\n\n"
-        "只輸出單一 JSON object，不要 Markdown 或額外欄位。所有 schema required 欄位必填。"
+        "只輸出單一 JSON object，不要 Markdown 圍欄或額外欄位。所有 schema required 欄位必填。"
         "stance 限 bullish, neutral, bearish, insufficient_data；thesis 可為 null，"
         "但方向性立場須有附 evidence_ids 的 thesis。所有 claim 必須含 text/evidence_ids，"
-        "所有 evidence ID 必須來自 PUBLIC_INPUT，不能杜撰。"
+        "所有 evidence_ids 必須逐字抄自 fact_pack.specialists[].evidence_ids，嚴禁杜撰 ev-。"
         "confidence 是 0 到 1 的 JSON number，不是獲利機率。"
         "validated_role_artifact_hashes 必須逐一照抄輸入的五個 sha256，不能換順序或數值。"
-        "沒有上一份有效報告時 change_since_previous_analysis 必須是空陣列。"
-        "不要在文字重述任何未以 numeric_facts key=value 綁定的數字、日期或股號。"
-        "資訊不足列在 missing_information；沒有足夠證據就用 insufficient_data、thesis=null。"
+        "previous_analysis 為 null 時 change_since_previous_analysis 必須是空陣列。"
+        "硬性規定：所有文字欄位（含 text 與 missing_information）嚴禁出現任何未以 numeric_facts key=value 綁定的阿拉伯數字 0-9"
+        "（不可寫日期、股號、天數或第1點／20日／2330／2026；請改寫為中文如第一、近期、本標的）。"
+        "只要任一 specialist 的 baseline_status 不是 available 或 missing_data 非空，missing_information 必須至少包含一則不含數字的純中文缺口說明。"
+        "沒有足夠證據就用 insufficient_data、thesis=null。"
         "以下示例為安全的資訊不足情境，實際輸出請以真實證據決定。\n"
         "REQUIRED_JSON_SCHEMA:\n"
         + json.dumps(schema, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
@@ -405,7 +419,7 @@ class GeminiRoleProvider:
                              if type(metadata.get(source)) is int and metadata[source] >= 0} or None
                 parts = document["candidates"][0]["content"]["parts"]
                 text = "".join(str(part.get("text", "")) for part in parts if isinstance(part, dict))
-                parsed = OUTPUT_MODELS[role].model_validate_json(text).model_dump()
+                parsed = OUTPUT_MODELS[role].model_validate_json(_strip_json_fences(text)).model_dump()
             except HTTPError as error:
                 reason = _safe_reason(error.code)
             except (URLError, TimeoutError):
@@ -545,7 +559,7 @@ class OmniGatewayGeminiProvider:
                                 usage = {key: value for key, value in observed.items()
                                          if key in {"input_tokens", "output_tokens", "total_tokens"}
                                          and type(value) is int and value >= 0} or None
-                            parsed = OUTPUT_MODELS[role].model_validate_json(answer).model_dump()
+                            parsed = OUTPUT_MODELS[role].model_validate_json(_strip_json_fences(answer)).model_dump()
                         except HTTPError as error:
                             reason = _safe_reason(error.code)
                         except (URLError, TimeoutError, OSError):

@@ -15,6 +15,21 @@ def run():
             stock_detail_pub = run_stock_detail_publications()
         except Exception as error:
             stock_detail_pub = {"status": "unavailable", "error_code": type(error).__name__[:64]}
+    ai_insight_v2 = {"status": "disabled"}
+    if os.getenv("MART_AI_INSIGHT_V2_ENABLED", "true").lower() == "true" and os.getenv("SCREENING_DATE", "").strip():
+        prev_as_of = os.environ.get("INSIGHT_V2_AS_OF_DATE")
+        try:
+            if not (prev_as_of or "").strip():
+                os.environ["INSIGHT_V2_AS_OF_DATE"] = os.environ["SCREENING_DATE"].strip()
+            from .ai_insight_batch import run_ai_insight_v2_batch
+            ai_insight_v2 = run_ai_insight_v2_batch()
+        except Exception as error:
+            ai_insight_v2 = {"status": "unavailable", "error_code": type(error).__name__[:64]}
+        finally:
+            if prev_as_of is None:
+                os.environ.pop("INSIGHT_V2_AS_OF_DATE", None)
+            else:
+                os.environ["INSIGHT_V2_AS_OF_DATE"] = prev_as_of
     analyses = []
     # Do not hold a controller or create one Cloud Run execution per stock.
     for _ in range(8):
@@ -30,7 +45,8 @@ def run():
             # Keep the durable retry/failed state visible and stop this bounded drain.
             break
     incomplete = any(item.get("status") != "succeeded" for item in analyses)
+    tokens = int(ai_insight_v2.get("total_tokens", 0)) if isinstance(ai_insight_v2, dict) else 0
     return {"component": "intelligence-mart", "operation": "market-cycle",
             "status": "partial" if incomplete else "succeeded", "screening": screening,
-            "stock_detail_pub": stock_detail_pub, "analyses": analyses,
-            "queue_drain_bounded": True, "llm_api_tokens": 0}
+            "stock_detail_pub": stock_detail_pub, "ai_insight_v2": ai_insight_v2,
+            "analyses": analyses, "queue_drain_bounded": True, "llm_api_tokens": tokens}

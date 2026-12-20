@@ -118,9 +118,14 @@ class _FinalAnalysisPanelState extends State<FinalAnalysisPanel>
       }
       pollUntil = DateTime.now().add(const Duration(minutes: 5));
       await load();
-    } catch (_) {
+    } catch (e) {
       await load();
-      if (mounted) setState(() => error = '指令未確認；請先核對執行狀態與額度，再決定是否重新送出');
+      final detail = e.toString().replaceFirst('Exception: ', '').trim();
+      if (mounted) {
+        setState(() => error = detail.isEmpty
+            ? '指令未確認；請先核對執行狀態與額度，再決定是否重新送出'
+            : detail);
+      }
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -253,7 +258,17 @@ class _FinalAnalysisPanelState extends State<FinalAnalysisPanel>
         const Text('分析信心不是獲利機率；CEO 不修改正式數值。',
             style: TextStyle(color: fvMuted, fontSize: 12)),
       ] else if (request['safe_reason'] != null)
-        const Text('資料、權限或 provider 驗證未通過；本次沒有有效報告'),
+        Text(const {
+              'gateway_prompt_too_large': '分析輸入資料超過 Gateway 容量上限，本次未產出報告',
+              'output_validation_failed': 'AI 回覆未通過證據與數字防線檢查，本次未發布報告',
+              'baseline_expired': '分析基準資料已過期，請等待每日盤後更新後再試',
+              'authorization_revoked': 'CEO 分析授權或設定已變更，本次未執行',
+              'quota': 'AI 呼叫額度已達上限，請稍後再試',
+              'provider_unavailable': 'AI 服務暫時無法使用，請稍後再試',
+              'invalid_structured_output': 'AI 回覆格式不符合契約，本次未發布報告',
+              'timeout': 'AI 分析逾時，請稍後再試',
+            }[request['safe_reason']] ??
+            '資料、權限或 provider 驗證未通過；本次沒有有效報告'),
     ]);
   }
 
