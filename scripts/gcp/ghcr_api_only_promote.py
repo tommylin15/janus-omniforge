@@ -92,6 +92,27 @@ def preflight(payload: dict) -> None:
         raise ValueError("candidate_registry_digest_invalid")
 
 
+def verify_previous_ghcr_rollback_public(baseline: dict, previous_source_sha: str) -> str:
+    old_revision = api.active(baseline)
+    revision = json.loads(command([
+        "gcloud", "run", "revisions", "describe", old_revision,
+        "--project=" + PROJECT, "--region=" + REGION, "--format=json",
+    ]))
+    current_image = api.revision_image(revision)
+    if not IMAGE_RE.fullmatch(current_image):
+        raise ValueError("previous_ghcr_rollback_image_required")
+    conditions = revision.get("status", {}).get("conditions", [])
+    if not any(c.get("type") == "Ready" and c.get("status") == "True" for c in conditions):
+        raise ValueError("previous_ghcr_revision_not_ready")
+    manifest = json.loads(command([
+        "python", "scripts/gcp/ghcr_public_inspect.py", current_image,
+    ]))
+    if (manifest.get("Digest") != current_image.rsplit("@", 1)[-1]
+            or manifest.get("Labels", {}).get("org.opencontainers.image.revision") != previous_source_sha):
+        raise ValueError("previous_ghcr_registry_source_unverified")
+    return current_image
+
+
 def live_pair(payload: dict) -> tuple[dict, str, str, str]:
     baseline = describe()
     previous = api.active(baseline)
@@ -128,7 +149,7 @@ def live_pair(payload: dict) -> tuple[dict, str, str, str]:
     status, _, body = request(BASE + "/app/build-id.txt")
     if status != 200 or body.decode().strip() != payload["prior_serving_sha"]:
         raise ValueError("prior_live_source_not_matching_request")
-    api.verify_previous_ghcr_rollback(baseline, payload["prior_serving_sha"])
+    verify_previous_ghcr_rollback_public(baseline, payload["prior_serving_sha"])
     return baseline, previous, candidate, image
 
 
@@ -207,6 +228,8 @@ def promote(receipt: Path) -> int:
             "candidate_revision_not_ready", "candidate_build_not_ready",
             "candidate_admin_auth_exposed", "prior_live_source_not_matching_request",
             "serving_or_candidate_drift_under_lease", "post_promotion_revision_drift",
+            "previous_ghcr_rollback_image_required", "previous_ghcr_revision_not_ready",
+            "previous_ghcr_registry_source_unverified",
         }
         journal["failure_code"] = str(exc) if str(exc) in allowed_codes else type(exc).__name__
         journal["phase"] = "FAILED_ROLLBACK_REQUIRED" if mutated else "PREFLIGHT_BLOCKED"
@@ -229,6 +252,7 @@ def promote(receipt: Path) -> int:
             command(LEASE + ["release", "--safe-to-release"])
             journal["lease_released"] = True
             save()
+    print("::notice title=api-only-promote-receipt::" + json.dumps(journal, sort_keys=True))
     return 0 if journal.get("phase") == "PASS_API_ONLY_100_PERCENT" else 78
 
 

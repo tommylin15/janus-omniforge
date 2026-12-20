@@ -165,3 +165,61 @@ def test_direct_mode_rollback_on_real_health_failure(tmp_path, monkeypatch):
     assert switches == ["new-revision", "old-revision"]
     assert result["phase"] == "RESTORED_PREVIOUS_100_PERCENT"
     assert result["lease_released"] is True
+
+
+def test_verify_previous_ghcr_rollback_public_uses_public_inspector(monkeypatch):
+    import json
+    sha = "b" * 40
+    image = "ghcr.io/tommylin15/janus-api@sha256:" + "c" * 64
+    baseline = {"status": {"traffic": [{"revisionName": "old-rev", "percent": 100}]}}
+    ready_revision = {
+        "spec": {"containers": [{"image": image}]},
+        "status": {"conditions": [{"type": "Ready", "status": "True"}]},
+    }
+    valid_manifest = {
+        "Digest": "sha256:" + "c" * 64,
+        "Labels": {"org.opencontainers.image.revision": sha},
+    }
+    calls = []
+
+    def fake_ok(args):
+        calls.append(list(args))
+        assert args[0] != "skopeo"
+        if args[:3] == ["gcloud", "run", "revisions"]:
+            return json.dumps(ready_revision)
+        if len(args) > 1 and args[1] == "scripts/gcp/ghcr_public_inspect.py":
+            return json.dumps(valid_manifest)
+        raise AssertionError(f"unexpected command: {args}")
+
+    monkeypatch.setattr(p, "command", fake_ok)
+    assert p.verify_previous_ghcr_rollback_public(baseline, sha) == image
+    assert len(calls) == 2
+    assert calls[1] == ["python", "scripts/gcp/ghcr_public_inspect.py", image]
+
+    non_ghcr = {
+        "spec": {"containers": [{"image": "us-docker.pkg.dev/proj/repo@sha256:" + "c" * 64}]},
+        "status": {"conditions": [{"type": "Ready", "status": "True"}]},
+    }
+    monkeypatch.setattr(p, "command", lambda _args: json.dumps(non_ghcr))
+    with pytest.raises(ValueError, match="previous_ghcr_rollback_image_required"):
+        p.verify_previous_ghcr_rollback_public(baseline, sha)
+
+    not_ready = {
+        "spec": {"containers": [{"image": image}]},
+        "status": {"conditions": [{"type": "Ready", "status": "False"}]},
+    }
+    monkeypatch.setattr(p, "command", lambda _args: json.dumps(not_ready))
+    with pytest.raises(ValueError, match="previous_ghcr_revision_not_ready"):
+        p.verify_previous_ghcr_rollback_public(baseline, sha)
+
+    bad_manifest = {
+        "Digest": "sha256:" + "c" * 64,
+        "Labels": {"org.opencontainers.image.revision": "d" * 40},
+    }
+    monkeypatch.setattr(
+        p,
+        "command",
+        lambda args: json.dumps(ready_revision) if args[:3] == ["gcloud", "run", "revisions"] else json.dumps(bad_manifest),
+    )
+    with pytest.raises(ValueError, match="previous_ghcr_registry_source_unverified"):
+        p.verify_previous_ghcr_rollback_public(baseline, sha)

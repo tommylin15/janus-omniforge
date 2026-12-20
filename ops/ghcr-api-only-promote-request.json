@@ -14,5 +14,5 @@
   "no_iam_mutation": true,
   "purpose": "2026-12-20 EOD 22:30 fix + Stock Detail v2 (3fc7f5ea)：Release #50581955525、Candidate #50582495864、Auth Boundary #50582694572 與 Jobs Rollout #50582866582 全 PASS。既有 Dev API-only 可逆 100% 切流，保留 3e5a1ae6 rollback，不更動 Jobs/Scheduler/GCS/IAM/Owner 資料。",
   "traffic_validation_mode": "direct",
-  "request_attempt": 58
+  "request_attempt": 59
 }
