@@ -3478,6 +3478,361 @@ print("OPS_S2_MART=" + json.dumps(out, sort_keys=True, ensure_ascii=True), flush
 """
 
 
+def _safe_ai_env_map(env_list: list[dict[str, Any]], *, extra_allow: set[str] | None = None) -> dict[str, Any]:
+    secret_refs: dict[str, str] = {}
+    safe_env: dict[str, str] = {}
+    admin_email_count: int | None = None
+    deny_tokens = ("SECRET", "KEY", "TOKEN", "PASSWORD", "EMAIL", "BUNDLE", "URL")
+    allow_prefixes = ("PRIVATE_PIPELINE_", "PERSONAL_", "CEO_", "MART_", "JANUS_LLM_", "AI_SYNTHESIS_")
+    allow_exact = {"GCP_PROJECT_ID", "GCP_REGION", "MART_OMNI_GATEWAY_URL", "JANUS_SHIOAJI_PROXY_URL", "MART_JOB", "CEO_JOB_NAME"}
+    if extra_allow:
+        allow_exact |= extra_allow
+    for item in env_list or []:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or "")
+        if not name:
+            continue
+        vf = item.get("valueFrom") or item.get("valueSource") or {}
+        sk = vf.get("secretKeyRef") if isinstance(vf, dict) else None
+        if isinstance(sk, dict) and sk.get("name"):
+            secret_refs[name] = f"{sk.get('name')}:{sk.get('version') or sk.get('key') or 'latest'}"
+            continue
+        if name == "GOOGLE_ADMIN_ALLOWED_EMAILS":
+            val = str(item.get("value") or "")
+            admin_email_count = len([x for x in val.split(",") if x.strip()])
+            continue
+        if "value" in item:
+            if name in allow_exact or (
+                any(name.startswith(p) for p in allow_prefixes)
+                and not any(t in name.upper() for t in deny_tokens)
+            ):
+                safe_env[name] = str(item.get("value") or "")[:180]
+    out: dict[str, Any] = {"secret_refs": secret_refs, "env": safe_env}
+    if admin_email_count is not None:
+        out["admin_email_count"] = admin_email_count
+    return out
+
+
+def _gcloud_json(args: list[str], *, timeout: int = 30) -> tuple[bool, Any]:
+    proc = subprocess.run(
+        ["gcloud", *args, f"--project={rollout.PROJECT}", "--format=json"],
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        check=False,
+    )
+    if proc.returncode != 0:
+        err = (proc.stderr or proc.stdout or "").strip().splitlines()
+        return False, (err[-1][:160] if err else f"exit_{proc.returncode}")
+    try:
+        return True, json.loads(proc.stdout or "{}")
+    except json.JSONDecodeError:
+        return False, "invalid_json"
+
+
+def _invoker_members(policy: Any) -> list[str]:
+    if not isinstance(policy, dict):
+        return []
+    members: list[str] = []
+    for b in policy.get("bindings") or []:
+        if isinstance(b, dict) and b.get("role") in {"roles/run.invoker", "roles/secretmanager.secretAccessor"}:
+            for m in b.get("members") or []:
+                members.append(f"{b.get('role')}:{m}")
+    return sorted(members)
+
+
+def _collect_ai_gcp_metadata() -> dict[str, Any]:
+    out: dict[str, Any] = {"services": {}, "jobs": {}, "secrets": {}}
+
+    # 1) Cloud Run Service: janus-api
+    ok, svc = _gcloud_json(["run", "services", "describe", "janus-api", f"--region={rollout.REGION}"])
+    if ok and isinstance(svc, dict):
+        tmpl = (svc.get("spec") or {}).get("template") or {}
+        spec = tmpl.get("spec") or {}
+        c0 = (spec.get("containers") or [{}])[0]
+        parsed_env = _safe_ai_env_map(c0.get("env") or [])
+        out["services"]["janus-api"] = {
+            "exists": True,
+            "service_account": spec.get("serviceAccountName"),
+            "image": str(c0.get("image") or "").removeprefix("cache.us-docker.pkg.dev/"),
+            "secret_names": sorted(parsed_env["secret_refs"].keys()),
+            "secret_refs": parsed_env["secret_refs"],
+            "env": parsed_env["env"],
+            "admin_email_count": parsed_env.get("admin_email_count"),
+        }
+    else:
+        out["services"]["janus-api"] = {"exists": False, "error": str(svc)}
+
+    # 2) Cloud Run Service: omniagent-agent-gateway
+    ok, gw = _gcloud_json(["run", "services", "describe", "omniagent-agent-gateway", f"--region={rollout.REGION}"])
+    if ok and isinstance(gw, dict):
+        st = gw.get("status") or {}
+        conds = st.get("conditions") or []
+        ready = any(c.get("type") == "Ready" and c.get("status") == "True" for c in conds if isinstance(c, dict))
+        ok_iam, gw_iam = _gcloud_json(["run", "services", "get-iam-policy", "omniagent-agent-gateway", f"--region={rollout.REGION}"])
+        out["services"]["omniagent-agent-gateway"] = {
+            "exists": True,
+            "url": st.get("url"),
+            "ready": ready,
+            "latest_ready_revision": st.get("latestReadyRevisionName"),
+            "iam_invokers": _invoker_members(gw_iam) if ok_iam else [f"iam_err:{str(gw_iam)[:100]}"],
+        }
+    else:
+        out["services"]["omniagent-agent-gateway"] = {"exists": False, "error": str(gw)}
+
+    # 3) Cloud Run Jobs: janus-intelligence-mart, janus-private-pipeline, janus-ceo-analysis
+    for jname in ("janus-intelligence-mart", "janus-private-pipeline", "janus-ceo-analysis"):
+        ok, jd = _gcloud_json(["run", "jobs", "describe", jname, f"--region={rollout.REGION}"])
+        if ok and isinstance(jd, dict):
+            tspec = (((jd.get("spec") or {}).get("template") or {}).get("spec") or {}).get("template", {}).get("spec") or {}
+            c0 = (tspec.get("containers") or [{}])[0]
+            parsed_env = _safe_ai_env_map(c0.get("env") or [])
+            limits = ((c0.get("resources") or {}).get("limits")) or {}
+            ok_iam, j_iam = _gcloud_json(["run", "jobs", "get-iam-policy", jname, f"--region={rollout.REGION}"])
+            out["jobs"][jname] = {
+                "exists": True,
+                "image": str(c0.get("image") or "").removeprefix("cache.us-docker.pkg.dev/"),
+                "container_name": c0.get("name"),
+                "service_account": tspec.get("serviceAccountName"),
+                "cpu": limits.get("cpu"),
+                "memory": limits.get("memory"),
+                "timeout_seconds": tspec.get("timeoutSeconds"),
+                "secret_refs": parsed_env["secret_refs"],
+                "env": parsed_env["env"],
+                "iam_invokers": _invoker_members(j_iam) if ok_iam else [f"iam_err:{str(j_iam)[:100]}"],
+            }
+        else:
+            out["jobs"][jname] = {"exists": False, "error": str(jd)}
+
+    # 4) Secret Manager IAM: gemini-key-bundle
+    ok_sec, sec_iam = _gcloud_json(["secrets", "get-iam-policy", "gemini-key-bundle"])
+    out["secrets"]["gemini-key-bundle"] = {
+        "iam_accessors": _invoker_members(sec_iam) if ok_sec else [f"iam_err:{str(sec_iam)[:120]}"],
+    }
+    return out
+
+
+AI_PROBE_PRIV_SCRIPT = r"""
+import json
+import os
+from packages.postgres_bundle import load_postgres_bundle
+
+out = {"env_shape": {}, "gateway_probe": None, "db": {}}
+
+try:
+    for var in ("GEMINI_KEY_BUNDLE", "JANUS_API_POSTGRES_BUNDLE"):
+        raw = os.environ.get(var, "").strip()
+        if not raw:
+            out["env_shape"][var] = {"present": False}
+        else:
+            try:
+                doc = json.loads(raw)
+                out["env_shape"][var] = {
+                    "present": True,
+                    "keys": sorted(str(k)[:48] for k in doc.keys()) if isinstance(doc, dict) else [],
+                    "has_gemini_api_key": bool(isinstance(doc, dict) and any(str(doc.get(k) or "").strip() for k in ("gemini_api_key", "GEMINI_API_KEY", "hydrogen_api_key", "api_key"))),
+                }
+            except Exception:
+                out["env_shape"][var] = {"present": True, "json_ok": False}
+    out["env_shape"]["GEMINI_API_KEY_present"] = bool(os.environ.get("GEMINI_API_KEY", "").strip())
+except Exception as exc:
+    out["env_shape"]["err"] = f"{type(exc).__name__}:{str(exc)[:100]}"
+
+try:
+    from packages.omni_gateway import probe_gateway
+    probe_gateway()
+    out["gateway_probe"] = "PASS"
+except Exception as exc:
+    out["gateway_probe"] = f"{type(exc).__name__}:{str(exc)[:120]}"
+
+try:
+    import psycopg
+    load_postgres_bundle("JANUS_API_POSTGRES_BUNDLE", {
+        "PRIVATE_DATABASE_URL": ("database_url", "pipeline_database_url"),
+    })
+    with psycopg.connect(os.environ["PRIVATE_DATABASE_URL"], connect_timeout=5) as conn:
+        with conn.cursor() as cur:
+            cur.execute("SET TRANSACTION READ ONLY")
+            cur.execute("SET LOCAL statement_timeout = '15000ms'")
+
+            cur.execute("SELECT count(*) FROM private.users")
+            out["db"]["users_count"] = int(cur.fetchone()[0])
+            cur.execute("SELECT count(*), count(DISTINCT symbol) FROM private.current_positions WHERE shares > 0")
+            r = cur.fetchone()
+            out["db"]["current_positions"] = {"rows": int(r[0]), "distinct_symbols": int(r[1])}
+            cur.execute("SELECT count(*), count(DISTINCT symbol) FROM private.watchlist WHERE active")
+            r = cur.fetchone()
+            out["db"]["watchlist"] = {"rows": int(r[0]), "distinct_symbols": int(r[1])}
+
+            cur.execute("SELECT value_json FROM control.admin_settings WHERE setting_key='personal_strategy_access'")
+            row = cur.fetchone()
+            out["db"]["personal_strategy_access"] = row[0] if row else None
+
+            for tbl in (
+                "private.personal_strategies",
+                "private.personal_strategy_state",
+                "private.personal_research_requests",
+                "private.personal_reports",
+                "private.ceo_capability_revisions",
+                "private.ceo_profile_revisions",
+                "private.ceo_requests",
+                "private.specialist_product",
+                "control.stock_insight_v2_snapshots",
+            ):
+                cur.execute("SELECT to_regclass(%s)", (tbl,))
+                exists = cur.fetchone()[0] is not None
+                out["db"].setdefault("tables", {})[tbl] = exists
+
+            if out["db"]["tables"]["private.personal_strategies"]:
+                cur.execute("SELECT count(*) FROM private.personal_strategies")
+                out["db"]["personal_strategies_count"] = int(cur.fetchone()[0])
+            if out["db"]["tables"]["private.personal_strategy_state"]:
+                cur.execute("SELECT count(*), count(*) FILTER (WHERE active_version IS NOT NULL), count(*) FILTER (WHERE paused) FROM private.personal_strategy_state")
+                r = cur.fetchone()
+                out["db"]["personal_strategy_state"] = {"rows": int(r[0]), "active_count": int(r[1]), "paused_count": int(r[2])}
+            if out["db"]["tables"]["private.personal_research_requests"]:
+                cur.execute("SELECT count(*) FROM private.personal_research_requests")
+                total = int(cur.fetchone()[0])
+                cur.execute("SELECT kind, status, period_start::text, attempts, left(COALESCE(safe_error,''), 80), requested_at::text FROM private.personal_research_requests ORDER BY requested_at DESC LIMIT 8")
+                out["db"]["personal_research_requests"] = {
+                    "total": total,
+                    "recent": [{"kind": r[0], "status": r[1], "period": r[2], "attempts": int(r[3] or 0), "safe_error": r[4] or None, "at": r[5]} for r in cur.fetchall()],
+                }
+            if out["db"]["tables"]["private.personal_reports"]:
+                cur.execute("SELECT count(*) FROM private.personal_reports")
+                total = int(cur.fetchone()[0])
+                cur.execute("SELECT kind, status, model, created_at::text FROM private.personal_reports ORDER BY created_at DESC LIMIT 5")
+                out["db"]["personal_reports"] = {
+                    "total": total,
+                    "recent": [{"kind": r[0], "status": r[1], "model": r[2], "at": r[3]} for r in cur.fetchall()],
+                }
+
+            if out["db"]["tables"]["private.ceo_capability_revisions"]:
+                cur.execute("SELECT DISTINCT ON (user_id) left(user_id::text, 8), enabled, daily_quota, cooldown_seconds, version FROM private.ceo_capability_revisions ORDER BY user_id, version DESC")
+                out["db"]["ceo_capabilities"] = [{"user_prefix": r[0], "enabled": bool(r[1]), "daily_quota": int(r[2]), "cooldown": int(r[3]), "version": int(r[4])} for r in cur.fetchall()]
+            if out["db"]["tables"]["private.ceo_profile_revisions"]:
+                cur.execute("SELECT DISTINCT ON (profile_id) profile_id, version, approved, route_json FROM private.ceo_profile_revisions ORDER BY profile_id, version DESC")
+                out["db"]["ceo_profiles"] = [{"profile_id": r[0], "version": int(r[1]), "approved": bool(r[2]), "route": r[3]} for r in cur.fetchall()]
+            if out["db"]["tables"]["private.ceo_requests"]:
+                cur.execute("SELECT count(*) FROM private.ceo_requests")
+                total = int(cur.fetchone()[0])
+                cur.execute("SELECT symbol, status, safe_reason, requested_at::text, finished_at::text, audit_json->>'provider', audit_json->>'model', audit_json->>'execution_policy' FROM private.ceo_requests ORDER BY requested_at DESC LIMIT 8")
+                out["db"]["ceo_requests"] = {
+                    "total": total,
+                    "recent": [{"sym": r[0], "status": r[1], "reason": r[2], "req_at": r[3], "fin_at": r[4], "provider": r[5], "model": r[6], "policy": r[7]} for r in cur.fetchall()],
+                }
+
+            if out["db"]["tables"]["private.specialist_product"]:
+                cur.execute("SELECT count(*), count(DISTINCT symbol), max(analysis_as_of)::text, count(*) FILTER (WHERE analysis_as_of >= current_date - 7) FROM private.specialist_product")
+                r = cur.fetchone()
+                cur.execute("SELECT DISTINCT ON (symbol) symbol, analysis_as_of::text, (payload_json ? 'stock_report'), (payload_json ? 'change_analysis') FROM private.specialist_product WHERE symbol IN ('2330','2317','2882','6488') ORDER BY symbol, analysis_as_of DESC, created_at DESC")
+                out["db"]["specialist_product"] = {
+                    "rows": int(r[0]), "distinct_symbols": int(r[1]), "max_as_of": r[2], "recent_7d_rows": int(r[3]),
+                    "samples": [{"sym": x[0], "as_of": x[1], "has_stock_report": bool(x[2]), "has_change_analysis": bool(x[3])} for x in cur.fetchall()],
+                }
+
+            try:
+                cur.execute("SELECT count(*), count(DISTINCT canonical_symbol), max(as_of_date)::text FROM control.stock_insight_v2_snapshots")
+                r = cur.fetchone()
+                out["db"]["insight_v2_snapshots"] = {"rows": int(r[0]), "distinct_symbols": int(r[1]), "max_as_of": r[2]}
+            except Exception as exc:
+                conn.rollback()
+                out["db"]["insight_v2_snapshots"] = {"err": f"{type(exc).__name__}:{str(exc)[:100]}"}
+except Exception as exc:
+    out["db"]["error"] = f"{type(exc).__name__}:{str(exc)[:180]}"
+
+print("OPS_AI_PRIV=" + json.dumps(out, sort_keys=True, ensure_ascii=True), flush=True)
+"""
+
+
+AI_PROBE_MART_SCRIPT = r"""
+import json
+import os
+from packages.ai_insight_engine import (
+    get_llm_model_id,
+    get_llm_thinking_level,
+    is_ai_synthesis_enabled,
+    resolve_gemini_api_key_from_env,
+)
+from packages.postgres_bundle import load_postgres_bundle
+
+out = {"llm_config": {}, "gateway_probe": None, "db": {}}
+
+try:
+    api_key, key_source = resolve_gemini_api_key_from_env()
+    out["llm_config"] = {
+        "key_source": key_source,
+        "configured": bool(api_key),
+        "model": get_llm_model_id(),
+        "thinking_level": get_llm_thinking_level(),
+        "ai_synthesis_enabled": is_ai_synthesis_enabled(),
+    }
+except Exception as exc:
+    out["llm_config"] = {"err": f"{type(exc).__name__}:{str(exc)[:100]}"}
+
+try:
+    from packages.omni_gateway import probe_gateway
+    probe_gateway()
+    out["gateway_probe"] = "PASS"
+except Exception as exc:
+    out["gateway_probe"] = f"{type(exc).__name__}:{str(exc)[:120]}"
+
+try:
+    import psycopg
+    from intelligence_mart.runtime import _settings
+    load_postgres_bundle("JANUS_MART_POSTGRES_BUNDLE", {
+        "PUBLICATION_DB_PASSWORD": ("mart_publication_password", "publication_password"),
+    })
+    settings = _settings("PUBLICATION_DB")
+    with psycopg.connect(
+        host=settings["host"],
+        dbname=settings["name"],
+        user=settings["user"],
+        password=settings["password"],
+        sslmode=os.environ.get("PUBLICATION_DB_SSLMODE", "require"),
+        connect_timeout=5,
+    ) as conn:
+        with conn.cursor() as cur:
+            cur.execute("SET TRANSACTION READ ONLY")
+            cur.execute("SET LOCAL statement_timeout = '15000ms'")
+            cur.execute(
+                "SELECT "
+                "has_table_privilege(current_user, 'private.ceo_requests', 'SELECT'), "
+                "has_table_privilege(current_user, 'private.ceo_requests', 'UPDATE'), "
+                "has_table_privilege(current_user, 'private.specialist_product', 'SELECT'), "
+                "has_table_privilege(current_user, 'control.stock_insight_v2_snapshots', 'SELECT'), "
+                "has_table_privilege(current_user, 'control.stock_insight_v2_snapshots', 'INSERT')"
+            )
+            pr = cur.fetchone()
+            out["db"]["privileges"] = {
+                "ceo_requests_select": bool(pr[0]),
+                "ceo_requests_update": bool(pr[1]),
+                "specialist_product_select": bool(pr[2]),
+                "insight_v2_select": bool(pr[3]),
+                "insight_v2_insert": bool(pr[4]),
+            }
+            cur.execute("SELECT symbol, market, instrument_kind FROM control.ai_insight_v2_target_symbols()")
+            trows = cur.fetchall()
+            out["db"]["target_symbols"] = {
+                "count": len(trows),
+                "sample": [{"sym": r[0], "market": r[1], "kind": r[2]} for r in trows[:15]],
+            }
+            cur.execute(
+                "SELECT canonical_symbol, as_of_date::text, session, mode, model_id, review_status, updated_at::text "
+                "FROM control.stock_insight_v2_snapshots ORDER BY updated_at DESC LIMIT 15"
+            )
+            out["db"]["snapshots_recent"] = [
+                {"sym": r[0], "as_of": r[1], "session": r[2], "mode": r[3], "model": r[4], "review": r[5], "at": r[6]}
+                for r in cur.fetchall()
+            ]
+except Exception as exc:
+    out["db"]["error"] = f"{type(exc).__name__}:{str(exc)[:180]}"
+
+print("OPS_AI_MART=" + json.dumps(out, sort_keys=True, ensure_ascii=True), flush=True)
+"""
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Stage B1/B1.5/B2/D1/D1.5/D2 ops diagnostics and controlled checks.")
     parser.add_argument(
@@ -3493,11 +3848,42 @@ def main() -> None:
             "probe-stock-detail-v2",
             "probe-stage05",
             "populate-stock-detail-v2",
+            "probe-ai-reports",
         ),
         default="full",
     )
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
+
+    if args.mode == "probe-ai-reports":
+        result: dict[str, Any] = {"probe_ai_reports": {}}
+        try:
+            try:
+                result["probe_ai_reports"]["gcp"] = _collect_ai_gcp_metadata()
+            except Exception as exc:
+                result["probe_ai_reports"]["gcp"] = {"error": f"{type(exc).__name__}:{str(exc)[:180]}"}
+            try:
+                result["probe_ai_reports"]["priv"] = _run_ephemeral_diag(
+                    job_name="janus-private-pipeline",
+                    script=AI_PROBE_PRIV_SCRIPT,
+                    marker="OPS_AI_PRIV=",
+                    timeout_seconds="120s",
+                )
+            except Exception as exc:
+                result["probe_ai_reports"]["priv"] = {"error": f"{type(exc).__name__}:{str(exc)[:180]}"}
+            try:
+                result["probe_ai_reports"]["mart"] = _run_ephemeral_diag(
+                    job_name="janus-intelligence-mart",
+                    script=AI_PROBE_MART_SCRIPT,
+                    marker="OPS_AI_MART=",
+                    timeout_seconds="120s",
+                )
+            except Exception as exc:
+                result["probe_ai_reports"]["mart"] = {"error": f"{type(exc).__name__}:{str(exc)[:180]}"}
+        finally:
+            args.output.parent.mkdir(parents=True, exist_ok=True)
+            args.output.write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        return
 
     if args.mode == "populate-stock-detail-v2":
         result: dict[str, Any] = {"populate_stock_detail_v2": {}}

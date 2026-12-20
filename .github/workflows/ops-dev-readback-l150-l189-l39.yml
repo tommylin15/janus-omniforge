@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: diagnose-l189-l39, probe-tpex-etf, jobs-baseline, controlled-etf-sync, probe-daily-failure, probe-daily-details, verify-daily-fix, probe-stock-detail-v2, probe-stage05, populate-stock-detail-v2, or full-readback
+        description: diagnose-l189-l39, probe-tpex-etf, jobs-baseline, controlled-etf-sync, probe-daily-failure, probe-daily-details, verify-daily-fix, probe-stock-detail-v2, probe-stage05, populate-stock-detail-v2, probe-ai-reports, or full-readback
         required: false
         default: 'diagnose-l189-l39'
         type: string
@@ -757,6 +757,33 @@ jobs:
           emit_chunks("s2-pop", data)
           PY
 
+      - name: Run Stage 0 AI reports read-only probe
+        if: inputs.mode == 'probe-ai-reports'
+        run: |
+          python3 scripts/gcp/ops_diagnose_l189_l39.py --mode probe-ai-reports --output /tmp/probe-ai-reports.json
+
+      - name: Emit Stage 0 AI reports probe notices
+        if: always() && inputs.mode == 'probe-ai-reports'
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          def emit_chunks(prefix, obj):
+              text = json.dumps(obj, ensure_ascii=True, separators=(",", ":"))
+              size = 2800
+              parts = [text[i:i+size] for i in range(0, max(1, len(text)), size)]
+              for idx, part in enumerate(parts[:10], 1):
+                  print(f"::notice title={prefix}-{idx}of{len(parts)}::{part}")
+
+          p = Path("/tmp/probe-ai-reports.json")
+          data = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {"missing": True}
+          body = data.get("probe_ai_reports") if isinstance(data.get("probe_ai_reports"), dict) else data
+          emit_chunks("ai-gcp", body.get("gcp", {"missing": True}))
+          emit_chunks("ai-priv", body.get("priv", {"missing": True}))
+          emit_chunks("ai-mart", body.get("mart", {"missing": True}))
+          PY
+
       - name: Upload ops readback artifact
         if: always()
         uses: actions/upload-artifact@v4
@@ -773,6 +800,7 @@ jobs:
             /tmp/probe-stock-detail-v2.json
             /tmp/probe-stage05.json
             /tmp/populate-stock-detail-v2.json
+            /tmp/probe-ai-reports.json
             /tmp/ops-readback.json
           if-no-files-found: ignore
           retention-days: 7
