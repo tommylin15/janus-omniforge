@@ -166,7 +166,8 @@ def test_approved_risk_forecast_keeps_original_baseline_immutable_and_validated(
 
 
 def test_compact_ceo_fact_pack_bounds_272kb_baseline_under_28kb():
-    from intelligence_mart.product_runtime import _compact_ceo_fact_pack
+    from types import SimpleNamespace
+    from intelligence_mart.product_runtime import execute_ceo
     from intelligence_mart.provider_routing import _prompt
 
     product = baseline_projection(*product_inputs())
@@ -174,16 +175,25 @@ def test_compact_ceo_fact_pack_bounds_272kb_baseline_under_28kb():
     bloated['change_analysis'] = {'postmarket': {'observations': [{'headline': 'x' * 50000}] * 3}}
     bloated['analyst_inputs'] = {'big': 'y' * 120000}
     bloated['stock_report'] = {'big': 'z' * 40000}
-    compact = _compact_ceo_fact_pack(bloated)
-    inputs = {
-        'fact_pack': compact,
-        'validated_role_artifact_hashes': [a['output_hash'] for a in bloated['specialists']],
-        'canonical_numbers_are_read_only': True,
-        'previous_analysis': None,
-        'numeric_facts': {},
-        'numeric_claim_policy': 'no digits',
+    bloated['content_hash'] = content_hash({k: v for k, v in bloated.items() if k != 'content_hash'})
+    request = {
+        'request_id': 'req-272k', 'symbol': '2330', 'baseline_json': bloated,
+        'baseline_hash': bloated['content_hash'], 'profile_id': 'default', 'profile_version': 2,
     }
-    prompt = _prompt('ceo', inputs)
+    captured = {}
+    class Router:
+        def invoke(self, role, value):
+            captured.update(value)
+            return SimpleNamespace(
+                status='succeeded', output=ceo_output(bloated), attempts=[],
+                routing={'routing_hash': 'h', 'providers': ['gemini'],
+                         'execution_providers': ['gemini'], 'execution_policy': 'omniagent_gateway_gemini_lite_only'},
+                provider='gemini', model='gemini-3.5-flash-lite',
+            )
+    state, report, _audit, reason = execute_ceo(request, Router())
+    assert state == 'PARTIAL' and report is not None and reason is None
+    assert len(captured['validated_specialists']) == 5
+    assert 'specialists' not in captured['fact_pack']
+    assert [s['output_hash'] for s in captured['validated_specialists']] == [a['output_hash'] for a in bloated['specialists']]
+    prompt = _prompt('ceo', captured)
     assert len(prompt.encode('utf-8')) < 28000
-    assert len(compact['specialists']) == 5
-    assert [s['output_hash'] for s in compact['specialists']] == [a['output_hash'] for a in bloated['specialists']]

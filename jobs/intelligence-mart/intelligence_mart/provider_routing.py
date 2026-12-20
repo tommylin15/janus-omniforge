@@ -84,7 +84,7 @@ def _prompt(role: str, role_input: dict[str, Any]) -> str:
         "只輸出單一 JSON object，不要 Markdown 圍欄或額外欄位。所有 schema required 欄位必填。"
         "stance 限 bullish, neutral, bearish, insufficient_data；thesis 可為 null，"
         "但方向性立場須有附 evidence_ids 的 thesis。所有 claim 必須含 text/evidence_ids，"
-        "所有 evidence_ids 必須逐字抄自 fact_pack.specialists[].evidence_ids，嚴禁杜撰 ev-。"
+        "所有 evidence_ids 必須逐字抄自 validated_specialists[].evidence_ids，嚴禁杜撰 ev-。"
         "confidence 是 0 到 1 的 JSON number，不是獲利機率。"
         "validated_role_artifact_hashes 必須逐一照抄輸入的五個 sha256，不能換順序或數值。"
         "previous_analysis 為 null 時 change_since_previous_analysis 必須是空陣列。"

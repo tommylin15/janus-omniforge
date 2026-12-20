@@ -4307,23 +4307,29 @@ try:
             baseline = dict(row["payload_json"])
             raw_bytes = int(row["raw_bytes"] or 0)
             baseline_hash = baseline["content_hash"]
+            compact_pack = _compact_ceo_fact_pack(baseline)
+            compact_specialists = compact_pack.pop("specialists")
             inputs_preview = {
-                "fact_pack": _compact_ceo_fact_pack(baseline),
+                "fact_pack": compact_pack,
+                "validated_specialists": compact_specialists,
                 "validated_role_artifact_hashes": [a["output_hash"] for a in baseline["specialists"]],
                 "canonical_numbers_are_read_only": True,
                 "previous_analysis": None,
                 "numeric_facts": numeric_facts(baseline),
                 "numeric_claim_policy": (
-                    "Prefer narrative prose without ANY digits 0-9. Any number in claim text or missing_information "
-                    "must appear as an exact numeric_facts key=value binding. Do not write dates, stock codes, day counts, "
-                    "or numbered bullets outside a binding. The canonical UI already displays formatted numbers."
+                    "Prefer narrative prose without numbers. Any number in claim text or missing_information "
+                    "must appear as an exact numeric_facts key=value binding. Do not repeat numeric dates, horizons or stock codes "
+                    "outside a binding. The canonical UI already displays formatted numbers."
                 ),
             }
             prompt_bytes = len(_prompt("ceo", inputs_preview).encode("utf-8"))
             if prompt_bytes > 28_000:
-                inputs_preview["fact_pack"] = _compact_ceo_fact_pack(
+                compact_pack = _compact_ceo_fact_pack(
                     baseline, max_evidence=4, max_plain=120, max_missing=8
                 )
+                compact_specialists = compact_pack.pop("specialists")
+                inputs_preview["fact_pack"] = compact_pack
+                inputs_preview["validated_specialists"] = compact_specialists
                 prompt_bytes = len(_prompt("ceo", inputs_preview).encode("utf-8"))
             req_id = str(uuid4())
             request = {
