@@ -2652,6 +2652,361 @@ print("OPS_VERIFY_SUPP=" + json.dumps(supp_out, sort_keys=True, ensure_ascii=Tru
 """
 
 
+STOCK_DETAIL_V2_PROBE_SCRIPT = r"""
+from datetime import datetime, timezone
+import json
+import os
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+# 1. OPS_S0_NATURAL=
+natural_out = {}
+try:
+    from ingestion_core.__main__ import _control_plane
+    from ingestion_core.stage import GcsObjectStore
+
+    control = _control_plane()
+    recent_eids = []
+    try:
+        with control._tx() as cur:
+            cur.execute("SET TRANSACTION READ ONLY")
+            cur.execute("SET LOCAL statement_timeout = '15000ms'")
+
+            cur.execute(
+                "SELECT occurrence_id, state->>'batch', state->>'status', state->>'origin', "
+                "left(COALESCE(state->>'reason', state->>'error', ''), 80), updated_at::text "
+                "FROM control.batch_occurrences "
+                "WHERE state->>'batch' IN ('ingestion', 'market-screening', 'private', 'serving-prune') "
+                "  AND updated_at >= '2026-12-08T00:00:00Z'::timestamptz "
+                "ORDER BY updated_at DESC, occurrence_id LIMIT 60"
+            )
+            natural_out["batch_occurrences"] = [
+                {
+                    "id": str(r[0]),
+                    "b": r[1],
+                    "s": r[2],
+                    "o": r[3],
+                    "r": r[4] or None,
+                    "u": str(r[5])[:19] if r[5] else None,
+                }
+                for r in cur.fetchall()
+            ]
+
+            cur.execute(
+                "SELECT demanded, status, count(*) "
+                "FROM control.stock_supplement_requests "
+                "GROUP BY demanded, status ORDER BY demanded DESC, status"
+            )
+            natural_out["supp_counts"] = [
+                {"d": bool(r[0]), "s": str(r[1]), "n": int(r[2])}
+                for r in cur.fetchall()
+            ]
+
+            cur.execute(
+                "SELECT symbol, status, attempts, finished_at::text, receipt->'errors' "
+                "FROM control.stock_supplement_requests "
+                "WHERE demanded = true AND status <> 'succeeded' "
+                "ORDER BY updated_at DESC LIMIT 20"
+            )
+            natural_out["supp_non_ok"] = [
+                {
+                    "sym": str(r[0]),
+                    "s": str(r[1]),
+                    "a": int(r[2]),
+                    "f": str(r[3])[:19] if r[3] else None,
+                    "err": r[4] or [],
+                }
+                for r in cur.fetchall()
+            ]
+
+            cur.execute(
+                "SELECT symbol, status, attempts, finished_at::text, receipt->'errors' "
+                "FROM control.stock_supplement_requests "
+                "WHERE symbol = ANY(%s) ORDER BY symbol",
+                (["2891", "3491", "3363", "2413", "2344"],),
+            )
+            natural_out["supp_focus"] = [
+                {
+                    "sym": str(r[0]),
+                    "s": str(r[1]),
+                    "a": int(r[2]),
+                    "f": str(r[3])[:19] if r[3] else None,
+                    "err": r[4] or [],
+                }
+                for r in cur.fetchall()
+            ]
+
+            cur.execute(
+                "SELECT execution_id::text, status, requested_at::text, finished_at::text, error_code "
+                "FROM control.executions "
+                "WHERE COALESCE(request_options->>'operation', '') <> 'stock-supplement' "
+                "  AND trigger_type = 'collection' "
+                "ORDER BY requested_at DESC LIMIT 3"
+            )
+            natural_out["recent_execs"] = [
+                {
+                    "eid": str(r[0]),
+                    "s": str(r[1]),
+                    "req": str(r[2])[:19] if r[2] else None,
+                    "fin": str(r[3])[:19] if r[3] else None,
+                    "err": r[4],
+                }
+                for r in cur.fetchall()
+            ]
+            recent_eids = [row["eid"] for row in natural_out["recent_execs"]]
+    finally:
+        control.close()
+
+    core_bucket = os.environ.get("CORE_BUCKET", "").strip()
+    if core_bucket and recent_eids:
+        store = GcsObjectStore(core_bucket)
+        try:
+            raw_inv = store.read(f"executions/{recent_eids[0]}/coverage-inventory.json")
+            doc = json.loads(raw_inv.decode("utf-8"))
+            items = [it for it in (doc.get("items") or []) if isinstance(it, dict)]
+            unaccepted = [
+                {
+                    "ds": it.get("dataset"),
+                    "m": it.get("market"),
+                    "src": it.get("source"),
+                    "s": it.get("status"),
+                    "exp": it.get("expected_count"),
+                    "rec": it.get("received_count"),
+                    "rsn": it.get("reason"),
+                }
+                for it in items
+                if not it.get("coverage_accepted")
+            ]
+            natural_out["latest_cov"] = {
+                "eid": recent_eids[0],
+                "status": doc.get("coverage_status"),
+                "accepted": doc.get("coverage_accepted"),
+                "total_items": len(items),
+                "unaccepted_count": len(unaccepted),
+                "unaccepted": unaccepted[:15],
+            }
+        except Exception as exc:
+            natural_out["latest_cov_err"] = f"{type(exc).__name__}:{str(exc)[:120]}"
+except Exception as exc:
+    natural_out["error"] = f"{type(exc).__name__}:{str(exc)[:160]}"
+
+print("OPS_S0_NATURAL=" + json.dumps(natural_out, sort_keys=True, ensure_ascii=True), flush=True)
+
+# 2. OPS_S0_SCHEMAS=
+schemas_out = {}
+try:
+    from packages.taiwan_proxy import ProxyFetchError, fetch_bytes_via_proxy, should_use_official_proxy
+
+    def _get_bytes(url, max_bytes=None, force_direct=False):
+        if not force_direct and should_use_official_proxy(url):
+            try:
+                raw = fetch_bytes_via_proxy(url, timeout_seconds=10.0, require_json=False)
+                return {"via": "proxy", "http": 200, "len": len(raw)}, raw
+            except (ProxyFetchError, HTTPError, OSError, ValueError) as exc:
+                proxy_err = f"{type(exc).__name__}:{str(exc)[:80]}"
+        else:
+            proxy_err = None
+        req = Request(
+            url,
+            headers={
+                "User-Agent": "Mozilla/5.0 (compatible; JanusAI-Probe/1.0)",
+                "Accept": "application/json,text/csv,*/*;q=0.8",
+            },
+        )
+        try:
+            with urlopen(req, timeout=10) as resp:
+                raw = resp.read() if max_bytes is None else resp.read(max_bytes)
+                meta = {
+                    "via": "direct",
+                    "http": resp.status,
+                    "ct": resp.headers.get_content_type(),
+                    "len": len(raw),
+                }
+                if proxy_err:
+                    meta["proxy_err"] = proxy_err
+                return meta, raw
+        except HTTPError as exc:
+            meta = {"via": "direct", "http": exc.code, "err": str(exc)[:80]}
+            if proxy_err:
+                meta["proxy_err"] = proxy_err
+            return meta, None
+        except Exception as exc:
+            meta = {"via": "direct", "http": None, "err": f"{type(exc).__name__}:{str(exc)[:80]}"}
+            if proxy_err:
+                meta["proxy_err"] = proxy_err
+            return meta, None
+
+    def _clip_row(row):
+        if not isinstance(row, dict):
+            return str(row)[:80]
+        out = {}
+        for k, v in list(row.items())[:24]:
+            out[str(k)] = str(v)[:36] if v is not None else None
+        return out
+
+    def _probe_json_list(name, url, target_sym):
+        meta, raw = _get_bytes(url)
+        info = {"meta": meta}
+        if raw:
+            try:
+                doc = json.loads(raw.decode("utf-8-sig"))
+                if isinstance(doc, list):
+                    info["count"] = len(doc)
+                    if doc and isinstance(doc[0], dict):
+                        info["keys"] = list(doc[0].keys())[:45]
+                        match = next(
+                            (
+                                r for r in doc
+                                if isinstance(r, dict)
+                                and str(
+                                    r.get("公司代號")
+                                    or r.get("SecuritiesCompanyCode")
+                                    or ""
+                                ).strip() == target_sym
+                            ),
+                            doc[0],
+                        )
+                        info["sample"] = _clip_row(match)
+                else:
+                    info["type"] = type(doc).__name__
+            except Exception as exc:
+                info["parse_err"] = f"{type(exc).__name__}:{str(exc)[:100]}"
+        schemas_out[name] = info
+
+    _probe_json_list("twse_profile", "https://openapi.twse.com.tw/v1/opendata/t187ap03_L", "2330")
+    _probe_json_list("tpex_profile", "https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap03_O", "6488")
+    _probe_json_list("twse_bs", "https://openapi.twse.com.tw/v1/opendata/t187ap07_L_ci", "2330")
+    _probe_json_list("tpex_bs", "https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap07_O_ci", "6488")
+    _probe_json_list("twse_is", "https://openapi.twse.com.tw/v1/opendata/t187ap06_L_ci", "2330")
+    _probe_json_list("tpex_is", "https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap06_O_ci", "6488")
+
+    for tname, turl in (
+        ("tdcc_openapi", "https://openapi.tdcc.com.tw/v1/opendata/1-5"),
+        ("tdcc_smart", "https://smart.tdcc.com.tw/opendata/getOD.ashx?id=1-5"),
+    ):
+        meta, raw = _get_bytes(turl, max_bytes=65536, force_direct=True)
+        entry = {"meta": meta}
+        if raw:
+            text = raw.decode("utf-8-sig", "replace")
+            head = text.lstrip()[:1]
+            if head in ("[", "{"):
+                entry["fmt"] = "json"
+                entry["head"] = text[:500]
+            else:
+                lines = text.splitlines()
+                entry["fmt"] = "text"
+                entry["lines_in_64k"] = len(lines)
+                entry["head_lines"] = [ln[:120] for ln in lines[:4]]
+        schemas_out[tname] = entry
+
+    for sname, surl in (
+        ("twse_conf_paths", "https://openapi.twse.com.tw/v1/swagger.json"),
+        ("tpex_conf_paths", "https://www.tpex.org.tw/openapi/swagger.json"),
+    ):
+        meta, raw = _get_bytes(surl)
+        info = {"meta": meta}
+        if raw:
+            try:
+                doc = json.loads(raw.decode("utf-8-sig"))
+                paths = doc.get("paths") or {}
+                hits = []
+                for p in sorted(paths):
+                    methods = paths[p]
+                    summary = ""
+                    if isinstance(methods, dict) and isinstance(methods.get("get"), dict):
+                        summary = str(methods["get"].get("summary") or "")
+                    blob = (p + " " + summary).lower()
+                    if any(k in blob for k in ("法說", "conference", "investor", "t187ap")):
+                        hits.append({"p": p, "s": summary[:40]})
+                        if len(hits) >= 25:
+                            break
+                info["total_paths"] = len(paths)
+                info["hits"] = hits
+            except Exception as exc:
+                info["parse_err"] = f"{type(exc).__name__}:{str(exc)[:100]}"
+        schemas_out[sname] = info
+except Exception as exc:
+    schemas_out["error"] = f"{type(exc).__name__}:{str(exc)[:160]}"
+
+print("OPS_S0_SCHEMAS=" + json.dumps(schemas_out, sort_keys=True, ensure_ascii=True), flush=True)
+
+# 3. OPS_S0_CAPACITY=
+cap_out = {}
+core = None
+try:
+    from ingestion_core.__main__ import _control_plane, _iceberg_core
+    from ingestion_core.data_supplement import _rows
+
+    control = _control_plane()
+    try:
+        with control._tx() as cur:
+            cur.execute("SET TRANSACTION READ ONLY")
+            cur.execute("SET LOCAL statement_timeout = '15000ms'")
+
+            cur.execute(
+                "SELECT pg_database_size(current_database()), "
+                "pg_total_relation_size('control.market_serving_recent'), "
+                "pg_total_relation_size('control.stock_serving_recent')"
+            )
+            r = cur.fetchone()
+            cap_out["db_bytes"] = int(r[0]) if r and r[0] is not None else None
+            cap_out["market_serving_bytes"] = int(r[1]) if r and r[1] is not None else None
+            cap_out["stock_serving_bytes"] = int(r[2]) if r and r[2] is not None else None
+
+            cur.execute(
+                "SELECT dataset_id, count(*), sum(octet_length(payload_json::text)) "
+                "FROM control.market_serving_recent GROUP BY dataset_id ORDER BY dataset_id"
+            )
+            cap_out["market_serving_by_ds"] = [
+                {"ds": str(x[0]), "rows": int(x[1]), "json_bytes": int(x[2] or 0)}
+                for x in cur.fetchall()
+            ]
+
+            cur.execute(
+                "SELECT count(*), count(DISTINCT symbol), min(sort_at)::text, max(sort_at)::text, "
+                "round(avg(octet_length(payload_json::text)))::bigint "
+                "FROM control.market_serving_recent "
+                "WHERE dataset_id = %s AND payload_json->>'metric' = %s",
+                ("financials", "monthly_revenue"),
+            )
+            rv = cur.fetchone()
+            cap_out["serving_monthly_revenue"] = {
+                "rows": int(rv[0]) if rv else 0,
+                "symbols": int(rv[1]) if rv else 0,
+                "min_sort_at": str(rv[2])[:10] if rv and rv[2] else None,
+                "max_sort_at": str(rv[3])[:10] if rv and rv[3] else None,
+                "avg_json_bytes": int(rv[4]) if rv and rv[4] is not None else None,
+            }
+    finally:
+        control.close()
+
+    core_bucket = os.environ.get("CORE_BUCKET", "").strip()
+    if core_bucket:
+        core = _iceberg_core(core_bucket, read_only=True)
+        fin_2330 = _rows(core, "financials", ("2330",))
+        rev_periods = sorted({
+            (int(r["fiscal_year"]), int(r["fiscal_month"]))
+            for r in fin_2330
+            if str(r.get("metric", "")).startswith("monthly_revenue")
+            and r.get("fiscal_year") is not None
+            and r.get("fiscal_month") is not None
+        })
+        cap_out["core_2330_revenue"] = {
+            "total_fin_rows": len(fin_2330),
+            "distinct_months": len(rev_periods),
+            "min_ym": f"{rev_periods[0][0]}-{rev_periods[0][1]:02d}" if rev_periods else None,
+            "max_ym": f"{rev_periods[-1][0]}-{rev_periods[-1][1]:02d}" if rev_periods else None,
+        }
+except Exception as exc:
+    cap_out["error"] = f"{type(exc).__name__}:{str(exc)[:160]}"
+finally:
+    if core is not None:
+        core.close()
+
+print("OPS_S0_CAPACITY=" + json.dumps(cap_out, sort_keys=True, ensure_ascii=True), flush=True)
+"""
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Stage B1/B1.5/B2/D1/D1.5/D2 ops diagnostics and controlled checks.")
     parser.add_argument(
@@ -2664,11 +3019,33 @@ def main() -> None:
             "probe-daily-failure",
             "probe-daily-details",
             "verify-daily-fix",
+            "probe-stock-detail-v2",
         ),
         default="full",
     )
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
+
+    if args.mode == "probe-stock-detail-v2":
+        result: dict[str, Any] = {"probe_stock_detail_v2": {}}
+        try:
+            result["probe_stock_detail_v2"] = _run_ephemeral_multi_diag(
+                job_name="janus-ingestion-core",
+                script=STOCK_DETAIL_V2_PROBE_SCRIPT,
+                markers={
+                    "natural": "OPS_S0_NATURAL=",
+                    "schemas": "OPS_S0_SCHEMAS=",
+                    "capacity": "OPS_S0_CAPACITY=",
+                },
+                timeout_seconds="180s",
+            )
+        except Exception as exc:
+            result["fatal_error"] = f"{type(exc).__name__}:{str(exc)[:180]}"
+            raise
+        finally:
+            args.output.parent.mkdir(parents=True, exist_ok=True)
+            args.output.write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        return
 
     if args.mode == "verify-daily-fix":
         result: dict[str, Any] = {"job": {}, "verify_daily_fix": {}}

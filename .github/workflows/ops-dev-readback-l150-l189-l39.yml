@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: diagnose-l189-l39, probe-tpex-etf, jobs-baseline, controlled-etf-sync, probe-daily-failure, probe-daily-details, verify-daily-fix, or full-readback
+        description: diagnose-l189-l39, probe-tpex-etf, jobs-baseline, controlled-etf-sync, probe-daily-failure, probe-daily-details, verify-daily-fix, probe-stock-detail-v2, or full-readback
         required: false
         default: 'diagnose-l189-l39'
         type: string
@@ -597,6 +597,74 @@ jobs:
           emit_chunks("verify-supp", vdf.get("supp", {"missing": True}))
           PY
 
+      - name: Run Stage 0 natural tick and Stock Detail v2 probe
+        if: inputs.mode == 'probe-stock-detail-v2'
+        run: |
+          python3 scripts/gcp/ops_diagnose_l189_l39.py --mode probe-stock-detail-v2 --output /tmp/probe-stock-detail-v2.json
+
+      - name: Emit Stage 0 natural tick notices
+        if: always() && inputs.mode == 'probe-stock-detail-v2'
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          def emit_chunks(prefix, obj):
+              text = json.dumps(obj, ensure_ascii=True, separators=(",", ":"))
+              size = 2800
+              parts = [text[i:i+size] for i in range(0, max(1, len(text)), size)]
+              for idx, part in enumerate(parts[:10], 1):
+                  print(f"::notice title={prefix}-{idx}of{len(parts)}::{part}")
+
+          p = Path("/tmp/probe-stock-detail-v2.json")
+          data = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {"missing": True}
+          s0 = data.get("probe_stock_detail_v2") if isinstance(data.get("probe_stock_detail_v2"), dict) else {}
+          payload = s0.get("natural", {"missing": True})
+          if data.get("fatal_error"):
+              payload = {"fatal_error": data["fatal_error"], "natural": payload}
+          emit_chunks("s0-natural", payload)
+          PY
+
+      - name: Emit Stage 0 external schema notices
+        if: always() && inputs.mode == 'probe-stock-detail-v2'
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          def emit_chunks(prefix, obj):
+              text = json.dumps(obj, ensure_ascii=True, separators=(",", ":"))
+              size = 2800
+              parts = [text[i:i+size] for i in range(0, max(1, len(text)), size)]
+              for idx, part in enumerate(parts[:10], 1):
+                  print(f"::notice title={prefix}-{idx}of{len(parts)}::{part}")
+
+          p = Path("/tmp/probe-stock-detail-v2.json")
+          data = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {"missing": True}
+          s0 = data.get("probe_stock_detail_v2") if isinstance(data.get("probe_stock_detail_v2"), dict) else {}
+          emit_chunks("s0-schemas", s0.get("schemas", {"missing": True}))
+          PY
+
+      - name: Emit Stage 0 DB and Core capacity notices
+        if: always() && inputs.mode == 'probe-stock-detail-v2'
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          def emit_chunks(prefix, obj):
+              text = json.dumps(obj, ensure_ascii=True, separators=(",", ":"))
+              size = 2800
+              parts = [text[i:i+size] for i in range(0, max(1, len(text)), size)]
+              for idx, part in enumerate(parts[:10], 1):
+                  print(f"::notice title={prefix}-{idx}of{len(parts)}::{part}")
+
+          p = Path("/tmp/probe-stock-detail-v2.json")
+          data = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {"missing": True}
+          s0 = data.get("probe_stock_detail_v2") if isinstance(data.get("probe_stock_detail_v2"), dict) else {}
+          emit_chunks("s0-capacity", s0.get("capacity", {"missing": True}))
+          PY
+
       - name: Upload ops readback artifact
         if: always()
         uses: actions/upload-artifact@v4
@@ -610,6 +678,7 @@ jobs:
             /tmp/probe-daily-failure.json
             /tmp/probe-daily-details.json
             /tmp/verify-daily-fix.json
+            /tmp/probe-stock-detail-v2.json
             /tmp/ops-readback.json
           if-no-files-found: ignore
           retention-days: 7
