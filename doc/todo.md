@@ -1,6 +1,23 @@
 # Janus — 唯一 Active TODO
 
-## 2026-12-08｜修復每日 18:30 盤後排程連環失敗與 stock_supplement 卡死（Stage D1/D1.5 根因實證／Proxy 路由＋TPEx 官網端點＋游標防線＋補齊邏輯修復／CI 與 GHCR 四支 Jobs Rollout／受控 Pipeline A EOD 全鏈 PASS；下一次 18:30 自然排程待觀察）
+## 2026-12-20｜盤後排程改 22:30 修復每日連環失敗（L19）＋個股頁圖資 v2 全 10 項擴充（L337–L347）上線驗收
+
+- [x] **根因實證（Stage 0 `#50578906939`／Stage 0.5 `#50579921496` PASS）**：確認 2026-12-08～12-18 連續 9 個平日 `18:30`（台北時間）失敗皆因 6 支信用／當沖資料集於 `18:30–19:18` 後始公布（當晚僅該 6 支回傳 `rows=0`）；重測 `2026-12-18` 六支全數 100% 取得（`twse-financing` 1321、`twse-sbl` 1323、`twse-dt` 1259、`tpex-financing` 930、`tpex-sbl` 940、`tpex-dt` 855）。另確認 TWSE/TPEx 第 12 款重大訊息含法說會時間／地點；PG 總量 `1.59 GB` 具 61 個月營收保留空間。
+- [x] **工程實作與 Dev Migration `084`（`6965af91`／`3fc7f5ea`；`ci-v2` `#50581357075` PASS）**：
+  - Pipeline A（`ingestion`、`market-screening`、`private`、`serving-prune`）由 `18:30` 改為 **`22:30` Asia/Taipei**（對齊既有 `30 */2 * * *` Cloud Scheduler，零新增資源；相容 `/22` 與歷史 `/18` 收據）。
+  - 套用 Dev PostgreSQL **Migration `084_stock_detail_v2_publications`**（[#50581681694](https://github.com/tommylin15/janus-omniforge/actions/runs/50581681694) PASS）：建立 `control.stock_company_profiles`、`control.stock_detail_publications` 與 `publication.*` `security_barrier` 視圖。
+  - 新增確定性運算引擎 `packages/stock_detail_v2.py`、`jobs/ingestion-core/ingestion_core/stock_detail_v2_sync.py`、`jobs/intelligence-mart/intelligence_mart/stock_detail_pub.py`、`GET /api/v1/public/stocks/{symbol}/detail-v2`、`visual-series` 資券／當沖 4 指標、營收保留放寬至 `61` 個月（`1900` 天），及 Flutter 個股頁 MACD(12,26,9)／RSI(6,12)／累計 YoY／近 N 個月新高橫幅與 7 張 v2 資訊卡。
+- [x] **初版 `3fc7f5ea` 與兩項線上修正版 `31c71437` 發布與 100% 切流 PASS（保留 `3fc7f5ea` 回退）**：
+  - 初版 `3fc7f5ea`：Release [#50581955525](https://github.com/tommylin15/janus-omniforge/actions/runs/50581955525) → Candidate [#50582495864](https://github.com/tommylin15/janus-omniforge/actions/runs/50582495864) → Auth Boundary [#50582694572](https://github.com/tommylin15/janus-omniforge/actions/runs/50582694572) → Jobs Baseline（`70bbb13e`）[#50581684454](https://github.com/tommylin15/janus-omniforge/actions/runs/50581684454) → Jobs Rollout [#50582866582](https://github.com/tommylin15/janus-omniforge/actions/runs/50582866582) PASS；首次 API-only 切流 [#50584538605](https://github.com/tommylin15/janus-omniforge/actions/runs/50584538605) 因遺漏 `skopeo` 失敗（無流量異動），經 `0c62c51b` 改用公開 `ghcr_public_inspect.py` 後 [#50585505227](https://github.com/tommylin15/janus-omniforge/actions/runs/50585505227) PASS（`janus-api-00746-xox`）。首次資料回補 [#50584551291](https://github.com/tommylin15/janus-omniforge/actions/runs/50584551291) 因 `janus-intelligence-mart` `1 GiB` 容器一次載入全表 JSONB 失敗。
+  - **修正版 `31c71437a1f4e0b607762093ab291a7487fde568`**（修正 `services/api/public_runtime.py` `market-activity` 連字號對應底線＋改寫 `stock_detail_pub.py` 為純純量串流 `fetchmany(5000)` 與分批多列 upsert＋`tests/test_stock_detail_v2.py`）：`ci-v2` [#50586316647](https://github.com/tommylin15/janus-omniforge/actions/runs/50586316647) PASS → Full Release [#50586530422](https://github.com/tommylin15/janus-omniforge/actions/runs/50586530422) PASS → 0% Candidate（`3870a2b7`）[#50587187132](https://github.com/tommylin15/janus-omniforge/actions/runs/50587187132) PASS → Jobs Baseline（`3fc7f5ea`）[#50587187698](https://github.com/tommylin15/janus-omniforge/actions/runs/50587187698) PASS →（`c2e5f55b` [#50587464076](https://github.com/tommylin15/janus-omniforge/actions/runs/50587464076) 因請求檔 SHA 誤植失敗，無 GCP 異動）→ Auth Boundary（`aefb9df5`）[#50587686455](https://github.com/tommylin15/janus-omniforge/actions/runs/50587686455) PASS → 四支 Jobs Rollout（`536f9e4d`）[#50587844645](https://github.com/tommylin15/janus-omniforge/actions/runs/50587844645) PASS → Dev API 100% 切流（`46f24525`）[#50609619414](https://github.com/tommylin15/janus-omniforge/actions/runs/50609619414) PASS（`janus-api-00748-zid`、`ghcr.io/tommylin15/janus-api@sha256:a35e26b91259f2748fd5056924260740cc49e6e3c52a7c3968734291a213b28b`；API 與四支 Jobs 皆保留 `3fc7f5ea` 精確 digest 可逆回退）。
+- [x] **個股頁圖資 v2 實庫資料回補（`#50609619567` PASS）**：
+  - `ingestion-core`（`janus-ingestion-core-vw6cj`）：公司基本資料 `2,005` 檔、TDCC 集保籌碼 `2,007` 檔（資料日 `2026-12-18`、解析 `3,003` 檔）、第 12 款法說會累積 `22` 檔（`twse_raw=2`, `tpex_raw=6`, `matched=1`, `errors=[]`）、財報比率 `1,995` 檔（`income=1999`, `balance=1999`, `endpoint_warnings=0`）；重點 5 年營收回填檢查 `13` 檔，`11` 檔已達 `>=48` 個月略過，僅金控 `2882`/`2881` 觸發 FinMind `ValueError`（維持 `29` 個月）。
+  - `intelligence-mart`（`janus-intelligence-mart-8qzs4`）：串流版於 `1 GiB` RAM 完成 **`13,549`** 檔運算，寫入 **`40,647`** 筆（`peer_pe_v1`、`attributes_v1`、`bull_bear_v1`）。
+- [x] **受控 Pipeline A EOD（`2026-12-18`）與 Post-EOD Live HTTP 讀回 PASS（`#50617248634`）**：
+  - 補齊輪 [#50610480850](https://github.com/tommylin15/janus-omniforge/actions/runs/50610480850) 中 `janus-ingestion-core-8tt8s`（`46m14.79s` 補齊 `2026-12-08`～`12-18` 九日資料）與 `janus-intelligence-mart-q5skd`（`14m19.15s`）皆成功，僅控制器達 `3000s` 等待上限安全恢復排程；隨即穩態重跑 **`three-pipeline-acceptance-dev.yml` [#50617248634](https://github.com/tommylin15/janus-omniforge/actions/runs/50617248634) PASS**（`phase=PASS`, `janus-batch-controller-492p4`, `new_resources=0`, `source_sha=31c71437a1f4e0b607762093ab291a7487fde568`）。
+  - 獨立 Live HTTP 讀回（`https://janus-api-2oo7qbkd5q-uc.a.run.app`）：`/app/build-id.txt`=`200`（`31c71437a1f4e0b607762093ab291a7487fde568`）、`/health`=`200`、`/api/v1/public/health`=`200`、匿名 `/api/v1/me/profile`=`401`；`2330` 資券當沖四指標全數 `200 available` 且推進至 **`2026-12-18`**（`margin_balance=27964` [10], `margin_short_balance=18000` [9], `sbl_short_balance=12663514` [9], `day_trade_shares=11881000` [10]）；`2330` `detail-v2`（`pe=21.63/19.85, n=170`, `attr=69.3/56.0/22.5`, `bb=+1/6/-2/4`, `tdcc=2026-12-18 major400=86.81%`, `ratio=2026Q3 roe=29.18% debt=29.94%`）、`6488`（`pe=29.79/19.85, n=170`, `attr=87.3/33.1/21.2`, `bb=+1/6/-4/6`, `tdcc=2026-12-18 major400=71.66%`, `ratio=2026Q3 roe=4.92% debt=51.64%`）、`8096`（`status=available`, `pe=5.69/8.86, n=31`, `conf=available 2026-12-22 14:00`）、`1259`（`status=available`, `pe=17.76/12.75, n=34`, `conf=available 2026-12-22 14:30`）；`revenue` 5 年走勢 `2330`／`6488` 皆 `72` 個月（`2020-12-31..2026-11-30`），`2882`／`2881` 為 `29` 個月。
+
+## 2026-12-08｜修復每日 18:30 盤後排程連環失敗與 stock_supplement 卡死（Stage D1/D1.5 根因實證／Proxy 路由＋TPEx 官網端點＋游標防線＋補齊邏輯修復／CI 與 GHCR 四支 Jobs Rollout／受控 Pipeline A EOD 全鏈 PASS；2026-12-20 已改排 22:30，下一次自然排程待觀察）
 
 - [x] **Stage D1 / D1.5 線上唯讀根因定位（`#47834544282`／`#47836477571` PASS）**：於 `99df4324`（`probe-daily-failure`）與 `2ae8702d`（`probe-daily-details`）實測確認自 `2026-10-29` 起共 30 個平日 `ingestion/18` 全數失敗之 7 項根因：(1) `us-central1` 直連 TWSE `MI_MARGN`/`T86`/`TWT93U`/`TWTB4U` 遭 WAF 阻斷（`HTTPError 307` HTML）；(2) `T86?selectType=ALL` 回應約 `1.89MB` 逼近 proxy `2MB` 上限；(3) `tpex-financing`／`tpex-securities-lending-short` 原 OpenAPI 無日期參數且於 18:54–21:50 台北時間仍滯後前日導致 `0/900`，卻在 `__main__.py` 誤設 `successful=True` 推進游標且 `_cursor_is_fresh` 未檢查 `coverage_accepted=False`；(4) `normalise_market_activity` 未略過 `TWTB4U` Table 0 市場總計列（`symbol="None"`）；(5) `stock_supplement` `2891` `revenue` 因歷史 MOPS 列 `fiscal_month=None`/`period_basis=None` 引發 `TypeError: int(None)`；(6) `3491` `ohlcv` 因單日無交易全零停牌列（`2026-07-15`）觸發 `INVALID_PRICE`；(7) `3363`/`2413`/`2344` `valuation` 因虧損期間無 PE（`pb_ratio=ready` 滿 25 個月但 `pe_ratio=partial_history`）未達 `two_year_ready == 2` 而長期回傳 `partial` 強制 `exit(1)`。
 - [x] **工程修復與離線單元測試（Commits `064fe6b5`／`70bbb13e`；`ci-v2.yml` `#47968838922` PASS）**：
@@ -16,7 +33,7 @@
     - `control.batch_occurrences` `controlled/eod/2026-12-07/18` 四階段全數 `succeeded`：`ingestion`（`janus-ingestion-core-wqzdl`）→ `market-screening`（`janus-intelligence-mart-qtq2v`）→ `private`（`janus-private-pipeline-njzk2`）→ `serving-prune`（`janus-ingestion-core-pdw85`）。
     - 最新全市場執行 `494d6de2-ab4c-4615-80a1-7181695a00c4`（`status=succeeded`, `error_code=null`）與 GCS `coverage-inventory.json` 確認 **`coverage_accepted=true`、`coverage_status="complete"`**；先前失敗／缺漏之 6 項融資融券借券當沖資料集全數恢復且通過覆蓋率閘門（`twse-financing` `1068/1098`、`twse-securities-lending-short` `1070/1098`、`twse-market-activity` `1002/1098`、`tpex-financing` `808/900`、`tpex-securities-lending-short` `819/900`、`tpex-market-activity` `742/900`、`twse-institutional` `1071/1098`），全市場游標均已推進至 `2026-12-07`。
     - 於已部署 `janus-ingestion-core` 容器內唯讀乾跑 5 檔先前失敗標的全數 `ok: true`：`2891`（`revenue` `verified_rev_rows=16`, `distinct_months=15`, `expected_months_covered=true`）、`3491`（`ohlcv` `accepted_count=265`, `2025-11-03..2026-12-07`）、`3363`/`2413`/`2344`（`valuation` `pb_ratio=ready` 484 筆／25 個月，`pe_ratio=partial_history`，`ready_under_fix=true`）。
-- [ ] **下一個自然平日 `18:30` Asia/Taipei（`10:30` UTC）Cloud Scheduler 自動觸發實機結果觀察（`PENDING_NATURAL_TICK`）**：本次已完成可控全鏈實測 PASS；`verify-db` 註解於 10 chunk 上限截斷（未額外讀出 `control.stock_supplement_requests` 更新後列狀態），下一次 `18:30` 自然排程之實執行狀態留待該時段過後唯讀確認。
+- [ ] **下一個自然平日 `22:30` Asia/Taipei（`14:30` UTC）Cloud Scheduler 自動觸發實機結果觀察（`PENDING_NATURAL_TICK`）**：2026-12-20 已實證 `18:30` 連環失敗根因為 6 支信用／當沖資料集晚於 `18:30–19:18` 公布，並已改排 `22:30`（`31c71437`）且通過 `2026-12-18` 受控 EOD 穩態驗收（`#50617248634` PASS；`2330` 資券當沖四指標皆已推進至 `2026-12-18`）。下一個自然平日 `2026-12-21 22:30`（台北時間）自動排程實執行結果留待該時段過後唯讀確認。
 
 ## 2026-11-28｜已註冊 ETF 官方盤後 EOD OHLCV 接入與有限度回補（方案 A：零 DB Migration／盤後共用批次零新增請求／Dev 四支 Jobs Rollout／`2026-11-20`～`2026-11-27` 實庫回補、公開行情 Readback 與 Owner App UI 人工驗收全 PASS）
 
@@ -334,17 +351,17 @@ SEQ-04「首次新版自然 ingestion→Core→screening 收據」及「新週�
 
 本輪整頁重構、四模型呈現與 Dev 發布已由使用者實機確認並有界結案，收據見 [Operations](spec/operations-and-testing.md)。以下只列剩餘功能；規格見[個股頁圖資 v2](ui/stock-detail-charts-v2.md)，不因本次結案自行開工。
 
-- [ ] 營收表加「累計 YoY」欄、「近 24 個月新高」橫幅（不得稱歷史新高）
-- [ ] 屬性評分 v1（短線/波段/存股）＋特徵表，批次產出 publication
-- [ ] 同業本益比（產業 PE 中位數）publication
-- [ ] 技術指標 MACD / RSI
-- [ ] 資券圖表、多空因素規則表 v1
+- [x] 營收表加「累計 YoY」欄、「近 N 個月新高」橫幅（不得稱歷史新高） — 2026-12-20 上線（`31c71437`；Flutter `final_stock_fundamentals.dart` + `release-flutter` PASS）
+- [x] 屬性評分 v1（短線/波段/存股）＋特徵表，批次產出 publication — 2026-12-20 上線（`#50609619567` `mart` 寫入 `40,647` 筆；Live `2330` `69.3/56.0/22.5`、`6488` `87.3/33.1/21.2`）
+- [x] 同業本益比（產業 PE 中位數）publication — 2026-12-20 上線（Live `2330` `21.63/19.85, n=170`、`6488` `29.79/19.85, n=170`、`8096` `5.69/8.86, n=31`）
+- [x] 技術指標 MACD / RSI — 2026-12-20 上線（MACD(12,26,9) / RSI(6,12)；`release-flutter` 與 `stock_detail_v2_test.dart` PASS）
+- [x] 資券圖表、多空因素規則表 v1 — 2026-12-20 上線（Live `2330` 資券借券當沖 4 指標全 `available` 至 `2026-12-18`；`bull_bear_v1` `2330` `+1/6 / -2/4`、`6488` `+1/6 / -4/6`）
 - 缺資料（需新 adapter 或授權）：
-  - [ ] TDCC 股權分散表 adapter（大戶持股、偷偷賣股、籌碼分佈）— 免費、已核准
-  - [ ] MOPS 公司基本資料（股本、市值、掛牌年數、經營項目）— 免費
-  - [ ] MOPS 法說會行事曆 — 免費
-  - [ ] 財報損益/資產負債欄位（收益比、本業佔比、ROE、ROA）
-  - [ ] 營收 Serving retention 由 24 個月放寬至 ≥ 5 年（年度走勢、2022 起長圖）— 評估容量
+  - [x] TDCC 股權分散表 adapter（大戶持股、偷偷賣股、籌碼分佈）— 免費、已核准 — 2026-12-20 上線（`#50609619567` `2,007` 檔、`data_date=2026-12-18`；Live `2330` 大戶 `86.81%`。註：「偷偷賣股」需累積 `>= 2` 週快照始自動判定，目前首週為 `insufficient_history`）
+  - [x] MOPS 公司基本資料（股本、市值、掛牌年數、經營項目）— 免費 — 2026-12-20 上線（`#50609619567` `2,005` 檔；Live `2330`/`6488`/`8096`/`1259` 驗證 PASS）
+  - [x] MOPS 法說會行事曆 — 免費 — 2026-12-20 上線（TWSE/TPEx 第 12 款重訊每日累積，目前 `22` 檔；Live `8096` `2026-12-22 14:00`、`1259` `2026-12-22 14:30` `available`；無近期法說會個股顯示空態並持續每日累積）
+  - [x] 財報損益/資產負債欄位（收益比、本業佔比、ROE、ROA）— 2026-12-20 上線（`#50609619567` `1,995` 檔、`0` 警告；Live `2330` `2026Q3` `roe=29.18%`, `debt=29.94%`、`6488` `roe=4.92%`, `debt=51.64%`）
+  - [x] 營收 Serving retention 由 24 個月放寬至 ≥ 5 年（年度走勢、2022 起長圖）— 2026-12-20 上線（retention 放寬至 `61` 個月／`1900` 天；Live `2330`/`6488` 達 **`72` 個月** `2020-12-31..2026-11-30`。註：金控 `2882`/`2881` FinMind 回填觸發 `ValueError` 目前維持 `29` 個月；非重點股依 `61` 個月 retention 持續前向累積）
 
 ## 全市場歷史資料補齊、KD線、估值河流圖與批次精簡收斂（2026-10-27）
 
