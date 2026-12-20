@@ -1,12 +1,12 @@
 {
   "intent": "dev-api-zero-traffic",
-  "sha": "bfc415a4387d3c3e467512d4282b901eb7f1e01e",
+  "sha": "c909207af8ec73ce8aff4c20c7d98c7ce1eac561",
   "digest": "",
-  "release_run": "50626320405",
+  "release_run": "50646076317",
   "promotion": false,
   "scope": "janus-api-only",
   "allow_service_traffic_promotion": false,
   "allow_job_image_update": false,
-  "purpose": "2026-12-20 AI reports end-to-end fixes (bfc415a4): StockInsightV2 refresh + PersonalStrategy & CEO Gateway pipelines; Release #50626320405 PASS; deploy 0% candidate only.",
-  "request_attempt": 94
+  "purpose": "2026-12-20 AI reports final fixes (c909207a): concise Gateway prompts, CEO clientVersion norm, usage/tag mapping; Release #50646076317 PASS; deploy 0% candidate only.",
+  "request_attempt": 95
 }
