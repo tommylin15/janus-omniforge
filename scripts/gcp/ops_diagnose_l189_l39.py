@@ -743,6 +743,7 @@ def _run_ephemeral_diag(
     script: str,
     marker: str,
     timeout_seconds: str,
+    env_overrides: list[dict[str, str]] | None = None,
 ) -> dict[str, Any]:
     rollout.wait_for_terminal_executions(timeout=180)
     job_data = rollout.cloud(f"{rollout.ROOT}/jobs/{job_name}")
@@ -756,7 +757,7 @@ def _run_ephemeral_diag(
 
     override: dict[str, Any] = {
         "args": (["-c", script] if command else ["python", "-c", script]),
-        "env": [],
+        "env": list(env_overrides or []),
     }
     if container.get("name"):
         override["name"] = container["name"]
@@ -4405,8 +4406,26 @@ try:
             gw = router.providers["gemini"]
             if hasattr(gw, "bind_context"):
                 gw.bind_context(owner_id="00000000-0000-4000-8000-000000000001", request_id=req_id)
-            state, report, audit, reason = execute_ceo(request, router)
-            out["results"].append({
+
+            class _SpyRouter:
+                def __init__(self, inner):
+                    self._inner = inner
+                    self.last_output = None
+                def invoke(self, role, role_input, *, should_stop=None):
+                    res = self._inner.invoke(role, role_input, should_stop=should_stop)
+                    self.last_output = res.output
+                    return res
+
+            spy = _SpyRouter(router)
+            state, report, audit, reason = execute_ceo(request, spy)
+            validation_error = None
+            if reason == "output_validation_failed" and spy.last_output is not None:
+                from packages.analysis_product import validate_ceo_output
+                try:
+                    validate_ceo_output(spy.last_output, baseline, has_previous=False)
+                except ValueError as ve:
+                    validation_error = str(ve)[:100]
+            entry = {
                 "symbol": sym,
                 "analysis_as_of": baseline.get("analysis_as_of"),
                 "raw_bytes": raw_bytes,
@@ -4418,7 +4437,10 @@ try:
                 "missing_count": len(((report or {}).get("output") or {}).get("missing_information") or []),
                 "attempts": audit.get("attempts"),
                 "execution_policy": audit.get("execution_policy"),
-            })
+            }
+            if validation_error is not None:
+                entry["validation_error"] = validation_error
+            out["results"].append(entry)
 except Exception as exc:
     out["error"] = f"{type(exc).__name__}:{str(exc)[:180]}"
 
@@ -4683,6 +4705,101 @@ def _activate_and_verify_ai_reports(*, run_f1: bool = True) -> dict[str, Any]:
     return out
 
 
+def _diff_json_safe(a: Any, b: Any, path: str = "") -> list[dict[str, Any]]:
+    deny = ("KEY", "TOKEN", "SECRET", "PASSWORD", "BUNDLE", "AUTH")
+    diffs: list[dict[str, Any]] = []
+    if type(a) is not type(b):
+        diffs.append({"path": path, "a": str(a)[:120], "b": str(b)[:120]})
+        return diffs
+    if isinstance(a, dict):
+        for k in sorted(set(a.keys()) | set(b.keys())):
+            sub = f"{path}.{k}" if path else str(k)
+            if any(tok in str(k).upper() for tok in deny):
+                if (k in a) != (k in b) or (a.get(k) != b.get(k)):
+                    diffs.append({"path": sub, "a": "<redacted>", "b": "<redacted>"})
+                continue
+            if k not in a:
+                diffs.append({"path": sub, "a": "<missing>", "b": str(b[k])[:160]})
+            elif k not in b:
+                diffs.append({"path": sub, "a": str(a[k])[:160], "b": "<missing>"})
+            else:
+                diffs.extend(_diff_json_safe(a[k], b[k], sub))
+    elif isinstance(a, list):
+        if len(a) != len(b):
+            diffs.append({"path": f"{path}.__len__", "a": len(a), "b": len(b)})
+        # For env lists, compare by name so reordering/extra keys are super clear.
+        if path.endswith(".env") and all(isinstance(x, dict) and "name" in x for x in a + b):
+            amap = {x["name"]: x for x in a}
+            bmap = {x["name"]: x for x in b}
+            for nm in sorted(set(amap.keys()) | set(bmap.keys())):
+                sub = f"{path}[{nm}]"
+                is_sec = any(tok in nm.upper() for tok in deny)
+                if nm not in amap:
+                    diffs.append({"path": sub, "a": "<missing>", "b": "<redacted>" if is_sec else str(bmap[nm])[:160]})
+                elif nm not in bmap:
+                    diffs.append({"path": sub, "a": "<redacted>" if is_sec else str(amap[nm])[:160], "b": "<missing>"})
+                elif amap[nm] != bmap[nm]:
+                    diffs.append({"path": sub, "a": "<redacted>" if is_sec else str(amap[nm])[:160], "b": "<redacted>" if is_sec else str(bmap[nm])[:160]})
+        else:
+            for idx, (xa, xb) in enumerate(zip(a, b)):
+                diffs.extend(_diff_json_safe(xa, xb, f"{path}[{idx}]"))
+    elif a != b:
+        diffs.append({"path": path, "a": str(a)[:160], "b": str(b)[:160]})
+    return diffs[:40]
+
+
+def _diag_ceo_drift_and_f3() -> dict[str, Any]:
+    from urllib.request import urlopen as _urlopen
+    import ceo_worker_template
+    out: dict[str, Any] = {"gcp": {}, "f3": {}}
+
+    try:
+        existing = rollout.cloud(f"{rollout.ROOT}/jobs/janus-ceo-analysis")
+        mart_job = rollout.job("janus-intelligence-mart")
+        mart_image = mart_job["template"]["template"]["containers"][0]["image"].removeprefix("cache.us-docker.pkg.dev/")
+        with _urlopen("https://janus-api-2oo7qbkd5q-uc.a.run.app/app/build-id.txt", timeout=20) as resp:
+            api_sha = resp.read(128).decode("utf-8").strip()
+        desired = ceo_worker_template.template(mart_job, mart_image, api_sha)
+        previous = json.loads(json.dumps(existing["template"]))
+        previous["template"]["containers"][0]["image"] = desired["template"]["template"]["containers"][0]["image"]
+        env = previous["template"]["containers"][0].get("env", [])
+        target_env = desired["template"]["template"]["containers"][0]["env"]
+        gateway_keys = {"MART_CEO_GEMINI_VIA_OMNIAGENT", "MART_OMNI_GATEWAY_URL"}
+        out["gcp"]["env_non_gateway_equal"] = (
+            [e for e in env if e["name"] not in gateway_keys]
+            == [e for e in target_env if e["name"] not in gateway_keys]
+        )
+        previous["template"]["containers"][0]["env"] = target_env
+        out["gcp"]["drift_diff"] = _diff_json_safe(previous, desired["template"])
+        out["gcp"]["raw_env_diff"] = _diff_json_safe(
+            {"env": env}, {"env": target_env}
+        )
+        out["gcp"]["ceo_labels"] = existing.get("labels")
+        out["gcp"]["mart_image"] = mart_image
+        out["gcp"]["api_sha"] = api_sha
+    except Exception as exc:
+        out["gcp"]["error"] = f"{type(exc).__name__}:{str(exc)[:220]}"
+
+    try:
+        out["f3"]["mart_gateway_e2e"] = _run_ephemeral_diag(
+            job_name="janus-intelligence-mart",
+            script=AI_ACT_F3_VERIFY_SCRIPT,
+            marker="OPS_AI_ACT_F3=",
+            timeout_seconds="240s",
+            env_overrides=[
+                {"name": "MART_CEO_GEMINI_ONLY", "value": "true"},
+                {"name": "MART_CEO_GEMINI_VIA_OMNIAGENT", "value": "true"},
+                {"name": "MART_OMNI_GATEWAY_URL", "value": "https://omniagent-agent-gateway-2oo7qbkd5q-uc.a.run.app"},
+                {"name": "MART_GEMINI_MODEL", "value": "gemini-3.5-flash-lite"},
+                {"name": "MART_GEMINI_FREE_TIER_CONFIRMED", "value": "true"},
+            ],
+        )
+    except Exception as exc:
+        out["f3"]["mart_gateway_e2e_error"] = f"{type(exc).__name__}:{str(exc)[:220]}"
+
+    return out
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Stage B1/B1.5/B2/D1/D1.5/D2 ops diagnostics and controlled checks.")
     parser.add_argument(
@@ -4701,11 +4818,21 @@ def main() -> None:
             "probe-ai-reports",
             "activate-and-verify-ai-reports",
             "activate-f2-f3",
+            "diag-ceo-drift-and-f3",
         ),
         default="full",
     )
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
+
+    if args.mode == "diag-ceo-drift-and-f3":
+        result: dict[str, Any] = {"activate_and_verify_ai_reports": {}}
+        try:
+            result["activate_and_verify_ai_reports"] = _diag_ceo_drift_and_f3()
+        finally:
+            args.output.parent.mkdir(parents=True, exist_ok=True)
+            args.output.write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        return
 
     if args.mode in ("activate-and-verify-ai-reports", "activate-f2-f3"):
         result: dict[str, Any] = {"activate_and_verify_ai_reports": {}}

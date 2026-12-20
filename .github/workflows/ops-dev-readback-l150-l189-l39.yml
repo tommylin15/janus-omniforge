@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: diagnose-l189-l39, probe-tpex-etf, jobs-baseline, controlled-etf-sync, probe-daily-failure, probe-daily-details, verify-daily-fix, probe-stock-detail-v2, probe-stage05, populate-stock-detail-v2, probe-ai-reports, activate-and-verify-ai-reports, activate-f2-f3, or full-readback
+        description: diagnose-l189-l39, probe-tpex-etf, jobs-baseline, controlled-etf-sync, probe-daily-failure, probe-daily-details, verify-daily-fix, probe-stock-detail-v2, probe-stage05, populate-stock-detail-v2, probe-ai-reports, activate-and-verify-ai-reports, activate-f2-f3, diag-ceo-drift-and-f3, or full-readback
         required: false
         default: 'diagnose-l189-l39'
         type: string
@@ -789,12 +789,12 @@ jobs:
         run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends skopeo
 
       - name: Activate IAM, deploy CEO Job, and verify all 3 AI features live
-        if: inputs.mode == 'activate-and-verify-ai-reports' || inputs.mode == 'activate-f2-f3'
+        if: inputs.mode == 'activate-and-verify-ai-reports' || inputs.mode == 'activate-f2-f3' || inputs.mode == 'diag-ceo-drift-and-f3'
         run: |
           python3 scripts/gcp/ops_diagnose_l189_l39.py --mode "${{ inputs.mode }}" --output /tmp/activate-ai-reports.json
 
       - name: Emit activate-and-verify AI reports notices
-        if: always() && (inputs.mode == 'activate-and-verify-ai-reports' || inputs.mode == 'activate-f2-f3')
+        if: always() && (inputs.mode == 'activate-and-verify-ai-reports' || inputs.mode == 'activate-f2-f3' || inputs.mode == 'diag-ceo-drift-and-f3')
         run: |
           python3 - <<'PY'
           import json
