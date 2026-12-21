@@ -1,12 +1,12 @@
 {
   "intent": "dev-api-zero-traffic",
-  "sha": "c909207af8ec73ce8aff4c20c7d98c7ce1eac561",
+  "sha": "1782eb1b745859d850441c967931e436ceeb7c7a",
   "digest": "",
-  "release_run": "50646076317",
+  "release_run": "50789505037",
   "promotion": false,
   "scope": "janus-api-only",
   "allow_service_traffic_promotion": false,
   "allow_job_image_update": false,
-  "purpose": "2026-12-20 AI reports final fixes (c909207a): concise Gateway prompts, CEO clientVersion norm, usage/tag mapping; Release #50646076317 PASS; deploy 0% candidate only.",
-  "request_attempt": 95
+  "purpose": "2026-12-21 compact watchlist list & clean stock detail (1782eb1b): Release #50789505037 PASS; deploy 0% candidate only.",
+  "request_attempt": 96
 }
