@@ -193,7 +193,8 @@ class _FinalWatchlistPageState extends State<FinalWatchlistPage>
       final target = await legacy.textDialog(context, '設定目標價', '可留空');
       await widget.api.post('/api/v1/me/watchlist', {
         'symbol': symbol,
-        if (target?.trim().isNotEmpty == true) 'target_price': target!.trim(),
+        if (target != null && target.trim().isNotEmpty)
+          'target_price': target.trim(),
       });
       reload();
       if (mounted) {
@@ -380,72 +381,80 @@ class _FinalWatchlistPageState extends State<FinalWatchlistPage>
   Widget _topToolbar(int? count, {int followups = 0}) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              Expanded(
-                child: Wrap(
-                  spacing: 8,
-                  runSpacing: 4,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    Text(
-                      '關注',
-                      style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                            color: fvInk,
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: -.4,
-                          ),
-                    ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(999),
-                        border: Border.all(color: fvCleanCardBorder),
-                      ),
-                      child: Text(
-                        '我的關注 ${count?.toString() ?? '—'}/50',
-                        style: const TextStyle(
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    '關注',
+                    style: Theme.of(context).textTheme.headlineMedium?.copyWith(
                           color: fvInk,
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w700,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: -.4,
                         ),
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(color: fvCleanCardBorder),
+                    ),
+                    child: Text(
+                      '我的關注 ${count?.toString() ?? '—'}/50',
+                      style: const TextStyle(
+                        color: fvInk,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
                       ),
                     ),
-                  ],
-                ),
-              ),
-              OutlinedButton.icon(
-                key: const Key('watch-add-button'),
-                onPressed: add,
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: fvTeal,
-                  backgroundColor: Colors.white,
-                  side: const BorderSide(color: fvCleanCardBorder),
-                  visualDensity: VisualDensity.compact,
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                ),
-                icon: const Icon(Icons.add, size: 17),
-                label: const Text('新增', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
-              ),
-              const SizedBox(width: 6),
-              TextButton(
-                key: const Key('watch-manage-toggle'),
-                onPressed: () => setState(() => managing = !managing),
-                style: TextButton.styleFrom(
-                  foregroundColor: managing ? Colors.white : fvInk,
-                  backgroundColor: managing ? fvTeal : Colors.white,
-                  visualDensity: VisualDensity.compact,
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(999),
-                    side: BorderSide(color: managing ? fvTeal : fvCleanCardBorder),
                   ),
-                ),
-                child: Text(
-                  managing ? '完成' : '管理',
-                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
-                ),
+                ],
+              ),
+              Wrap(
+                spacing: 6,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  OutlinedButton.icon(
+                    key: const Key('watch-add-button'),
+                    onPressed: add,
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: fvTeal,
+                      backgroundColor: Colors.white,
+                      side: const BorderSide(color: fvCleanCardBorder),
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    ),
+                    icon: const Icon(Icons.add, size: 17),
+                    label: const Text('新增', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+                  ),
+                  TextButton(
+                    key: const Key('watch-manage-toggle'),
+                    onPressed: () => setState(() => managing = !managing),
+                    style: TextButton.styleFrom(
+                      foregroundColor: managing ? Colors.white : fvInk,
+                      backgroundColor: managing ? fvTeal : Colors.white,
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(999),
+                        side: BorderSide(color: managing ? fvTeal : fvCleanCardBorder),
+                      ),
+                    ),
+                    child: Text(
+                      managing ? '完成' : '管理',
+                      style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ],
               ),
             ],
           ),

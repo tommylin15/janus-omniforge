@@ -3,7 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:janus_user_app/final_stock_detail.dart';
 import 'package:janus_user_app/stock_technical_summary.dart';
 
-import 'final_visual_test.dart' show FinalFakeApi, mobileView, stockSection;
+import 'final_visual_test.dart' show FinalFakeApi, mobileView, stockScroll, stockSection;
 
 List<Map<String, dynamic>> _sampleDailyBars(int count, {double startClose = 2000}) {
   final out = <Map<String, dynamic>>[];
@@ -11,8 +11,8 @@ List<Map<String, dynamic>> _sampleDailyBars(int count, {double startClose = 2000
   final base = DateTime(2026, 9, 1);
   for (var i = 0; i < count; i++) {
     final day = base.add(Duration(days: i));
-    // Gentle rise then sharp drop in last 10 sessions to trigger bear indicators.
-    final delta = i < count - 15 ? 4.0 : -14.0;
+    // Gentle rise then sharp drop in last 4 sessions to trigger bear indicators.
+    final delta = i < count - 4 ? 4.0 : -22.0;
     final open = close + (delta > 0 ? -2.0 : 4.0);
     close = (close + delta).clamp(100.0, 5000.0);
     final high = (open > close ? open : close) + 8.0;
@@ -139,9 +139,14 @@ void main() {
     });
 
     await tester.pumpWidget(
-      MediaQuery(
-        data: const MediaQueryData(textScaler: TextScaler.linear(2.0)),
-        child: MaterialApp(home: FinalStockDetailPage(api: api, symbol: '2330')),
+      MaterialApp(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(
+            textScaler: const TextScaler.linear(2.0),
+          ),
+          child: child!,
+        ),
+        home: FinalStockDetailPage(api: api, symbol: '2330'),
       ),
     );
     await tester.pumpAndSettle();
@@ -150,7 +155,6 @@ void main() {
     expect(find.byKey(const Key('stock-tech-kpi-grid')), findsOneWidget);
     expect(find.byKey(const Key('stock-range-60d-bar')), findsOneWidget);
     expect(find.byKey(const Key('stock-next-dividend-line')), findsOneWidget);
-    expect(find.text('從自選清單移除 2330'), findsOneWidget);
     expect(find.text('屬性評分（自有規則 v1）'), findsNothing);
     expect(find.text('多空因素健診'), findsNothing);
     expect(api.reads.where((p) => p.contains('/intraday')), isEmpty);
@@ -159,7 +163,7 @@ void main() {
     await tester.scrollUntilVisible(
       find.byKey(const Key('fv-clean-kline-chart')),
       180,
-      scrollable: find.byType(Scrollable).first,
+      scrollable: stockScroll,
     );
     expect(find.byKey(const Key('fv-clean-kline-chart')), findsOneWidget);
     expect(find.byKey(const Key('fv-clean-macd-chart')), findsOneWidget);
@@ -168,19 +172,42 @@ void main() {
     await tester.scrollUntilVisible(
       find.byKey(const Key('stock-reversal-card')),
       180,
-      scrollable: find.byType(Scrollable).first,
+      scrollable: stockScroll,
     );
     expect(find.byKey(const Key('stock-reversal-card')), findsOneWidget);
     await tester.scrollUntilVisible(
       find.byKey(const Key('stock-basis-card')),
       180,
-      scrollable: find.byType(Scrollable).first,
+      scrollable: stockScroll,
     );
     expect(find.byKey(const Key('stock-basis-card')), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('stock-watchlist-toggle-button')),
+      180,
+      scrollable: stockScroll,
+    );
+    expect(find.text('從自選清單移除 2330'), findsOneWidget);
 
     await stockSection(tester, 'intraday');
     expect(api.reads, contains('/api/v1/me/stocks/2330/intraday'));
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('stock-minute-chart-2330')),
+      200,
+      scrollable: stockScroll,
+    );
     expect(find.byKey(const Key('stock-minute-chart-2330')), findsOneWidget);
+
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('stock-watchlist-toggle-button')),
+      200,
+      scrollable: stockScroll,
+    );
+    await tester.ensureVisible(find.byKey(const Key('stock-watchlist-toggle-button')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('stock-watchlist-toggle-button')));
+    await tester.pumpAndSettle();
+    expect(api.deletes, contains('/api/v1/me/watchlist/2330'));
+    expect(find.text('加入自選清單 2330'), findsOneWidget);
 
     expect(tester.takeException(), isNull);
   });

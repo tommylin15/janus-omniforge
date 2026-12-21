@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'final_analysis.dart';
 import 'final_changes.dart';
-import 'final_charts.dart' show fvChartNumber;
+import 'final_charts.dart' show FvPeRiverChart, fvChartNumber;
 import 'final_perf.dart';
 import 'final_stock_detail_v2.dart';
 import 'final_stock_fundamentals.dart';
@@ -1247,12 +1247,20 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
               runSpacing: 4,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                Text(
-                  '我的持股：持有 ${legacy.accountingNumber(position['shares'])} 股',
-                  style: const TextStyle(
+                const Text(
+                  '我的持股',
+                  style: TextStyle(
                     color: fvInk,
                     fontSize: 13,
                     fontWeight: FontWeight.w800,
+                  ),
+                ),
+                Text(
+                  '持有 ${legacy.accountingNumber(position['shares'])} 股',
+                  style: const TextStyle(
+                    color: fvInk,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
                 Text(
@@ -2039,11 +2047,13 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
     final dailySummary = computeStockTechnicalSummary(_dailyBars);
     final latestCloseNum = fvNumber(header['close']);
 
-    return PopScope(
+    return PopScope<bool>(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
-        Navigator.of(context).pop(_watchlistChanged);
+        if (Navigator.of(context).canPop()) {
+          Navigator.of(context).pop(_watchlistChanged);
+        }
       },
       child: Scaffold(
         backgroundColor: fvCleanBg,

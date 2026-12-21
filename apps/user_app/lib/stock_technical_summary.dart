@@ -883,20 +883,19 @@ class _FvCleanTechnicalCardState extends State<FvCleanTechnicalCard> {
                 'K線柱狀圖・移動平均線（近${visible.isEmpty ? widget.windowBars : visible.length}$unitName）',
                 style: const TextStyle(color: fvInk, fontSize: 15, fontWeight: FontWeight.w800),
               ),
-              Row(
-                mainAxisSize: MainAxisSize.min,
+              Wrap(
+                spacing: 4,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   for (final entry in const {'day': '日K', 'week': '週K', 'month': '月K'}.entries)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 4),
-                      child: ChoiceChip(
-                        key: Key('stock-period-${entry.key}'),
-                        label: Text(entry.value, style: const TextStyle(fontSize: 11.5)),
-                        visualDensity: VisualDensity.compact,
-                        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        selected: widget.period == entry.key,
-                        onSelected: (_) => widget.onPeriodChanged(entry.key),
-                      ),
+                    ChoiceChip(
+                      key: Key('stock-period-${entry.key}'),
+                      label: Text(entry.value, style: const TextStyle(fontSize: 11.5)),
+                      visualDensity: VisualDensity.compact,
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      selected: widget.period == entry.key,
+                      onSelected: (_) => widget.onPeriodChanged(entry.key),
                     ),
                   if (widget.onExpand != null && visible.isNotEmpty)
                     IconButton(

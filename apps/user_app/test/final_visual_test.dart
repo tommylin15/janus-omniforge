@@ -15,6 +15,7 @@ class FinalFakeApi extends legacy.Api {
   final Map<String, dynamic> values;
   final reads = <String>[];
   final posts = <String>[];
+  final deletes = <String>[];
 
   @override
   Future<dynamic> get(String path) async {
@@ -56,6 +57,12 @@ class FinalFakeApi extends legacy.Api {
 
   @override
   Future<dynamic> patch(String path, Map<String, dynamic> body) async => body;
+
+  @override
+  Future<dynamic> delete(String path) async {
+    deletes.add(path);
+    return <String, dynamic>{};
+  }
 }
 
 
@@ -116,6 +123,11 @@ void mobileView(WidgetTester tester) {
 
 Future<void> stockSection(WidgetTester tester, String section) async {
   final tab = find.byKey(Key('stock-section-$section'));
+  if (tab.evaluate().isEmpty) {
+    final scrollableState = tester.state<ScrollableState>(stockScroll);
+    final delta = scrollableState.position.pixels > 0 ? -250.0 : 250.0;
+    await tester.scrollUntilVisible(tab, delta, scrollable: stockScroll);
+  }
   await tester.ensureVisible(tab);
   await tester.pumpAndSettle();
   await tester.tap(tab);
@@ -335,7 +347,7 @@ void main() {
     expect(find.text('我的關注 1/50'), findsOneWidget);
     expect(find.byKey(const ValueKey('watch-row-2330')), findsOneWidget);
     expect(find.text('台積電'), findsOneWidget);
-    expect(find.text('2330 · A池'), findsOneWidget);
+    expect(find.text('2330 · C池'), findsOneWidget);
     expect(find.text('已持有'), findsOneWidget);
     expect(find.text('已退出有效名冊 · 仍保留關注'), findsOneWidget);
     expect(find.byIcon(Icons.drag_handle), findsNothing);

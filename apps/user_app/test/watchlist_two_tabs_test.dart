@@ -123,9 +123,14 @@ void main() {
       (tester) async {
     phone(tester, size: const Size(320, 720));
     await tester.pumpWidget(
-      MediaQuery(
-        data: const MediaQueryData(textScaler: TextScaler.linear(2.0)),
-        child: MaterialApp(home: FinalWatchlistPage(WatchListApi())),
+      MaterialApp(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(
+            textScaler: const TextScaler.linear(2.0),
+          ),
+          child: child!,
+        ),
+        home: FinalWatchlistPage(WatchListApi()),
       ),
     );
     await tester.pumpAndSettle();
