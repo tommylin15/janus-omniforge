@@ -465,7 +465,9 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
       }
       throw err;
     });
-    setState(() => _intradayFuture = future);
+    setState(() {
+      _intradayFuture = future;
+    });
   }
 
   void _loadOrderBook() {
