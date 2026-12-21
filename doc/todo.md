@@ -9,7 +9,7 @@
   - **個股詳情（`FinalStockDetailPage`）**：採淺色白卡清爽版型（Hero、價格／OHLC、狀態膠囊、2×2 技術指標卡、60 日區間進度條、持股條、官方 `control.corporate_actions` 下次／前次除息、法說會倒數與 AI 30 秒速讀預覽），整併為 3 大主分頁（`長期走勢`｜`盤中`｜`基本與 AI`；非普通股顯示 `AI 洞察` 並隱藏公司財報／估值／籌碼），整合互動式 K 線＋MA5/20/60＋MACD(12,26,9)＋KD(9,3,3)、近 5 日反轉信號卡與均線／區間／除息依據卡，並自詳情畫面移除舊版 `FvAttributesCard`、`FvBullBearCard` 與 `ModelTimelinePanel`。
   - **後端 Owner-scoped 唯讀端點**：新增 `GET /api/v1/me/stocks/{symbol}/context`（回傳自選／持股／`can_view_intraday` 與官方下次／前次除息合併資料）與 `GET /api/v1/me/stocks/{symbol}/intraday`（限本人持股或自選標的，否則 404）。
 - [x] **獨立 Live HTTP Readback（`https://janus-api-2oo7qbkd5q-uc.a.run.app`）**：`/app/build-id.txt`=`200`（`1782eb1b745859d850441c967931e436ceeb7c7a`）、`/health`=`200`、`/api/v1/public/health`=`200`；匿名 `/api/v1/me/stocks/2330/context`=`401`、`/api/v1/me/stocks/2330/intraday`=`401`、`/api/v1/me/profile`=`401`。
-- [ ] **Owner 手機實機 UI/UX 驗收（`USER_UAT_PENDING`）**：請 Owner 開啟 `https://janus-api-2oo7qbkd5q-uc.a.run.app/app/` 實測關注清單精簡列表、管理／篩選、點選個股進入清爽版詳情頁（長期走勢圖、盤中分頁、除息資訊與底部加入／移除自選清單切換）。
+- [x] **Owner 手機實機 UI/UX 驗收 PASS（2026-12-21）**：Owner 已確認手機實機驗收完畢（`https://janus-api-2oo7qbkd5q-uc.a.run.app/app/`）。
 
 ## 2026-12-20｜三大 AI 報告功能（個股洞察 v2／個人策略報告／CEO 深度分析）端到端實作、Dev 100% 切流與實機 E2E 驗收 PASS
 
