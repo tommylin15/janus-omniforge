@@ -527,12 +527,32 @@ class _FvIntradayProgressChartState extends State<FvIntradayProgressChart> {
           ),
         const SizedBox(height: 2),
         const Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-          Text('09:00', key: Key('session-start-0900'),
-              style: TextStyle(color: fvMuted, fontSize: 11)),
-          Text('10:30', style: TextStyle(color: fvMuted, fontSize: 11)),
-          Text('12:00', style: TextStyle(color: fvMuted, fontSize: 11)),
-          Text('13:30', key: Key('session-end-1330'),
-              style: TextStyle(color: fvMuted, fontSize: 11)),
+          Flexible(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text('09:00', key: Key('session-start-0900'),
+                  style: TextStyle(color: fvMuted, fontSize: 11)),
+            ),
+          ),
+          Flexible(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text('10:30', style: TextStyle(color: fvMuted, fontSize: 11)),
+            ),
+          ),
+          Flexible(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text('12:00', style: TextStyle(color: fvMuted, fontSize: 11)),
+            ),
+          ),
+          Flexible(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text('13:30', key: Key('session-end-1330'),
+                  style: TextStyle(color: fvMuted, fontSize: 11)),
+            ),
+          ),
         ]),
         if (points.isEmpty)
           const Text('今日尚無實際分鐘點；不補假行情',

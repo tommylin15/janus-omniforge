@@ -1505,13 +1505,15 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    const Expanded(
-                      child: Text(
-                        '重點事件與 AI 速讀',
-                        style: TextStyle(color: fvInk, fontSize: 15, fontWeight: FontWeight.w800),
-                      ),
+                    const Text(
+                      '重點事件與 AI 速讀',
+                      style: TextStyle(color: fvInk, fontSize: 15, fontWeight: FontWeight.w800),
                     ),
                     TextButton(
                       onPressed: () => openSection('fundamentals_ai'),
