@@ -1565,6 +1565,56 @@ def create_app(repository: Any | None = None, store: Any | None = None,
             raise HTTPException(status_code=404, detail="未關注此標的")
         return jsonable_encoder(stored_symbol_intraday(symbol))
 
+    @private.get("/stocks/{symbol}/intraday")
+    def stock_intraday(symbol: str, current: AuthenticatedUser = Depends(user)):
+        """Read persisted minute observations if the owner holds or watches the symbol."""
+        normalized = str(symbol).strip().upper()
+        if not re.fullmatch(r"[0-9A-Z]{4,10}", normalized):
+            raise HTTPException(status_code=422, detail="invalid symbol")
+        positions_reader = getattr(repository, "positions", None)
+        positions = positions_reader(current.user_id) if callable(positions_reader) else []
+        held = any(str(row.get("symbol")) == normalized and
+                   row.get("currency") == "TWD" and
+                   Decimal(str(row.get("shares") or 0)) > 0 for row in positions)
+        watched_reader = getattr(repository, "is_watchlisted_symbol", None)
+        watched = bool(watched_reader(current.user_id, normalized)) if not held and callable(watched_reader) else False
+        if not held and not watched:
+            raise HTTPException(status_code=404, detail="未持有或未關注此標的")
+        return jsonable_encoder(stored_symbol_intraday(normalized))
+
+    @private.get("/stocks/{symbol}/context")
+    def stock_context(symbol: str, current: AuthenticatedUser = Depends(user)):
+        """Owner-scoped watchlist/holding status plus merged official dividend dates."""
+        normalized = str(symbol).strip().upper()
+        if not re.fullmatch(r"[A-Z0-9._-]{1,20}", normalized):
+            raise HTTPException(status_code=422, detail="invalid symbol")
+        item_reader = getattr(repository, "watchlist_item", None)
+        watch_item = item_reader(current.user_id, normalized) if callable(item_reader) else None
+        if watch_item is not None:
+            watched = True
+        else:
+            watched_reader = getattr(repository, "is_watchlisted_symbol", None)
+            watched = bool(watched_reader(current.user_id, normalized)) if callable(watched_reader) else False
+        positions_reader = getattr(repository, "positions", None)
+        positions = positions_reader(current.user_id) if callable(positions_reader) else []
+        held = any(str(row.get("symbol")) == normalized and
+                   row.get("currency") == "TWD" and
+                   Decimal(str(row.get("shares") or 0)) > 0 for row in positions)
+        div_reader = getattr(repository, "stock_dividends", None)
+        dividends = (div_reader(normalized) if callable(div_reader) else None) or {}
+        return jsonable_encoder({
+            "symbol": normalized,
+            "watched": watched,
+            "watchlist_tier": watch_item.get("tier") if watch_item else None,
+            "target_price": str(watch_item["target_price"]) if watch_item and watch_item.get("target_price") is not None else None,
+            "sync_locked": bool(watch_item.get("sync_locked")) if watch_item else False,
+            "watchlist_version": watch_item.get("version") if watch_item else None,
+            "held": held,
+            "can_view_intraday": bool(held or watched),
+            "next_dividend": dividends.get("next_dividend"),
+            "previous_dividend": dividends.get("previous_dividend"),
+        })
+
     @private.post("/portfolio/quotes/refresh")
     def refresh_portfolio_quotes(current: AuthenticatedUser = Depends(user)):
         return resolved_portfolio_quotes(current, force=True)

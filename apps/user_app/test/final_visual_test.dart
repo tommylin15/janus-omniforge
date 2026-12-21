@@ -331,18 +331,18 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('關注'), findsOneWidget);
-    expect(find.text('搜尋股票代號或中文名稱'), findsOneWidget);
+    expect(find.byKey(const Key('watch-add-button')), findsOneWidget);
     expect(find.text('我的關注 1/50'), findsOneWidget);
-    expect(find.text('台積電（2330）'), findsOneWidget);
+    expect(find.byKey(const ValueKey('watch-row-2330')), findsOneWidget);
+    expect(find.text('台積電'), findsOneWidget);
+    expect(find.text('2330 · A池'), findsOneWidget);
     expect(find.text('已持有'), findsOneWidget);
     expect(find.text('已退出有效名冊 · 仍保留關注'), findsOneWidget);
     expect(find.byIcon(Icons.drag_handle), findsNothing);
 
-    // Backfill diagnostics may extend the chart above the search action.
-    // Scroll the requested control into view before interacting on a phone.
-    await tester.ensureVisible(find.text('搜尋股票代號或中文名稱'));
+    await tester.ensureVisible(find.byKey(const Key('watch-add-button')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('搜尋股票代號或中文名稱'));
+    await tester.tap(find.byKey(const Key('watch-add-button')));
     await tester.pumpAndSettle();
     expect(find.text('搜尋關注股票'), findsOneWidget);
     expect(find.widgetWithText(FilledButton, '搜尋'), findsOneWidget);
@@ -1390,7 +1390,10 @@ void main() {
     });
     await tester.pumpWidget(MaterialApp(home: FinalStockDetailPage(api: api, symbol: '2330')));
     await tester.pumpAndSettle();
-    await stockSection(tester, 'valuation');
+    await stockSection(tester, 'fundamentals_ai');
+    await tester.ensureVisible(find.byKey(const Key('subtab-valuation')));
+    await tester.tap(find.byKey(const Key('subtab-valuation')));
+    await tester.pumpAndSettle();
     await tester.scrollUntilVisible(find.byKey(const Key('visual-tab-pe')),
       250, scrollable: stockScroll);
     await tester.tap(find.byKey(const Key('visual-tab-pe')));
@@ -1419,7 +1422,7 @@ void main() {
     await tester.pumpWidget(MaterialApp(
       home: FinalStockDetailPage(api: api, symbol: '2330')));
     await tester.pumpAndSettle();
-    await stockSection(tester, 'fundamentals');
+    await stockSection(tester, 'fundamentals_ai');
     await tester.scrollUntilVisible(find.byKey(const Key('visual-tab-eps')),
       250, scrollable: stockScroll);
     // Locate the tab itself; the facts card changes the initial scroll offset.
@@ -1441,7 +1444,10 @@ void main() {
     final api = FinalFakeApi({});
     await tester.pumpWidget(MaterialApp(home: FinalStockDetailPage(api: api, symbol: '2330')));
     await tester.pumpAndSettle();
-    await stockSection(tester, 'research');
+    await stockSection(tester, 'fundamentals_ai');
+    await tester.ensureVisible(find.byKey(const Key('subtab-report')));
+    await tester.tap(find.byKey(const Key('subtab-report')));
+    await tester.pumpAndSettle();
     expect(find.text('筆記與待追蹤'), findsNothing);
     expect(find.text('公司公告，看懂發生什麼事'), findsNothing);
     expect(api.reads.where((p) => p.contains('/notes?') || p.contains('/events/')), isEmpty);
@@ -1466,7 +1472,12 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: FinalStockDetailPage(api: api, symbol: '2330')));
     await tester.pumpAndSettle();
     expect(api.reads.where((x) => x.contains('visual-series')), isEmpty);
-    await stockSection(tester, 'valuation');
+    await stockSection(tester, 'fundamentals_ai');
+    expect(api.reads.where((x) => x.contains('metric=revenue')).length, 1);
+    expect(find.textContaining('歷史資料不足'), findsOneWidget);
+    await tester.ensureVisible(find.byKey(const Key('subtab-valuation')));
+    await tester.tap(find.byKey(const Key('subtab-valuation')));
+    await tester.pumpAndSettle();
     await tester.scrollUntilVisible(find.byKey(const Key('visual-tab-pe')),
       250, scrollable: stockScroll);
     await tester.tap(find.byKey(const Key('visual-tab-pe')));
@@ -1474,13 +1485,12 @@ void main() {
     expect(find.byKey(const Key('fv-visual-series-chart')), findsOneWidget);
     expect(find.text('來源：twse'), findsOneWidget);
     expect(api.reads.where((x) => x.contains('metric=pe')).length, 1);
-    await stockSection(tester, 'fundamentals');
-    await tester.tap(find.byKey(const Key('visual-tab-revenue')));
+    await tester.ensureVisible(find.byKey(const Key('subtab-revenue_eps')));
+    await tester.tap(find.byKey(const Key('subtab-revenue_eps')));
     await tester.pumpAndSettle();
     expect(api.reads.where((x) => x.contains('metric=revenue')).length, 1);
-    expect(find.textContaining('歷史資料不足'), findsOneWidget);
-    await stockSection(tester, 'valuation');
-    await tester.tap(find.byKey(const Key('visual-tab-pe')));
+    await tester.ensureVisible(find.byKey(const Key('subtab-valuation')));
+    await tester.tap(find.byKey(const Key('subtab-valuation')));
     await tester.pumpAndSettle();
     expect(api.reads.where((x) => x.contains('metric=pe')).length, 1);
     expect(tester.takeException(), isNull);
@@ -1533,7 +1543,10 @@ void main() {
       await tester.pumpWidget(MaterialApp(
         home: FinalStockDetailPage(api: api, symbol: '2330')));
       await tester.pumpAndSettle();
-      expect(find.text(legacy.uiLabel(status)), findsOneWidget);
+      expect(
+        find.text(legacy.uiLabel(status)),
+        status == 'available' ? findsNothing : findsOneWidget,
+      );
       expect(find.text('資料日 —'), findsNothing);
       expect(find.text('估值日 — · 行情日 2026-10-16'), findsNothing);
       expect(find.text('報價估值 · 行情日 2026-10-16'), findsOneWidget);
@@ -1625,7 +1638,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('我的持股'), findsOneWidget);
+    expect(find.textContaining('我的持股'), findsOneWidget);
     expect(find.text('125.00'), findsOneWidget);
     expect(find.text('正式收盤價 · 行情日 2026-10-03'), findsOneWidget);
     expect(find.text('▲ +5.00 (+4.17%)'), findsOneWidget);
@@ -1636,21 +1649,20 @@ void main() {
     expect(priceChange.style?.color, fvGain);
     expect(unrealized.style?.color, fvGain);
     expect(api.reads.where((path) => path == '/api/v1/public/kline/2330').length, 1);
-    await stockSection(tester, 'technical');
     await tester.scrollUntilVisible(
       find.byKey(const Key('stock-chart-expand')),
       170,
       scrollable: stockScroll,
     );
-    await tester.scrollUntilVisible(find.byKey(const Key('fv-kline-chart')), 120,
+    await tester.scrollUntilVisible(find.byKey(const Key('fv-clean-kline-chart')), 120,
       scrollable: stockScroll);
-    expect(find.byKey(const Key('fv-kline-chart')), findsOneWidget);
-    await tester.scrollUntilVisible(find.text('近3月'), -100,
+    expect(find.byKey(const Key('fv-clean-kline-chart')), findsOneWidget);
+    await tester.scrollUntilVisible(find.byKey(const Key('stock-window-60')), -100,
       scrollable: stockScroll);
-    await Scrollable.ensureVisible(tester.element(find.text('近3月')), alignment: 0.5);
+    await Scrollable.ensureVisible(tester.element(find.byKey(const Key('stock-window-60'))), alignment: 0.5);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('近3月'));
-    expect(find.text('近12月'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('stock-window-60')));
+    expect(find.byKey(const Key('stock-window-240')), findsOneWidget);
     await tester.pumpAndSettle();
     expect(api.reads.where((path) => path == '/api/v1/public/kline/2330').length, 1);
     await tester.tap(find.byKey(const Key('stock-chart-expand')));
@@ -1661,7 +1673,10 @@ void main() {
 
     expect(find.byKey(const Key('fv-health-bars')), findsNothing);
 
-    await stockSection(tester, 'research');
+    await stockSection(tester, 'fundamentals_ai');
+    await tester.ensureVisible(find.byKey(const Key('subtab-report')));
+    await tester.tap(find.byKey(const Key('subtab-report')));
+    await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
       find.text('分析與報告'),
       250,
@@ -1728,12 +1743,12 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('重試'));
     await tester.pumpAndSettle();
-    expect(find.byKey(const Key('fv-kline-chart')), findsOneWidget);
+    expect(find.byKey(const Key('fv-clean-kline-chart')), findsOneWidget);
     expect(find.text('價格圖暫時無法使用'), findsNothing);
     expect(api.reads.where((value) => value == path).length, 2);
     firstChart.complete({'rows': const []});
     await tester.pump();
-    expect(find.byKey(const Key('fv-kline-chart')), findsOneWidget);
+    expect(find.byKey(const Key('fv-clean-kline-chart')), findsOneWidget);
     await tester.scrollUntilVisible(find.text('125.00'), -200,
       scrollable: stockScroll);
     expect(find.text('125.00'), findsOneWidget);

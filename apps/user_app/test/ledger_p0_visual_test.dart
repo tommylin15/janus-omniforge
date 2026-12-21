@@ -632,10 +632,14 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: FinalStockDetailPage(
       api: api, symbol: '00719B')));
     await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(find.text('價格與量能'), 180,
-        scrollable: find.descendant(of: find.byKey(const Key('final-stock-detail-scroll')), matching: find.byType(Scrollable)).first);
-    expect(find.byKey(const Key('stock-section-technical')), findsOneWidget);
-    expect(find.byKey(const Key('stock-section-fundamentals')), findsNothing);
+    expect(find.byKey(const Key('stock-section-longterm')), findsOneWidget);
+    expect(find.byKey(const Key('stock-section-intraday')), findsOneWidget);
+    expect(find.byKey(const Key('stock-section-fundamentals_ai')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('stock-section-fundamentals_ai')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('subtab-revenue_eps')), findsNothing);
+    expect(find.byKey(const Key('subtab-valuation')), findsNothing);
+    expect(find.byKey(const Key('subtab-chips')), findsNothing);
     expect(find.byKey(const Key('visual-tab-pe')), findsNothing);
     expect(find.byKey(const Key('visual-tab-foreign')), findsNothing);
     expect(find.byKey(const Key('visual-tab-events')), findsNothing);

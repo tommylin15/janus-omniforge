@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import calendar
 from contextlib import contextmanager
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 import json
 import os
 from typing import Any, Iterator
 from uuid import UUID, uuid4
+from zoneinfo import ZoneInfo
 
 from .models import AnalysisFeedbackIn, InvestmentProfileIn, LedgerEventIn, LedgerType, NoteIn, WatchlistIn, WatchlistSyncIn
 from .watchlist_sync import sync_watchlist as _sync_watchlist_impl
@@ -535,6 +536,86 @@ class PostgresWorkspaceRepository:
                 "SELECT 1 FROM private.watchlist WHERE user_id=%s AND symbol=%s "
                 "AND active LIMIT 1", (user_id, symbol),
             ).fetchone() is not None
+
+    def watchlist_item(self, user_id: UUID, symbol: str) -> dict[str, Any] | None:
+        """Return a single active watchlist row for this owner, or None."""
+        with self._connection() as connection:
+            row = connection.execute(
+                "SELECT symbol, tier, tier_confirmed, target_price, sync_locked, version "
+                "FROM private.watchlist WHERE user_id=%s AND symbol=%s AND active LIMIT 1",
+                (user_id, symbol),
+            ).fetchone()
+            return dict(row) if row is not None else None
+
+    def stock_dividends(self, symbol: str, *, today: date | None = None) -> dict[str, Any]:
+        """Return merged next and previous official corporate actions for a symbol."""
+        cutoff = today or datetime.now(ZoneInfo("Asia/Taipei")).date()
+        empty = {"next_dividend": None, "previous_dividend": None}
+        with self._connection() as connection:
+            reg = connection.execute(
+                "SELECT to_regclass('control.corporate_actions') AS rel"
+            ).fetchone()
+            reg_val = (reg.get("rel") if isinstance(reg, dict) else reg[0]) if reg is not None else None
+            if not reg_val:
+                return empty
+            rows = connection.execute(
+                "SELECT ex_date, payment_date, action_type, cash_dividend_per_share, "
+                "stock_dividend_ratio, source_name "
+                "FROM control.corporate_actions WHERE symbol=%s "
+                "ORDER BY ex_date DESC LIMIT 20",
+                (symbol,),
+            ).fetchall()
+        if not rows:
+            return empty
+        merged: dict[date, dict[str, Any]] = {}
+        for raw in rows:
+            item = dict(raw)
+            ex_d = item.get("ex_date")
+            if isinstance(ex_d, str):
+                ex_d = date.fromisoformat(ex_d[:10])
+            if not isinstance(ex_d, date):
+                continue
+            pay_d = item.get("payment_date")
+            if isinstance(pay_d, str) and pay_d.strip():
+                pay_d = date.fromisoformat(pay_d[:10])
+            elif not isinstance(pay_d, date):
+                pay_d = None
+            bucket = merged.setdefault(ex_d, {
+                "ex_date": ex_d,
+                "payment_date": None,
+                "cash_dividend_per_share": Decimal("0"),
+                "stock_dividend_ratio": Decimal("0"),
+                "sources": [],
+            })
+            if pay_d is not None and bucket["payment_date"] is None:
+                bucket["payment_date"] = pay_d
+            action_type = str(item.get("action_type") or "")
+            if action_type == "CASH_DIVIDEND":
+                bucket["cash_dividend_per_share"] += Decimal(str(item.get("cash_dividend_per_share") or 0))
+            elif action_type == "STOCK_DIVIDEND":
+                bucket["stock_dividend_ratio"] += Decimal(str(item.get("stock_dividend_ratio") or 0))
+            src = str(item.get("source_name") or "").strip()
+            if src and src not in bucket["sources"]:
+                bucket["sources"].append(src)
+
+        def serialize(bucket: dict[str, Any], *, include_days: bool = False) -> dict[str, Any]:
+            out = {
+                "ex_date": bucket["ex_date"].isoformat(),
+                "payment_date": bucket["payment_date"].isoformat() if bucket["payment_date"] else None,
+                "cash_dividend_per_share": str(bucket["cash_dividend_per_share"]),
+                "stock_dividend_ratio": str(bucket["stock_dividend_ratio"]),
+                "source_name": "、".join(bucket["sources"]) if bucket["sources"] else "",
+            }
+            if include_days:
+                out["days_until"] = (bucket["ex_date"] - cutoff).days
+            return out
+
+        upcoming = sorted(d for d in merged if d >= cutoff)
+        past = sorted((d for d in merged if d < cutoff), reverse=True)
+        return {
+            "next_dividend": serialize(merged[upcoming[0]], include_days=True) if upcoming else None,
+            "previous_dividend": serialize(merged[past[0]]) if past else None,
+        }
 
     def watchlist(self, user_id: UUID) -> list[dict[str, Any]]:
         with self._connection() as connection:

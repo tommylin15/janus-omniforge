@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 
 import 'final_visual_common.dart';
 import 'stock_insights.dart';
-import 'model_timeline.dart';
 import 'main.dart' as legacy;
 
 String analysisState(Object? value) =>
@@ -33,7 +32,7 @@ class FinalAnalysisPanel extends StatefulWidget {
 
 class _FinalAnalysisPanelState extends State<FinalAnalysisPanel>
     with WidgetsBindingObserver {
-  Map<String, dynamic> baseline = {}, capability = {}, timeline = {};
+  Map<String, dynamic> baseline = {}, capability = {};
   List<dynamic> history = [], reportHistory = [];
   String reportHistoryStatus = 'waiting';
   Timer? poll;
@@ -60,9 +59,6 @@ class _FinalAnalysisPanelState extends State<FinalAnalysisPanel>
               'items': [],
               'capability': {'can_request': false}
             }),
-        widget.api
-            .get('$path/model-timeline')
-            .catchError((_) => <String, dynamic>{'status': 'unavailable'}),
         widget.api.get('$path/reports').catchError(
             (_) => <String, dynamic>{'status': 'unavailable', 'items': []}),
       ]).timeout(const Duration(seconds: 20));
@@ -70,12 +66,11 @@ class _FinalAnalysisPanelState extends State<FinalAnalysisPanel>
       final ceo = fvMap(results[1]);
       setState(() {
         baseline = fvMap(results[0]);
-        timeline = fvMap(results[2]);
         capability = fvMap(ceo['capability']);
         history = fvRows(ceo['items']);
         ceoHistoryUnavailable = ceo['status'] == 'unavailable';
-        reportHistory = fvRows(fvMap(results[3])['items']);
-        reportHistoryStatus = fvText(fvMap(results[3])['status']);
+        reportHistory = fvRows(fvMap(results[2])['items']);
+        reportHistoryStatus = fvText(fvMap(results[2])['status']);
         error = null;
       });
       schedulePoll();
@@ -278,7 +273,6 @@ class _FinalAnalysisPanelState extends State<FinalAnalysisPanel>
     final active =
         history.isNotEmpty && analysisActive(fvMap(history.first)['status']);
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      if (!loading) ModelTimelinePanel(timeline),
       ExpansionTile(title: const Text('研究方法與資料口徑'), children: [
         const ListTile(
           contentPadding: EdgeInsets.zero,

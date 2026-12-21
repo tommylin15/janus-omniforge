@@ -1,5 +1,16 @@
 # Janus UI — User App 頁面
 
+## 2026-12-21｜關注頁精簡四欄清單＋盤中／長期移入個股頁＋個股頁清爽白卡重構（使用者拍板 `1, 2, 1`）
+
+- **視覺基線**：依使用者明確選擇，採淺色「看盤APP」清爽白卡風格（`#FFFFFF` 卡片、`#F4F6F8` 柔灰底、`#E6ECEF` 細邊框、`#F5F7FA` 2×2 指標格、台股紅漲綠跌），不採深色「處置神器」樣式。
+- **關注頁（`FinalWatchlistPage`）**：移除主畫面的「盤中變化／長期觀察」分頁、單股下拉選單與圖表；進入頁面直接顯示比照持股頁的精簡 4 欄清單（`股票｜現價｜漲跌｜目標價`，比例 `28:24:26:22`，欄位間距 3px），僅請求 `GET /api/v1/me/watchlist`。支援池篩選（全部／A／B／C／已持有）、右上角「新增」與「管理」（長按拖曳排序僅於「全部」篩選啟用）；點選任一列進入個股詳情頁，返回時若自選有變更自動刷新。
+- **個股詳情頁（`FinalStockDetailPage`）**：
+  - 頂部統一清爽白卡 Hero：股票名稱與報價狀態、現價／漲跌／四價、狀態膠囊（綜合偏多/偏空/中性、反轉信號、下次除息 MM/DD、均線排列、KD 超買/超賣、已持有）、2×2 柔灰技術指標格（MACD 柱狀圖、DIF/MACD、KD 值、MA20/MA60）、60 日區間水平進度條、本人持股摘要、官方下次／前次除息資訊、法說會倒數與 AI 30 秒單行預覽。
+  - 3 主分頁：`長期走勢`（預設；K 線＋MA5/20/60＋MACD(12,26,9)＋KD(9,3,3)、反轉信號條件卡、均線／60 日區間／除息依據卡）｜`盤中`（按需讀 `GET /api/v1/me/stocks/{symbol}/intraday`，持有者附「買賣五檔」切換；未持有且未關注時提示加入自選）｜`基本與 AI`（AI 變化卡＋普通股子分類：`營收/EPS`｜`估值`｜`籌碼`｜`公司與法說`｜`深度報告`；非普通股僅顯示 `AI 洞察` 並隱藏公司財報／估值／籌碼）。
+  - 自個股頁與 `FinalAnalysisPanel` 移除重複的屬性評分卡（`FvAttributesCard`）、多空規則表（`FvBullBearCard`）與四模型歷史時間線（`ModelTimelinePanel`）；不新增外部新聞爬蟲，改以官方除權息＋法說會＋AI 30 秒摘要取代。
+  - 頁面底部與 AppBar 提供「加入／移除自選清單」切換。
+- **後端 Additive API**：新增 Owner-scoped `GET /api/v1/me/stocks/{symbol}/intraday`（持有或關注）與 `GET /api/v1/me/stocks/{symbol}/context`（自選狀態、持有狀態、`can_view_intraday`、合併官方 `next_dividend`／`previous_dividend`）；保留既有 `/portfolio/intraday` 與 `/watchlist/intraday` 不變。零 DB Migration、零 IAM／付費變更。
+
 ## 2026-11-25｜已定稿待實作 UI 契約索引（DOC_ONLY，未實作／未視覺驗收）
 
 下列兩項已定稿規格均為 `DOC_ONLY` 同步，尚未實作 Flutter UI 或進行視覺／390px 驗收：

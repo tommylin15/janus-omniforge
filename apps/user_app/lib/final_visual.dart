@@ -251,6 +251,7 @@ class FinalWorkspace extends StatefulWidget {
 
 class _FinalWorkspaceState extends State<FinalWorkspace> {
   int page = 0;
+  int watchlistRevision = 0;
   final visited = <int>{0};
   bool strategyAllowed = false;
   int accessGeneration = 0;
@@ -322,11 +323,15 @@ class _FinalWorkspaceState extends State<FinalWorkspace> {
   Future<void> openStock(String symbol) async {
     final previousFeature = widget.api.usage.feature;
     widget.api.usage.select('stock_detail');
-    await Navigator.of(context).push(MaterialPageRoute(
+    final changed = await Navigator.of(context).push<bool>(MaterialPageRoute(
         builder: (_) => UsageActivity(
             tracker: widget.api.usage,
             child: FinalStockDetailPage(api: widget.api, symbol: symbol))));
-    if (mounted) widget.api.usage.select(previousFeature);
+    if (!mounted) return;
+    if (changed == true) {
+      setState(() => watchlistRevision++);
+    }
+    widget.api.usage.select(previousFeature);
   }
 
   @override
@@ -334,7 +339,12 @@ class _FinalWorkspaceState extends State<FinalWorkspace> {
     final pages = <Widget>[
       FinalLedgerPage(widget.api, active: page == 0, onOpenStock: openStock),
       FinalTodayPage(widget.api, active: page == 1, onOpenStock: openStock),
-      FinalWatchlistPage(widget.api, active: page == 2, onOpenStock: openStock),
+      FinalWatchlistPage(
+        widget.api,
+        active: page == 2,
+        onOpenStock: openStock,
+        refreshToken: watchlistRevision,
+      ),
       if (strategyAllowed) PersonalStrategyPage(widget.api, active: page == 3) else const SizedBox.shrink(),
       legacy.ProfilePage(api: widget.api, email: widget.email, onTheme: widget.onTheme),
     ];

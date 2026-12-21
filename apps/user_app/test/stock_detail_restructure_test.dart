@@ -188,29 +188,32 @@ void main() {
         api.reads.where(
             (p) => p.contains('visual-series') || p.contains('model-timeline')),
         isEmpty);
-    await stockSection(tester, 'technical');
     await tester.scrollUntilVisible(
         find.byKey(const Key('stock-period-week')), 180,
         scrollable: stockScroll);
     await tester.tap(find.byKey(const Key('stock-period-week')));
     await tester.pumpAndSettle();
-    expect(find.byKey(const Key('fv-period-k-chart')), findsOneWidget);
-    await stockSection(tester, 'fundamentals');
+    expect(find.byKey(const Key('fv-clean-kline-chart')), findsOneWidget);
+    await stockSection(tester, 'fundamentals_ai');
     await tester.scrollUntilVisible(
         find.byKey(const Key('revenue-cumulative')), 180,
         scrollable: stockScroll);
     await tester.tap(find.byKey(const Key('revenue-cumulative')));
     await tester.pumpAndSettle();
     expect(find.textContaining('缺月不補值'), findsOneWidget);
-    await stockSection(tester, 'valuation');
+    await tester.ensureVisible(find.byKey(const Key('subtab-valuation')));
+    await tester.tap(find.byKey(const Key('subtab-valuation')));
+    await tester.pumpAndSettle();
     expect(find.byKey(const Key('visual-tab-revenue')), findsNothing);
-    await stockSection(tester, 'fundamentals');
+    await tester.ensureVisible(find.byKey(const Key('subtab-revenue_eps')));
+    await tester.tap(find.byKey(const Key('subtab-revenue_eps')));
+    await tester.pumpAndSettle();
     expect(api.reads.where((p) => p.contains('metric=revenue')).length, 1);
-    await stockSection(tester, 'research');
-    await tester.scrollUntilVisible(find.text('模型要回答什麼，後來發生了什麼？'), 180,
-        scrollable: stockScroll);
-    expect(find.byKey(const Key('model-timeline-risk')), findsOneWidget);
-    await capture(tester, 'research');
+    await tester.ensureVisible(find.byKey(const Key('subtab-report')));
+    await tester.tap(find.byKey(const Key('subtab-report')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('model-timeline-risk')), findsNothing);
+    expect(api.reads.where((p) => p.contains('model-timeline')), isEmpty);
     expect(
         api.reads.where((p) => p.contains('/notes?') || p.contains('/events/')),
         isEmpty);
