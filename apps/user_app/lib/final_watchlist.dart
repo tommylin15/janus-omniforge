@@ -775,7 +775,7 @@ class _FinalWatchlistPageState extends State<FinalWatchlistPage>
   }
 
   @override
-  Widget build(BuildContext context) => ColoredBox(
+  Widget build(BuildContext context) => Material(
         color: fvCleanBg,
         child: SafeArea(
           bottom: false,

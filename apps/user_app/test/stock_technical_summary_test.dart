@@ -207,7 +207,14 @@ void main() {
     await tester.tap(find.byKey(const Key('stock-watchlist-toggle-button')));
     await tester.pumpAndSettle();
     expect(api.deletes, contains('/api/v1/me/watchlist/2330'));
-    expect(find.text('加入自選清單 2330'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('stock-watchlist-toggle-button')),
+        matching: find.text('加入自選清單 2330'),
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('盤中分鐘走勢限本人持股或自選清單標的'), findsOneWidget);
 
     expect(tester.takeException(), isNull);
   });

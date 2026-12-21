@@ -89,6 +89,8 @@ void main() {
     expect(find.byKey(const ValueKey('watch-row-2330')), findsNothing);
     expect(find.byKey(const ValueKey('watch-row-2327')), findsOneWidget);
 
+    await tester.ensureVisible(find.byKey(const Key('watch-filter-HELD')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('watch-filter-HELD')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('watch-row-2330')), findsOneWidget);
