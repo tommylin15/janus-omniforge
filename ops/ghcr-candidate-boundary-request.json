@@ -1,10 +1,10 @@
 {
   "intent": "verify-ghcr-candidate-boundary",
-  "sha": "c909207af8ec73ce8aff4c20c7d98c7ce1eac561",
+  "sha": "1782eb1b745859d850441c967931e436ceeb7c7a",
   "scope": "read-only",
   "no_gcp_mutation": true,
-  "purpose": "2026-12-20 AI reports final fixes (c909207a): Release #50646076317 & 0% Candidate #50646920443 PASS; verify OAuth, personal strategy, Owner/Admin/MCP & public quote boundaries.",
-  "request_attempt": 88,
+  "purpose": "2026-12-21 compact watchlist list & clean stock detail (1782eb1b): Release #50789505037 & 0% Candidate #50790815801 PASS; verify OAuth, personal strategy, Owner/Admin/MCP & public quote boundaries.",
+  "request_attempt": 89,
   "personal_strategy_access_check": true,
   "market_index_quote_check": true
 }
