@@ -49,11 +49,22 @@ jobs:
           raw = Path('/tmp/flutter_test.log').read_text(errors='replace')
           clean = re.sub(r'\x1b\[[0-9;]*m', '', raw)
           lines = clean.splitlines()
+          exc_idx = [
+              i for i, l in enumerate(lines)
+              if 'EXCEPTION CAUGHT BY' in l
+              or 'The following ' in l
+              or 'A Timer is still pending' in l
+          ]
+          for i in exc_idx[:3]:
+              snippet = ' | '.join(x.strip() for x in lines[i:min(len(lines), i + 30)] if x.strip())[:1800]
+              esc = snippet.replace('%', '%25').replace('\r', '').replace('\n', '%0A')
+              print(f"::error title=Flutter exception::{esc}")
           fail_idx = [i for i, l in enumerate(lines) if '[E]' in l]
-          if not fail_idx:
-              fail_idx = [max(0, len(lines) - 25)]
-          for i in fail_idx[:5]:
-              snippet = ' | '.join(x.strip() for x in lines[i:min(len(lines), i + 25)] if x.strip())[:1500]
+          if not fail_idx and not exc_idx:
+              fail_idx = [max(0, len(lines) - 30)]
+          for i in fail_idx[:3]:
+              start = max(0, i - 30)
+              snippet = ' | '.join(x.strip() for x in lines[start:min(len(lines), i + 10)] if x.strip())[:1800]
               esc = snippet.replace('%', '%25').replace('\r', '').replace('\n', '%0A')
               print(f"::error title=Flutter test failure::{esc}")
           PY
