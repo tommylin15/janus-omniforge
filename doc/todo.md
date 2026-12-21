@@ -1,5 +1,16 @@
 # Janus — 唯一 Active TODO
 
+## 2026-12-21｜關注清單精簡列表化與個股詳情清爽改版（盤中／長期整併）Dev API-only 100% 切流與實機讀回 PASS
+
+- [x] **正式 Dev API SHA 與可逆回退基準**：現役 Dev `janus-api`（100% 流量）已切換至 **`1782eb1b745859d850441c967931e436ceeb7c7a`**（保留上一版可逆 GHCR 回退基準 **`c909207af8ec73ce8aff4c20c7d98c7ce1eac561`**；本次零 `jobs/` 變更，四支盤後 Jobs 與 `janus-ceo-analysis` 維持 `c909207a` 不異動）。
+  - 驗證與發布全鏈收據：後端 Python/PG 合約（`3eaeea73`）[#50774568992](https://github.com/tommylin15/janus-omniforge/actions/runs/50774568992) PASS → Push CI（`1782eb1b`）：`Flutter User App` [#50785296267](https://github.com/tommylin15/janus-omniforge/actions/runs/50785296267) PASS、`Janus V2 selective CI` [#50785296304](https://github.com/tommylin15/janus-omniforge/actions/runs/50785296304) PASS → Full Release [#50789505037](https://github.com/tommylin15/janus-omniforge/actions/runs/50789505037) PASS → 0% Candidate（`cf27e863`, attempt 96）[#50790815801](https://github.com/tommylin15/janus-omniforge/actions/runs/50790815801) PASS → Auth Boundary（`1bc0fb08`, attempt 89）[#50791346575](https://github.com/tommylin15/janus-omniforge/actions/runs/50791346575) PASS → Dev API-only 100% Promote（`7e2edfe8`, attempt 63）[#50791705652](https://github.com/tommylin15/janus-omniforge/actions/runs/50791705652) PASS（`traffic_validation_mode=direct`、`rollback_rehearsal=NOT_REQUESTED`）。
+- [x] **交付範圍（零 DB Migration、零新增付費 API、零 Jobs／Scheduler／IAM 變更）**：
+  - **關注清單（`FinalWatchlistPage`）**：改為對齊持股頁之精簡 4 欄列表（股票｜現價｜漲跌｜目標價），支援觀察池／已持有篩選 chips 與管理模式（拖曳排序僅於「全部」開放），點選個股進入詳情頁；移除舊版盤中／長期雙分頁與預設圖表抓取。
+  - **個股詳情（`FinalStockDetailPage`）**：採淺色白卡清爽版型（Hero、價格／OHLC、狀態膠囊、2×2 技術指標卡、60 日區間進度條、持股條、官方 `control.corporate_actions` 下次／前次除息、法說會倒數與 AI 30 秒速讀預覽），整併為 3 大主分頁（`長期走勢`｜`盤中`｜`基本與 AI`；非普通股顯示 `AI 洞察` 並隱藏公司財報／估值／籌碼），整合互動式 K 線＋MA5/20/60＋MACD(12,26,9)＋KD(9,3,3)、近 5 日反轉信號卡與均線／區間／除息依據卡，並自詳情畫面移除舊版 `FvAttributesCard`、`FvBullBearCard` 與 `ModelTimelinePanel`。
+  - **後端 Owner-scoped 唯讀端點**：新增 `GET /api/v1/me/stocks/{symbol}/context`（回傳自選／持股／`can_view_intraday` 與官方下次／前次除息合併資料）與 `GET /api/v1/me/stocks/{symbol}/intraday`（限本人持股或自選標的，否則 404）。
+- [x] **獨立 Live HTTP Readback（`https://janus-api-2oo7qbkd5q-uc.a.run.app`）**：`/app/build-id.txt`=`200`（`1782eb1b745859d850441c967931e436ceeb7c7a`）、`/health`=`200`、`/api/v1/public/health`=`200`；匿名 `/api/v1/me/stocks/2330/context`=`401`、`/api/v1/me/stocks/2330/intraday`=`401`、`/api/v1/me/profile`=`401`。
+- [ ] **Owner 手機實機 UI/UX 驗收（`USER_UAT_PENDING`）**：請 Owner 開啟 `https://janus-api-2oo7qbkd5q-uc.a.run.app/app/` 實測關注清單精簡列表、管理／篩選、點選個股進入清爽版詳情頁（長期走勢圖、盤中分頁、除息資訊與底部加入／移除自選清單切換）。
+
 ## 2026-12-20｜三大 AI 報告功能（個股洞察 v2／個人策略報告／CEO 深度分析）端到端實作、Dev 100% 切流與實機 E2E 驗收 PASS
 
 - [x] **正式上線 SHA 與可逆回退基準**：現役 Dev（`janus-api` 100% 流量、四支盤後 Jobs 與 `janus-ceo-analysis`）已統一對齊 **`c909207af8ec73ce8aff4c20c7d98c7ce1eac561`**（工程演進 `fb844438` → `bfc415a4` → `c909207a`；API 與四支 Jobs 回退保留 `bfc415a4`，`janus-ceo-analysis` 回退保留 `a05f1f4d`）。
