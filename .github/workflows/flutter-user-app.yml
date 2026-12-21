@@ -34,7 +34,31 @@ jobs:
           test -s web/favicon.png
       - run: flutter pub get
       - run: flutter analyze --no-fatal-infos lib test
-      - run: flutter test
+      - name: Run flutter test
+        shell: bash
+        run: |
+          set +e
+          flutter test -r expanded > /tmp/flutter_test.log 2>&1
+          status=$?
+          cat /tmp/flutter_test.log
+          if [ "$status" -ne 0 ]; then
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+
+          raw = Path('/tmp/flutter_test.log').read_text(errors='replace')
+          clean = re.sub(r'\x1b\[[0-9;]*m', '', raw)
+          lines = clean.splitlines()
+          fail_idx = [i for i, l in enumerate(lines) if '[E]' in l]
+          if not fail_idx:
+              fail_idx = [max(0, len(lines) - 25)]
+          for i in fail_idx[:5]:
+              snippet = ' | '.join(x.strip() for x in lines[i:min(len(lines), i + 25)] if x.strip())[:1500]
+              esc = snippet.replace('%', '%25').replace('\r', '').replace('\n', '%0A')
+              print(f"::error title=Flutter test failure::{esc}")
+          PY
+          fi
+          exit "$status"
       - run: grep -Fq 'Janus · OmniForge' web/index.html
       - name: Validate PWA metadata
         run: |
