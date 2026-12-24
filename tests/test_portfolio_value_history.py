@@ -184,3 +184,123 @@ def test_private_history_endpoint_enforces_owner_isolation():
         assert response.json()["status"] == "insufficient_history"
         assert store.queries[-1][0] == owner_id
     assert len(store.queries) == 2
+
+
+def test_load_portfolio_value_history_uses_pg_cache_and_incremental_sync():
+    from datetime import datetime, timezone
+    from pathlib import Path
+    from uuid import UUID
+    from services.api.portfolio_value_history import load_portfolio_value_history
+
+    owner = UUID("00000000-0000-0000-0000-000000000010")
+    t0 = datetime(2026, 10, 22, 2, 0, tzinfo=timezone.utc)
+
+    class CacheRepo:
+        def __init__(self):
+            self.state = None
+            self.rows = {}
+            self.ledger_version = 1
+            self.change_version = 2
+
+        def latest_ledger_version(self, user_id):
+            assert user_id == owner
+            return self.ledger_version
+
+        def workspace_change_version(self, user_id):
+            assert user_id == owner
+            return self.change_version
+
+        def portfolio_value_history_state(self, user_id):
+            assert user_id == owner
+            return dict(self.state) if self.state else None
+
+        def portfolio_value_history_daily_rows(self, user_id, start, end):
+            assert user_id == owner
+            return [
+                self.rows[d] for d in sorted(self.rows)
+                if start <= date.fromisoformat(d) <= end
+            ]
+
+        def upsert_portfolio_value_history_daily(
+            self, user_id, rows, *, synced_from=None, synced_through=None,
+            synced_ledger_version=None, synced_change_version=None, truncated=None,
+        ):
+            assert user_id == owner
+            for row in rows:
+                self.rows[row["date"]] = dict(row)
+            prev = self.state or {}
+            self.state = {
+                "synced_from": min(x for x in (prev.get("synced_from"), synced_from) if x is not None),
+                "synced_through": max(x for x in (prev.get("synced_through"), synced_through) if x is not None),
+                "synced_ledger_version": max(prev.get("synced_ledger_version", 0), synced_ledger_version or 0),
+                "synced_change_version": max(prev.get("synced_change_version", 0), synced_change_version or 0),
+                "truncated": prev.get("truncated", False) if truncated is None else truncated,
+                "last_checked_at": t0,
+            }
+
+    class FakeStore:
+        def __init__(self):
+            self.calls = []
+            self.all_snapshots = [
+                snapshot("2026-09-10", [position(market="100", price_date="2026-09-10")], version=1, change_version=1),
+                snapshot("2026-10-20", [position(market="120", price_date="2026-10-20")], version=1, change_version=2),
+            ]
+
+        def valuation_snapshots(self, user_id, start):
+            assert user_id == owner
+            self.calls.append(start)
+            return {
+                "items": [s for s in self.all_snapshots if date.fromisoformat(s["valuation_date"]) >= start],
+                "truncated": False,
+            }
+
+    repo = CacheRepo()
+    store = FakeStore()
+
+    # 1. Cold cache backfill for [2026-10-01 .. 2026-10-22]
+    r1 = load_portfolio_value_history(
+        repo, store, owner, start=date(2026, 10, 1), end=date(2026, 10, 22), now=t0,
+    )
+    assert store.calls == [date(2026, 10, 1)]
+    assert r1["source"] == "private_value_history_cache"
+    assert [p["date"] for p in r1["points"]] == ["2026-10-20"]
+
+    # 2. Warm cache hit -> zero Iceberg reads
+    r2 = load_portfolio_value_history(
+        repo, store, owner, start=date(2026, 10, 1), end=date(2026, 10, 22), now=t0,
+    )
+    assert store.calls == [date(2026, 10, 1)]
+    assert [p["market_value"] for p in r2["points"]] == ["120"]
+
+    # 3. Cash updated (change_version advances) -> incremental tail catch-up from synced_through only
+    repo.change_version = 3
+    store.all_snapshots.append(
+        snapshot("2026-10-22", [position(market="130", price_date="2026-10-22")],
+                 version=1, change_version=3,
+                 cash={"cash_status": "available", "cash_balance": "50000", "currency": "TWD"})
+    )
+    r3 = load_portfolio_value_history(
+        repo, store, owner, start=date(2026, 10, 1), end=date(2026, 10, 22), now=t0,
+    )
+    assert store.calls == [date(2026, 10, 1), date(2026, 10, 22)]
+    assert [p["date"] for p in r3["points"]] == ["2026-10-20", "2026-10-22"]
+    assert r3["points"][-1]["cash_balance"] == "50000"
+
+    # 4. Expand window earlier -> backfill from new earlier start
+    r4 = load_portfolio_value_history(
+        repo, store, owner, start=date(2026, 9, 1), end=date(2026, 10, 22), now=t0,
+    )
+    assert store.calls == [date(2026, 10, 1), date(2026, 10, 22), date(2026, 9, 1)]
+    assert [p["date"] for p in r4["points"]] == ["2026-09-10", "2026-10-20", "2026-10-22"]
+
+    # 5. Migration 085 registration & rollback sanity
+    root = Path(__file__).resolve().parents[1]
+    up_sql = (root / "infra/postgres/migrations/085_portfolio_value_history_daily.sql").read_text(encoding="utf-8")
+    down_sql = (root / "infra/postgres/migrations/rollback/085_portfolio_value_history_daily_down.sql").read_text(encoding="utf-8")
+    assert "085_portfolio_value_history_daily" in up_sql
+    assert "private.portfolio_value_history_daily" in up_sql
+    assert "private.portfolio_value_history_state" in up_sql
+    assert "DROP TABLE IF EXISTS private.portfolio_value_history_daily" in down_sql
+    assert "DROP TABLE IF EXISTS private.portfolio_value_history_state" in down_sql
+    assert "085_portfolio_value_history_daily" in (root / "scripts/gcp/analysis_schema_bootstrap.py").read_text(encoding="utf-8")
+    assert "085_portfolio_value_history_daily" in (root / ".github/workflows/serving-schema-migration-dev.yml").read_text(encoding="utf-8")

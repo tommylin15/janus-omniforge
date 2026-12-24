@@ -11,6 +11,7 @@ from math import exp
 import json
 import os
 from typing import Any, Callable, Iterable
+from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 
@@ -414,11 +415,30 @@ class PrivatePipeline:
             "positions": prepared["marts"]["mart_user_positions"], "risk": prepared["risk"],
         }
         encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
+        snapshot_id = "sha256:" + sha256(encoded.encode()).hexdigest()
         self.store.upsert("workspace_snapshots", [{
-            "user_id": prepared["user_id"], "snapshot_id": "sha256:" + sha256(encoded.encode()).hexdigest(),
+            "user_id": prepared["user_id"], "snapshot_id": snapshot_id,
             "schema_version": "1", "valuation_date": prepared["valuation_date"],
             "ledger_version": prepared["ledger_version"], "payload": encoded,
         }])
+        history_writer = getattr(self.repository, "upsert_portfolio_value_history_daily", None)
+        if callable(history_writer):
+            from .portfolio_value_history import build_portfolio_value_history_point
+            point = build_portfolio_value_history_point(
+                prepared["valuation_date"],
+                int(prepared["ledger_version"]),
+                int(prepared.get("change_version") or 0),
+                snapshot_id,
+                payload,
+            )
+            if point is not None:
+                history_writer(
+                    UUID(prepared["user_id"]),
+                    [point],
+                    synced_through=date.fromisoformat(prepared["valuation_date"]),
+                    synced_ledger_version=int(prepared["ledger_version"]),
+                    synced_change_version=int(prepared.get("change_version") or 0),
+                )
 
     def _write_user(self, user_id: Any, valuation_date: date) -> None:
         prepared=self._prepare_user(user_id, valuation_date)

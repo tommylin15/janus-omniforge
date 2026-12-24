@@ -1916,6 +1916,149 @@ class PostgresWorkspaceRepository:
             ).fetchone()
             return int(row["change_version"]) if row else 0
 
+    def portfolio_value_history_state(self, user_id: UUID) -> dict[str, Any] | None:
+        with self._connection() as connection:
+            connection.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')
+            row = connection.execute(
+                """SELECT user_id, synced_from, synced_through,
+                          synced_ledger_version, synced_change_version,
+                          truncated, last_checked_at
+                   FROM private.portfolio_value_history_state
+                   WHERE user_id=%s""",
+                (user_id,),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def portfolio_value_history_daily_rows(
+        self, user_id: UUID, start: date, end: date,
+    ) -> list[dict[str, Any]]:
+        with self._connection() as connection:
+            connection.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')
+            rows = connection.execute(
+                """SELECT valuation_date, ledger_version, change_version, snapshot_id,
+                          currency, market_value, cost_basis, cash_balance, cash_status,
+                          status, other_currency_excluded, positions_json
+                   FROM private.portfolio_value_history_daily
+                   WHERE user_id=%s AND valuation_date >= %s AND valuation_date <= %s
+                   ORDER BY valuation_date ASC""",
+                (user_id, start, end),
+            ).fetchall()
+            return [dict(row) for row in rows]
+
+    def upsert_portfolio_value_history_daily(
+        self,
+        user_id: UUID,
+        rows: list[dict[str, Any]],
+        *,
+        synced_from: date | None = None,
+        synced_through: date | None = None,
+        synced_ledger_version: int | None = None,
+        synced_change_version: int | None = None,
+        truncated: bool | None = None,
+    ) -> None:
+        with self._connection() as connection:
+            for row in rows:
+                day_raw = row.get("valuation_date") or row.get("date")
+                day = day_raw if isinstance(day_raw, date) else date.fromisoformat(str(day_raw)[:10])
+                positions = row.get("positions_json")
+                if positions is None:
+                    positions = row.get("positions") or []
+                positions_str = positions if isinstance(positions, str) else json.dumps(
+                    positions, separators=(",", ":"), default=str,
+                )
+                connection.execute(
+                    """INSERT INTO private.portfolio_value_history_daily (
+                           user_id, valuation_date, ledger_version, change_version,
+                           snapshot_id, currency, market_value, cost_basis,
+                           cash_balance, cash_status, status, other_currency_excluded,
+                           positions_json, updated_at
+                       ) VALUES (
+                           %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, now()
+                       )
+                       ON CONFLICT (user_id, valuation_date) DO UPDATE SET
+                           ledger_version = EXCLUDED.ledger_version,
+                           change_version = EXCLUDED.change_version,
+                           snapshot_id = EXCLUDED.snapshot_id,
+                           currency = EXCLUDED.currency,
+                           market_value = EXCLUDED.market_value,
+                           cost_basis = EXCLUDED.cost_basis,
+                           cash_balance = EXCLUDED.cash_balance,
+                           cash_status = EXCLUDED.cash_status,
+                           status = EXCLUDED.status,
+                           other_currency_excluded = EXCLUDED.other_currency_excluded,
+                           positions_json = EXCLUDED.positions_json,
+                           updated_at = now()
+                       WHERE (EXCLUDED.ledger_version, EXCLUDED.change_version, EXCLUDED.snapshot_id)
+                          >= (private.portfolio_value_history_daily.ledger_version,
+                              private.portfolio_value_history_daily.change_version,
+                              private.portfolio_value_history_daily.snapshot_id)""",
+                    (
+                        user_id,
+                        day,
+                        int(row.get("ledger_version") or 0),
+                        int(row.get("change_version") or 0),
+                        str(row.get("snapshot_id") or ""),
+                        str(row.get("currency") or "TWD"),
+                        row.get("market_value"),
+                        row.get("cost_basis"),
+                        row.get("cash_balance"),
+                        str(row.get("cash_status") or "unavailable"),
+                        str(row.get("status") or "partial"),
+                        bool(row.get("other_currency_excluded", False)),
+                        positions_str,
+                    ),
+                )
+            if any(v is not None for v in (
+                synced_from, synced_through, synced_ledger_version,
+                synced_change_version, truncated,
+            )):
+                connection.execute(
+                    """INSERT INTO private.portfolio_value_history_state (
+                           user_id, synced_from, synced_through,
+                           synced_ledger_version, synced_change_version,
+                           truncated, last_checked_at, updated_at
+                       ) VALUES (%s, %s, %s, %s, %s, %s, now(), now())
+                       ON CONFLICT (user_id) DO UPDATE SET
+                           synced_from = CASE
+                               WHEN private.portfolio_value_history_state.synced_from IS NULL
+                                   THEN EXCLUDED.synced_from
+                               WHEN EXCLUDED.synced_from IS NULL
+                                   THEN private.portfolio_value_history_state.synced_from
+                               ELSE LEAST(private.portfolio_value_history_state.synced_from,
+                                          EXCLUDED.synced_from)
+                           END,
+                           synced_through = CASE
+                               WHEN private.portfolio_value_history_state.synced_through IS NULL
+                                   THEN EXCLUDED.synced_through
+                               WHEN EXCLUDED.synced_through IS NULL
+                                   THEN private.portfolio_value_history_state.synced_through
+                               ELSE GREATEST(private.portfolio_value_history_state.synced_through,
+                                             EXCLUDED.synced_through)
+                           END,
+                           synced_ledger_version = GREATEST(
+                               private.portfolio_value_history_state.synced_ledger_version,
+                               EXCLUDED.synced_ledger_version
+                           ),
+                           synced_change_version = GREATEST(
+                               private.portfolio_value_history_state.synced_change_version,
+                               EXCLUDED.synced_change_version
+                           ),
+                           truncated = COALESCE(
+                               EXCLUDED.truncated,
+                               private.portfolio_value_history_state.truncated
+                           ),
+                           last_checked_at = now(),
+                           updated_at = now()""",
+                    (
+                        user_id,
+                        synced_from,
+                        synced_through,
+                        int(synced_ledger_version or 0),
+                        int(synced_change_version or 0),
+                        truncated,
+                    ),
+                )
+
     def investment_profile_for_pipeline(self, user_id: UUID) -> dict[str, Any] | None:
         with self._connection() as connection:
             row=connection.execute("""SELECT user_id,risk_tolerance,investment_horizon,primary_goal,
@@ -1959,7 +2102,7 @@ class PostgresWorkspaceRepository:
             connection.execute("DELETE FROM private.assistant_threads WHERE user_id=%s",(user_id,))
             connection.execute("DELETE FROM private.assistant_skill_state WHERE user_id=%s",(user_id,))
             connection.execute("DELETE FROM private.assistant_skill_revisions WHERE user_id=%s",(user_id,))
-            for table in ("personal_reports","personal_research_requests","personal_strategy_state","personal_strategies","personal_strategy_seeds","analysis_feedback","pending_dividend_events","change_log","mutation_keys","note_index","watchlist","mcp_servers","mcp_oauth_refresh_tokens","mcp_oauth_codes","broker_profile_revisions","investment_profiles","cash_balance_snapshots","current_positions","ledger_events","users"):
+            for table in ("portfolio_value_history_daily","portfolio_value_history_state","personal_reports","personal_research_requests","personal_strategy_state","personal_strategies","personal_strategy_seeds","analysis_feedback","pending_dividend_events","change_log","mutation_keys","note_index","watchlist","mcp_servers","mcp_oauth_refresh_tokens","mcp_oauth_codes","broker_profile_revisions","investment_profiles","cash_balance_snapshots","current_positions","ledger_events","users"):
                 connection.execute(f"DELETE FROM private.{table} WHERE user_id=%s",(user_id,))
             self._sync_supplement_demand(connection)
             connection.execute("""UPDATE private.deletion_requests SET status='COMPLETED',cleanup_pending='{}',completed_at=now()

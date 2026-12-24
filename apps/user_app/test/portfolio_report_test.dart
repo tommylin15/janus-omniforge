@@ -6,12 +6,13 @@ import 'package:janus_user_app/main.dart' as legacy;
 class ReportApi extends legacy.Api {
   ReportApi(this.data) : super('test');
   final Map<String, dynamic> data;
-  int historyRequests = 0;
+  final List<String> requestedPaths = [];
+  int get historyRequests => requestedPaths.length;
 
   @override
   Future<dynamic> get(String path) async {
-    if (path == '/api/v1/me/portfolio/value-history?days=1825') {
-      historyRequests++;
+    if (path.startsWith('/api/v1/me/portfolio/value-history?days=')) {
+      requestedPaths.add(path);
       return data;
     }
     return const <String, dynamic>{};
@@ -195,8 +196,7 @@ void main() {
       ],
     };
 
-    phone(tester);
-    await open(tester, ReportApi({
+    final api = ReportApi({
       'status': 'available',
       'truncated': false,
       'points': [
@@ -204,15 +204,24 @@ void main() {
         pt(recentMonday, '15000', '14000'),
         pt(recentTuesday, '18000', '14000'),
       ],
-    }));
+    });
+    phone(tester);
+    await open(tester, api);
     await tester.tap(find.text('持股市值走勢'));
     await tester.pumpAndSettle();
+    // Default 6-month weekly view fetches bounded 200-day range only.
+    expect(api.requestedPaths, ['/api/v1/me/portfolio/value-history?days=200']);
     // Only one week within the last 6 months (same week deduplicated to latest Tuesday)
     expect(find.byKey(const Key('portfolio-value-trend-chart')), findsNothing);
     expect(find.textContaining('1 個可比週次'), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('portfolio-trend-range-all')));
     await tester.pumpAndSettle();
+    // Switching to full monthly history lazily fetches 1825-day range once.
+    expect(api.requestedPaths, [
+      '/api/v1/me/portfolio/value-history?days=200',
+      '/api/v1/me/portfolio/value-history?days=1825',
+    ]);
     expect(find.byKey(const Key('portfolio-value-trend-chart')), findsOneWidget);
     expect(find.textContaining('18,000'), findsOneWidget);
   });

@@ -29,11 +29,22 @@ class _FvPortfolioReportState extends State<FvPortfolioReport> {
   bool includeClosed = false;
   final Set<String> excluded = {};
   int? inspected;
-  Future<dynamic>? history;
+  Future<dynamic>? history6m;
+  Future<dynamic>? historyAll;
 
-  Future<dynamic> _fetchHistory() => widget.api
-      .get('/api/v1/me/portfolio/value-history?days=1825')
+  Future<dynamic> _fetchHistory(int days) => widget.api
+      .get('/api/v1/me/portfolio/value-history?days=$days')
       .timeout(const Duration(seconds: 15));
+
+  Future<dynamic>? get _activeHistory => allHistory ? historyAll : history6m;
+
+  void _ensureHistory() {
+    if (allHistory) {
+      historyAll ??= _fetchHistory(1825);
+    } else {
+      history6m ??= _fetchHistory(200);
+    }
+  }
 
   @override
   void didUpdateWidget(FvPortfolioReport oldWidget) {
@@ -42,7 +53,8 @@ class _FvPortfolioReportState extends State<FvPortfolioReport> {
     if (switchedOwner ||
         oldWidget.snapshot['checked_at'] != widget.snapshot['checked_at'] ||
         oldWidget.snapshot['ledger_version'] != widget.snapshot['ledger_version']) {
-      history = tab == 1 ? _fetchHistory() : null;
+      history6m = null;
+      historyAll = null;
       if (switchedOwner) {
         excluded.clear();
         equities = true;
@@ -53,6 +65,7 @@ class _FvPortfolioReportState extends State<FvPortfolioReport> {
         includeClosed = false;
         inspected = null;
       }
+      if (tab == 1) _ensureHistory();
     }
   }
 
@@ -107,7 +120,7 @@ class _FvPortfolioReportState extends State<FvPortfolioReport> {
         selected: {tab},
         onSelectionChanged: (values) => setState(() {
           tab = values.first;
-          if (tab == 1) history ??= _fetchHistory();
+          if (tab == 1) _ensureHistory();
           inspected = null;
         }),
       );
@@ -432,13 +445,21 @@ class _FvPortfolioReportState extends State<FvPortfolioReport> {
             key: const Key('portfolio-trend-range-6m'),
             label: const Text('近半年（每週）'),
             selected: !allHistory,
-            onSelected: (_) => setState(() { allHistory = false; inspected = null; }),
+            onSelected: (_) => setState(() {
+              allHistory = false;
+              _ensureHistory();
+              inspected = null;
+            }),
           ),
           ChoiceChip(
             key: const Key('portfolio-trend-range-all'),
             label: const Text('已存歷史（每月）'),
             selected: allHistory,
-            onSelected: (_) => setState(() { allHistory = true; inspected = null; }),
+            onSelected: (_) => setState(() {
+              allHistory = true;
+              _ensureHistory();
+              inspected = null;
+            }),
           ),
         ]),
         const SizedBox(height: 6),
@@ -542,7 +563,7 @@ class _FvPortfolioReportState extends State<FvPortfolioReport> {
             _allocation()
           else
             FutureBuilder<dynamic>(
-              future: history,
+              future: _activeHistory,
               builder: (context, result) {
                 if (result.connectionState != ConnectionState.done) {
                   return fvBoundedState('讀取已保存的歷史市值資料中');
