@@ -1,12 +1,12 @@
 {
   "intent": "dev-api-zero-traffic",
-  "sha": "e951f93a651916f6471780e5a205dcb86859488e",
+  "sha": "5902c8741f203c8b2b8f962155dcf9cbdb0d1d60",
   "digest": "",
-  "release_run": "51490995222",
+  "release_run": "51520903099",
   "promotion": false,
   "scope": "janus-api-only",
   "allow_service_traffic_promotion": false,
   "allow_job_image_update": false,
-  "purpose": "2026-12-24 ai-insight-v2 plan B cost optimization (e951f93a): Release #51490995222 PASS; deploy 0% candidate only.",
-  "request_attempt": 97
+  "purpose": "2026-12-24 portfolio report cash allocation & 6m weekly trend (5902c874): Release #51520903099 PASS; deploy 0% candidate only.",
+  "request_attempt": 98
 }
