@@ -1,10 +1,10 @@
 {
   "intent": "verify-ghcr-candidate-boundary",
-  "sha": "1782eb1b745859d850441c967931e436ceeb7c7a",
+  "sha": "e951f93a651916f6471780e5a205dcb86859488e",
   "scope": "read-only",
   "no_gcp_mutation": true,
-  "purpose": "2026-12-21 compact watchlist list & clean stock detail (1782eb1b): Release #50789505037 & 0% Candidate #50790815801 PASS; verify OAuth, personal strategy, Owner/Admin/MCP & public quote boundaries.",
-  "request_attempt": 89,
+  "purpose": "2026-12-24 ai-insight-v2 plan B cost optimization (e951f93a): Release #51490995222 & 0% Candidate #51492249945 PASS; verify OAuth, personal strategy, Owner/Admin/MCP & public quote boundaries.",
+  "request_attempt": 90,
   "personal_strategy_access_check": true,
   "market_index_quote_check": true
 }
