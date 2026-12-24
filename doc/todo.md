@@ -1,14 +1,17 @@
 # Janus — 唯一 Active TODO
 
-## 2026-12-24｜AI 洞察 v2 降本方案 B（分級路由＋無顯著變化跳過＋NT$3/日上限）實作與離線測試 PASS
+## 2026-12-24｜AI 洞察 v2 降本方案 B（分級路由＋無顯著變化跳過＋NT$3/日上限）實作、離線測試與 Dev 四支 Jobs Rollout PASS
 
 - [x] **背景與目標**：因應 `TommyGeminiProject`（`gen-lang-client-0593591102`）12 月份 NT$100 `hardCap` 耗盡暫停（實測每日 26–28 檔全量跑 `gemini-4-hydrogen` `LOW` 約 NT$17–20/天），依 Owner 核准執行 **方案 B**，將 `ai-insight-v2` 每日批次成本壓至目標 **≤ NT$3/天**。
-- [x] **程式碼變更（零 DB Migration、零新增付費 API、零 GCP 異動）**：
+- [x] **程式碼變更（`e951f93a`；零 DB Migration、零新增付費 API）**：
   - `packages/ai_insight_engine.py`：新增 `JANUS_LLM_TIERED_ROUTING`（預設 `true`）、標準模型 `JANUS_LLM_STANDARD_MODEL`（預設 `gemini-3.5-flash-lite`）、升級模型 `JANUS_LLM_ESCALATION_MODEL`（預設 `gemini-4-hydrogen`）、無顯著變化跳過 `should_skip_immaterial_update()`（前次為有效 `ai_synthesis`、`OK` 狀態、無新事件、`abs(day_return_pct) < 2.0%` 且 `<= 7` 天內沿用前日摘要確定性轉 `ongoing`）、分級路由 `select_llm_model_for_input()`（`REVIEW`、`WARN` 搭新事件或 `abs(day_return_pct) >= 5.0%` 始升級 Hydrogen）及 `DailyLLMBudget` 硬上限（預設 `max_calls=30`、`max_escalation_calls=3`、`max_tokens=120_000`）。
   - `jobs/intelligence-mart/intelligence_mart/ai_insight_batch.py`：收斂預設環境上限（`MAX_DAILY_LLM_CALLS=30`、`MAX_DAILY_ESCALATION_CALLS=3`、`MAX_DAILY_TOKENS=120000`）、依 `REVIEW → WARN → |單日漲跌幅| desc` 排序確保升級名額優先配給異常個股、預設啟用 `skip_immaterial`（`force_refresh` 或指定 `INSIGHT_V2_SYMBOLS` 時自動關閉）並擴充收據欄位（`immaterial_skip_count`、`standard_llm_calls`、`escalation_llm_calls` 與逐檔 `model_id`）。
   - `.github/workflows/ai-insight-v2-dev.yml`：補齊 `tiered_routing`、`standard_model`、`escalation_model`、`materiality_skip` 四個 `workflow_dispatch` 選填輸入並轉傳環境變數。
-  - `tests/test_ai_insight_engine.py`、`tests/test_ai_insight_batch.py`：定向離線單元測試 **24/24 PASS**（含既有 `test_ai_insight_contracts.py`）。
-- [ ] **真實 Gemini API 收據與 Jobs Rollout（`NOT_VERIFIED`）**：目前 `TommyGeminiProject` 仍處於 NT$100 `hardCap` 強制暫停狀態，未執行任何呼叫 Gemini API 的實機測試或 Jobs Rollout；待 2027/01/01 週期重設或 Owner 確認恢復額度後，再發布 `janus-intelligence-mart` 新映像並補驗單日實測 Token／費用收據。
+  - `tests/test_ai_insight_engine.py`、`tests/test_ai_insight_batch.py`：定向離線單元測試 **24/24 PASS**（含既有 `test_ai_insight_contracts.py`）；Push CI `Janus V2 selective CI` [#51490337650](https://github.com/tommylin15/janus-omniforge/actions/runs/51490337650) PASS。
+- [x] **Dev 四支 Jobs Rollout PASS（來源 SHA `e951f93a651916f6471780e5a205dcb86859488e`，回退基準 `c909207a`）**：
+  - Full Release [#51490995222](https://github.com/tommylin15/janus-omniforge/actions/runs/51490995222) PASS → Jobs Baseline [#51491913517](https://github.com/tommylin15/janus-omniforge/actions/runs/51491913517) PASS → 0% Candidate（`5fa4f195`, attempt 97）[#51492249945](https://github.com/tommylin15/janus-omniforge/actions/runs/51492249945) PASS → Auth Boundary（`bcbfef1d`, attempt 90，首輪盤中 TAIEX quote 暫態後 `--failed` 重跑）[#51492533097](https://github.com/tommylin15/janus-omniforge/actions/runs/51492533097) PASS → **4 Dev Jobs Rollout（`30b334fa`, attempt 88）[#51493045036](https://github.com/tommylin15/janus-omniforge/actions/runs/51493045036) PASS**（19m18s；8 次唯讀 canary 通過；既有設定 hash 不變；Dev `janus-api` 100% 流量維持 `1782eb1b` 未切換）。
+  - GHCR 固定 digests（`e951f93a`）：`janus-intelligence-mart@sha256:47cb8da232d7873d3e7e35562d34dedc271da0d2450ac7ec729fb7df191978fa`、`janus-private-pipeline@sha256:ddbffa1f4f4f15742324ed4ca3153df9edaef811bb7f5fcae269ada112557d8b`、`janus-ingestion-core@sha256:870e12944fc8bf3b914fb45dbc2ac9c0f872120e6b0e761372480ec771b586b2`；回退基準 `c909207a` digests 保留於 `ops/ghcr-jobs-rollout-request.json`。
+- [ ] **真實 Gemini API 收據（`NOT_VERIFIED`）**：目前 `TommyGeminiProject` 仍處於 NT$100 `hardCap` 強制暫停狀態，未執行任何呼叫 Gemini API 的實機測試；待 2027/01/01 週期重設或 Owner 確認恢復額度後，再補驗首日實測 Token／費用收據。
 
 ## 2026-12-21｜關注清單精簡列表化與個股詳情清爽改版（盤中／長期整併）Dev API-only 100% 切流與實機讀回 PASS
 
