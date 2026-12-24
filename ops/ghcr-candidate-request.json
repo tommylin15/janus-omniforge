@@ -1,12 +1,12 @@
 {
   "intent": "dev-api-zero-traffic",
-  "sha": "5902c8741f203c8b2b8f962155dcf9cbdb0d1d60",
+  "sha": "c5a8baa2179215411a0cc819ebed8c255b5d1e81",
   "digest": "",
-  "release_run": "51520903099",
+  "release_run": "51524502299",
   "promotion": false,
   "scope": "janus-api-only",
   "allow_service_traffic_promotion": false,
   "allow_job_image_update": false,
-  "purpose": "2026-12-24 portfolio report cash allocation & 6m weekly trend (5902c874): Release #51520903099 PASS; deploy 0% candidate only.",
-  "request_attempt": 98
+  "purpose": "2026-12-24 value-history PG pre-aggregation & lazy range fetch (c5a8baa2): Mig 085 #51524496575 & Release #51524502299 PASS; deploy 0% candidate only.",
+  "request_attempt": 99
 }
