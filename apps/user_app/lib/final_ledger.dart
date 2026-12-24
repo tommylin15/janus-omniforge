@@ -1790,6 +1790,12 @@ class _FinalLedgerPageState extends State<FinalLedgerPage>
                             : <String, dynamic>{
                                 'positions': canonicalPositions,
                                 'items': summary,
+                                if (values.length > 2 && fvMap(values[2])['cash'] != null)
+                                  'cash': fvMap(values[2])['cash'],
+                                if (values.length > 2 && fvMap(values[2])['total_asset_value'] != null)
+                                  'total_asset_value': fvMap(values[2])['total_asset_value'],
+                                if (values.length > 2 && fvMap(values[2])['asset_status'] != null)
+                                  'asset_status': fvMap(values[2])['asset_status'],
                               },
                       ),
                   ],

@@ -23,6 +23,8 @@ class _FvPortfolioReportState extends State<FvPortfolioReport> {
   int tab = 0;
   bool equities = true;
   bool etfs = true;
+  bool includeCash = true;
+  bool includeCashInTrend = false;
   bool allHistory = false;
   bool includeClosed = false;
   final Set<String> excluded = {};
@@ -45,10 +47,21 @@ class _FvPortfolioReportState extends State<FvPortfolioReport> {
         excluded.clear();
         equities = true;
         etfs = true;
+        includeCash = true;
+        includeCashInTrend = false;
+        allHistory = false;
         includeClosed = false;
         inspected = null;
       }
     }
+  }
+
+  Map<String, dynamic> get _cashMap => fvMap(widget.snapshot['cash']);
+
+  double? get _cashBalance {
+    if (_cashMap['cash_status'] != 'available') return null;
+    if (fvText(_cashMap['currency'], missing: 'TWD') != 'TWD') return null;
+    return fvChartNumber(_cashMap['cash_balance']);
   }
 
   static const palette = <Color>[
@@ -125,7 +138,14 @@ class _FvPortfolioReportState extends State<FvPortfolioReport> {
               selected: etfs,
               onSelected: (selected) => setState(() { etfs = selected; inspected = null; }),
             ),
-            if (tab == 1)
+            if (tab == 0)
+              FilterChip(
+                key: const Key('portfolio-report-cash'),
+                label: const Text('現金'),
+                selected: includeCash,
+                onSelected: (selected) => setState(() { includeCash = selected; inspected = null; }),
+              ),
+            if (tab == 1) ...[
               FilterChip(
                 key: const Key('portfolio-report-include-closed'),
                 label: const Text('含已出清'),
@@ -135,8 +155,24 @@ class _FvPortfolioReportState extends State<FvPortfolioReport> {
                   inspected = null;
                 }),
               ),
+              FilterChip(
+                key: const Key('portfolio-report-trend-cash'),
+                label: const Text('含現金部位'),
+                selected: includeCashInTrend,
+                onSelected: (selected) => setState(() {
+                  includeCashInTrend = selected;
+                  inspected = null;
+                }),
+              ),
+            ],
             TextButton(
-              onPressed: () => setState(() { excluded.clear(); equities = true; etfs = true; inspected = null; }),
+              onPressed: () => setState(() {
+                excluded.clear();
+                equities = true;
+                etfs = true;
+                if (tab == 0) includeCash = true;
+                inspected = null;
+              }),
               child: const Text('全選'),
             ),
           ]),
@@ -183,6 +219,12 @@ class _FvPortfolioReportState extends State<FvPortfolioReport> {
       }
       if (value > 0) selected.add(_Slice(_name(row), fvText(row['symbol']), value));
     }
+    final cashBalance = _cashBalance;
+    final cashIncluded = includeCash && cashBalance != null && cashBalance > 0;
+    final negativeCash = includeCash && cashBalance != null && cashBalance < 0;
+    if (cashIncluded) {
+      selected.add(_Slice('現金', '__CASH__', cashBalance));
+    }
     selected.sort((a, b) => b.value.compareTo(a.value));
     final total = selected.fold<double>(0, (sum, item) => sum + item.value);
     final priceDates = positions.where(_picked)
@@ -197,18 +239,32 @@ class _FvPortfolioReportState extends State<FvPortfolioReport> {
             row['aggregate_status'] == 'available').toList();
     final officialValue = official.length == 1
         ? fvChartNumber(official.first['market_value']) : null;
+    final officialTotalAsset = widget.snapshot['asset_status'] == 'available'
+        ? fvChartNumber(widget.snapshot['total_asset_value']) : null;
+    final headline = cashIncluded
+        ? (allSelected && officialTotalAsset != null
+            ? '總資產（含現金） TWD ${_amount(officialTotalAsset)}'
+            : '所選資產（含現金） TWD ${_amount(total)}')
+        : (allSelected && officialValue != null
+            ? '持股總市值 TWD ${_amount(officialValue)}'
+            : '所選已計價市值 TWD ${_amount(total)}');
+    final cashNote = cashIncluded
+        ? '已計入可用現金部位'
+        : (includeCash && cashBalance == 0
+            ? '可用現金為 0'
+            : (includeCash && cashBalance == null
+                ? '尚未設定現金，僅顯示持股占比'
+                : '選股加總僅供比較，不包含現金'));
     return Column(
       key: const Key('portfolio-allocation-view'),
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(allSelected && officialValue != null
-            ? '持股總市值 TWD ${_amount(officialValue)}'
-            : '所選已計價市值 TWD ${_amount(total)}',
+        Text(headline,
           style: const TextStyle(color: fvInk, fontSize: 19, fontWeight: FontWeight.w800)),
         const SizedBox(height: 4),
         Text(priceDates.isEmpty
-            ? '沒有可用報價日期 · 選股加總僅供比較，不包含現金'
-            : '報價日 ${priceDates.join('／')} · 選股加總僅供比較，不包含現金',
+            ? '沒有可用報價日期 · $cashNote'
+            : '報價日 ${priceDates.join('／')} · $cashNote',
           style: const TextStyle(color: fvMuted, fontSize: 11)),
         const SizedBox(height: 14),
         if (selected.isEmpty || total <= 0)
@@ -221,7 +277,9 @@ class _FvPortfolioReportState extends State<FvPortfolioReport> {
             final pie = SizedBox(
               width: pieSize, height: pieSize,
               child: Semantics(
-                label: '所選持股市值圓餅圖，${selected.length} 檔',
+                label: cashIncluded
+                    ? '所選資產市值圓餅圖，${selected.length} 項'
+                    : '所選持股市值圓餅圖，${selected.length} 檔',
                 child: CustomPaint(
                   key: const Key('portfolio-allocation-pie'),
                   painter: _AllocationPainter(selected, total, palette),
@@ -251,6 +309,10 @@ class _FvPortfolioReportState extends State<FvPortfolioReport> {
               pie, const SizedBox(width: 12), Expanded(child: legend),
             ]);
           }),
+        if (negativeCash) ...[
+          const SizedBox(height: 12),
+          fvBoundedState('現金餘額為負（TWD ${_amount(cashBalance)}），無法繪製於圓餅圖占比'),
+        ],
         if (withoutPrices.isNotEmpty) ...[
           const SizedBox(height: 12),
           fvBoundedState('未計價：${withoutPrices.join('、')}；缺價不以 0 填入'),
@@ -263,14 +325,14 @@ class _FvPortfolioReportState extends State<FvPortfolioReport> {
 
   bool get _unfiltered => includeClosed && equities && etfs && excluded.isEmpty;
 
-  List<_ValuePoint> _monthly(dynamic raw) {
+  List<_ValuePoint> _series(dynamic raw) {
     final result = fvMap(raw);
     final rows = fvRows(result['points']).map(fvMap).toList();
     final Map<String, bool> currentKinds = {
       for (final row in positions) fvText(row['symbol']): _etf(row),
     };
     final currentSymbols = currentKinds.keys.toSet();
-    final Map<String, _ValuePoint> lastByMonth = {};
+    final Map<String, _ValuePoint> lastByBucket = {};
     for (final row in rows) {
       final date = DateTime.tryParse(fvText(row['date'], missing: ''));
       if (date == null) continue;
@@ -307,19 +369,31 @@ class _FvPortfolioReportState extends State<FvPortfolioReport> {
         if (partial || incompleteCost) market = null;
         if (incompleteCost) cost = null;
       }
-      final point = _ValuePoint(date, market, cost);
-      final month = '${date.year}-${date.month.toString().padLeft(2, '0')}';
-      // Use the latest *actual* snapshot of each month, never an interpolated point.
-      lastByMonth[month] = point;
+      final cash = row['cash_status'] == 'available'
+          ? fvChartNumber(row['cash_balance']) : null;
+      final point = _ValuePoint(date, market, cost, cash);
+      final String bucketKey;
+      if (!allHistory) {
+        final monday = DateTime(date.year, date.month, date.day - (date.weekday - 1));
+        bucketKey = '${monday.year}-${monday.month.toString().padLeft(2, '0')}-${monday.day.toString().padLeft(2, '0')}';
+      } else {
+        bucketKey = '${date.year}-${date.month.toString().padLeft(2, '0')}';
+      }
+      final existing = lastByBucket[bucketKey];
+      // Use the latest *actual* snapshot of each bucket, never an interpolated point.
+      if (existing == null || !date.isBefore(existing.date)) {
+        lastByBucket[bucketKey] = point;
+      }
     }
-    final points = lastByMonth.values.toList()..sort((a, b) => a.date.compareTo(b.date));
-    final cutoff = DateTime.now().subtract(const Duration(days: 365));
+    final points = lastByBucket.values.toList()..sort((a, b) => a.date.compareTo(b.date));
+    final cutoff = DateTime.now().subtract(const Duration(days: 183));
     return allHistory ? points : points.where((p) => !p.date.isBefore(cutoff)).toList();
   }
 
   Widget _trend(dynamic historyData) {
     final result = fvMap(historyData);
-    final points = _monthly(result);
+    final points = _series(result);
+    final weekly = !allHistory;
     final historicalSymbols = <String, Map<String, dynamic>>{};
     for (final saved in fvRows(result['points'])) {
       for (final holding in fvRows(fvMap(saved)['positions'])) {
@@ -333,28 +407,54 @@ class _FvPortfolioReportState extends State<FvPortfolioReport> {
         };
       }
     }
-    final valid = points.where((p) => p.market != null && p.cost != null).toList();
+    final valid = includeCashInTrend
+        ? points.where((p) => p.totalWithCash != null && p.cost != null).toList()
+        : points.where((p) => p.market != null && p.cost != null).toList();
     final inspectedPoint = inspected != null && inspected! < points.length
         ? points[inspected!] : (points.isNotEmpty ? points.last : null);
+    final unit = allHistory ? '月份' : '週次';
+    final inspectedDateLabel = inspectedPoint == null
+        ? ''
+        : (weekly
+            ? '${inspectedPoint.date.year}/${inspectedPoint.date.month.toString().padLeft(2, '0')}/${inspectedPoint.date.day.toString().padLeft(2, '0')}'
+            : '${inspectedPoint.date.year}/${inspectedPoint.date.month.toString().padLeft(2, '0')}');
     return Column(
       key: const Key('portfolio-value-trend-view'),
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text('持股市值與投入成本的變化',
-          style: TextStyle(color: fvInk, fontSize: 18, fontWeight: FontWeight.w800)),
+        Text(
+          includeCashInTrend ? '總資產（含現金）與投入成本的變化' : '持股市值與投入成本的變化',
+          style: const TextStyle(color: fvInk, fontSize: 18, fontWeight: FontWeight.w800),
+        ),
         const SizedBox(height: 8),
         Wrap(spacing: 6, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
-          ChoiceChip(label: const Text('近一年'), selected: !allHistory,
-            onSelected: (_) => setState(() { allHistory = false; inspected = null; })),
-          ChoiceChip(label: const Text('已存歷史（最多五年）'), selected: allHistory,
-            onSelected: (_) => setState(() { allHistory = true; inspected = null; })),
+          ChoiceChip(
+            key: const Key('portfolio-trend-range-6m'),
+            label: const Text('近半年（每週）'),
+            selected: !allHistory,
+            onSelected: (_) => setState(() { allHistory = false; inspected = null; }),
+          ),
+          ChoiceChip(
+            key: const Key('portfolio-trend-range-all'),
+            label: const Text('已存歷史（每月）'),
+            selected: allHistory,
+            onSelected: (_) => setState(() { allHistory = true; inspected = null; }),
+          ),
         ]),
         const SizedBox(height: 6),
-        const Text('每月取最後一筆實際估值；市值變動包含加碼、減碼與價格波動',
-          style: TextStyle(color: fvMuted, fontSize: 11)),
+        Text(
+          weekly
+              ? '每週取最後一筆實際估值；市值變動包含加碼、減碼與價格波動'
+              : '每月取最後一筆實際估值；市值變動包含加碼、減碼與價格波動',
+          style: const TextStyle(color: fvMuted, fontSize: 11),
+        ),
         const SizedBox(height: 12),
         if (valid.length < 2)
-          fvBoundedState('目前僅有 ${valid.length} 個可比月份；累積至少兩期正式估值後顯示走勢，不補造歷史價格')
+          fvBoundedState(
+            includeCashInTrend
+                ? '目前僅有 ${valid.length} 個含現金紀錄的可比$unit；累積至少兩期正式估值後顯示走勢，不補造歷史價格'
+                : '目前僅有 ${valid.length} 個可比$unit；累積至少兩期正式估值後顯示走勢，不補造歷史價格',
+          )
         else ...[
           SizedBox(height: 236, width: double.infinity,
             child: LayoutBuilder(builder: (context, size) => GestureDetector(
@@ -376,27 +476,50 @@ class _FvPortfolioReportState extends State<FvPortfolioReport> {
               }),
               child: CustomPaint(
                 key: const Key('portfolio-value-trend-chart'),
-                painter: _ValueTrendPainter(points, inspected),
+                painter: _ValueTrendPainter(
+                  points,
+                  inspected,
+                  includeCash: includeCashInTrend,
+                  weekly: weekly,
+                  maxGapDays: weekly ? 16 : 48,
+                ),
               ),
             )),
           ),
           const SizedBox(height: 8),
-          const Wrap(spacing: 18, runSpacing: 6, children: [
-            _TrendLegend(color: Color(0xFF2DBEC4), label: '持股市值'),
-            _TrendLegend(color: Color(0xFFFFAD78), label: '持有成本'),
+          Wrap(spacing: 18, runSpacing: 6, children: [
+            _TrendLegend(
+              color: const Color(0xFF2DBEC4),
+              label: includeCashInTrend ? '總資產（含現金）' : '持股市值',
+            ),
+            const _TrendLegend(color: Color(0xFFFFAD78), label: '持有成本'),
+            if (includeCashInTrend)
+              const _TrendLegend(color: _ValueTrendPainter.cashColor, label: '現金部位'),
           ]),
-          if (inspectedPoint != null && inspectedPoint.market != null &&
-              inspectedPoint.cost != null) ...[
+          if (inspectedPoint != null &&
+              inspectedPoint.cost != null &&
+              (includeCashInTrend
+                  ? inspectedPoint.totalWithCash != null
+                  : inspectedPoint.market != null)) ...[
             const SizedBox(height: 12),
             Text(
-              '${inspectedPoint.date.year}/${inspectedPoint.date.month.toString().padLeft(2, '0')}  '
-              '市值 ${_amount(inspectedPoint.market!)} · 成本 ${_amount(inspectedPoint.cost!)}',
+              includeCashInTrend
+                  ? '$inspectedDateLabel  總資產 ${_amount(inspectedPoint.totalWithCash!)} · 持股 ${_amount(inspectedPoint.market!)} · 現金 ${_amount(inspectedPoint.cash!)} · 成本 ${_amount(inspectedPoint.cost!)}'
+                  : '$inspectedDateLabel  市值 ${_amount(inspectedPoint.market!)} · 成本 ${_amount(inspectedPoint.cost!)}',
               style: const TextStyle(color: fvInk, fontWeight: FontWeight.w700, fontSize: 12),
             ),
           ],
         ],
         if (result['truncated'] == true)
           fvBoundedState('歷史資料超過單次查詢上限，僅顯示已讀取部分'),
+        if (includeCashInTrend && points.any((p) => p.cash == null))
+          const Padding(
+            padding: EdgeInsets.only(top: 8),
+            child: Text(
+              '部分估值日缺少現金紀錄，圖上保留斷點',
+              style: TextStyle(color: fvMuted, fontSize: 11),
+            ),
+          ),
         if (result['status'] == 'partial')
           const Padding(padding: EdgeInsets.only(top: 8),
             child: Text('部分估值日缺少完整報價，圖上保留斷點',
@@ -465,10 +588,14 @@ class _AllocationPainter extends CustomPainter {
 }
 
 class _ValuePoint {
-  const _ValuePoint(this.date, this.market, this.cost);
+  const _ValuePoint(this.date, this.market, this.cost, [this.cash]);
   final DateTime date;
   final double? market;
   final double? cost;
+  final double? cash;
+
+  double? get totalWithCash =>
+      (market != null && cash != null) ? market! + cash! : null;
 }
 
 class _TrendLegend extends StatelessWidget {
@@ -486,12 +613,22 @@ class _TrendLegend extends StatelessWidget {
 }
 
 class _ValueTrendPainter extends CustomPainter {
-  const _ValueTrendPainter(this.points, this.inspected);
+  const _ValueTrendPainter(
+    this.points,
+    this.inspected, {
+    this.includeCash = false,
+    this.weekly = false,
+    this.maxGapDays = 48,
+  });
   final List<_ValuePoint> points;
   final int? inspected;
+  final bool includeCash;
+  final bool weekly;
+  final int maxGapDays;
 
   static const valueColor = Color(0xFF2DBEC4);
   static const costColor = Color(0xFFFFAD78);
+  static const cashColor = Color(0xFF6B8E78);
 
   void _label(Canvas canvas, String label, Offset point,
       {Color color = fvMuted}) {
@@ -508,7 +645,12 @@ class _ValueTrendPainter extends CustomPainter {
     if (height <= 0 || width <= 0) return;
     final values = <double>[];
     for (final point in points) {
-      if (point.market != null) values.add(point.market!);
+      if (includeCash) {
+        if (point.totalWithCash != null) values.add(point.totalWithCash!);
+        if (point.cash != null) values.add(point.cash!);
+      } else {
+        if (point.market != null) values.add(point.market!);
+      }
       if (point.cost != null) values.add(point.cost!);
     }
     if (values.isEmpty) return;
@@ -532,8 +674,13 @@ class _ValueTrendPainter extends CustomPainter {
       _label(canvas, '${(amount / 10000).toStringAsFixed(0)}萬', Offset(0, gy - 7));
     }
     for (final point in [points.first, points[points.length ~/ 2], points.last]) {
-      _label(canvas, '${point.date.year % 100}/${point.date.month}',
-          Offset(x(point) - 13, size.height - 18));
+      _label(
+        canvas,
+        weekly
+            ? '${point.date.month}/${point.date.day}'
+            : '${point.date.year % 100}/${point.date.month}',
+        Offset(x(point) - 13, size.height - 18),
+      );
     }
     void drawLine(double? Function(_ValuePoint) field, Color color) {
       Path path = Path();
@@ -541,9 +688,9 @@ class _ValueTrendPainter extends CustomPainter {
       DateTime? previous;
       for (final point in points) {
         final value = field(point);
-        // A missing observation or an absent intervening month is a gap.
+        // A missing observation or an absent intervening bucket is a gap.
         if (value == null || previous != null &&
-            point.date.difference(previous).inDays > 48) {
+            point.date.difference(previous).inDays > maxGapDays) {
           if (active) canvas.drawPath(path, Paint()
             ..color = color..style = PaintingStyle.stroke
             ..strokeWidth = 2.5..strokeCap = StrokeCap.round);
@@ -565,8 +712,14 @@ class _ValueTrendPainter extends CustomPainter {
         ..color = color..style = PaintingStyle.stroke
         ..strokeWidth = 2.5..strokeCap = StrokeCap.round);
     }
-    drawLine((p) => p.market, valueColor);
-    drawLine((p) => p.cost, costColor);
+    if (includeCash) {
+      drawLine((p) => p.totalWithCash, valueColor);
+      drawLine((p) => p.cost, costColor);
+      drawLine((p) => p.cash, cashColor);
+    } else {
+      drawLine((p) => p.market, valueColor);
+      drawLine((p) => p.cost, costColor);
+    }
     if (inspected != null && inspected! >= 0 && inspected! < points.length) {
       final px = x(points[inspected!]);
       canvas.drawLine(Offset(px, top), Offset(px, size.height - bottom),
@@ -576,5 +729,9 @@ class _ValueTrendPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _ValueTrendPainter old) =>
-      old.points != points || old.inspected != inspected;
+      old.points != points ||
+      old.inspected != inspected ||
+      old.includeCash != includeCash ||
+      old.weekly != weekly ||
+      old.maxGapDays != maxGapDays;
 }

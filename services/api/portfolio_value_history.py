@@ -44,13 +44,17 @@ def build_portfolio_value_history(
             version = int(snapshot.get("ledger_version") or payload.get("ledger_version") or 0)
         except (ValueError, TypeError):
             continue
-        order = (version, str(snapshot.get("snapshot_id") or ""))
+        try:
+            change_version = int(payload.get("change_version") or 0)
+        except (ValueError, TypeError):
+            change_version = 0
+        order = (version, change_version, str(snapshot.get("snapshot_id") or ""))
         previous = chosen.get(day)
-        if previous is None or order > (previous[0], previous[1]):
-            chosen[day] = (version, order[1], payload)
+        if previous is None or order > (previous[0], previous[1], previous[2]):
+            chosen[day] = (version, change_version, order[2], payload)
 
     points = []
-    for day, (version, _, payload) in sorted(chosen.items()):
+    for day, (version, _, _, payload) in sorted(chosen.items()):
         positions: list[dict[str, Any]] = []
         market = Decimal("0")
         cost = Decimal("0")
@@ -88,10 +92,24 @@ def build_portfolio_value_history(
                 "cost_basis": str(holding_cost),
                 "status": "available" if valid_price else "missing_price",
             })
+        raw_cash = payload.get("cash")
+        cash_balance: Decimal | None = None
+        cash_status = "unavailable"
+        if isinstance(raw_cash, dict):
+            raw_status = str(raw_cash.get("cash_status") or "")
+            raw_currency = str(raw_cash.get("currency") or "TWD")
+            parsed_cash = _decimal(raw_cash.get("cash_balance"))
+            if raw_status == "available" and raw_currency == "TWD" and parsed_cash is not None:
+                cash_balance = parsed_cash
+                cash_status = "available"
+            elif raw_status == "not_configured":
+                cash_status = "not_configured"
         points.append({
             "date": day, "ledger_version": version, "currency": "TWD",
             "market_value": None if partial else str(market),
             "cost_basis": str(cost),
+            "cash_balance": str(cash_balance) if cash_balance is not None else None,
+            "cash_status": cash_status,
             "status": "partial" if partial else "available",
             "other_currency_excluded": other_currency,
             "positions": positions,

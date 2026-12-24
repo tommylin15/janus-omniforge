@@ -4,12 +4,17 @@ from datetime import date
 from services.api.portfolio_value_history import build_portfolio_value_history
 
 
-def snapshot(day, positions, version=1):
+def snapshot(day, positions, version=1, *, change_version=None, cash=None):
+    payload = {"positions": positions, "ledger_version": version}
+    if change_version is not None:
+        payload["change_version"] = change_version
+    if cash is not None:
+        payload["cash"] = cash
     return {
         "valuation_date": day,
         "ledger_version": version,
-        "snapshot_id": f"{day}/{version}",
-        "payload": json.dumps({"positions": positions, "ledger_version": version}),
+        "snapshot_id": f"{day}/{version}/{change_version or 0}",
+        "payload": json.dumps(payload),
     }
 
 
@@ -80,6 +85,59 @@ def test_no_holdings_explicit_zero_not_missing():
     assert point["status"] == "available"
     assert point["market_value"] == "0"
     assert point["cost_basis"] == "0"
+
+
+def test_cash_position_included_when_available_in_snapshot():
+    point = history([
+        snapshot(
+            "2026-10-20",
+            [position()],
+            cash={"cash_status": "available", "cash_balance": "50000", "currency": "TWD"},
+        ),
+    ])["points"][0]
+    assert point["cash_balance"] == "50000"
+    assert point["cash_status"] == "available"
+    assert point["status"] == "available"
+
+
+def test_cash_missing_or_not_configured_is_not_fabricated():
+    result = history([
+        snapshot("2026-10-20", [position()]),
+        snapshot(
+            "2026-10-21",
+            [position(price_date="2026-10-21")],
+            cash={"cash_status": "not_configured", "cash_balance": None, "currency": "TWD"},
+        ),
+    ])
+    assert result["status"] == "available"
+    first, second = result["points"]
+    assert first["cash_balance"] is None
+    assert first["cash_status"] == "unavailable"
+    assert first["status"] == "available"
+    assert second["cash_balance"] is None
+    assert second["cash_status"] == "not_configured"
+    assert second["status"] == "available"
+
+
+def test_same_day_newer_change_version_picks_latest_cash():
+    point = history([
+        snapshot(
+            "2026-10-20",
+            [position()],
+            version=1,
+            change_version=2,
+            cash={"cash_status": "available", "cash_balance": "10000", "currency": "TWD"},
+        ),
+        snapshot(
+            "2026-10-20",
+            [position()],
+            version=1,
+            change_version=5,
+            cash={"cash_status": "available", "cash_balance": "25000", "currency": "TWD"},
+        ),
+    ])["points"][0]
+    assert point["cash_balance"] == "25000"
+    assert point["cash_status"] == "available"
 
 
 def test_private_history_endpoint_enforces_owner_isolation():
