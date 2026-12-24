@@ -15,14 +15,21 @@ from packages.ai_insight_contracts import (
     PreviousInsight,
     RecentEvent,
     StockInsightV2,
+    compute_facts_events_hash,
 )
 from packages.ai_insight_engine import (
     DailyLLMBudget,
     GeminiCallResult,
     GeminiInsightCaller,
+    PROMPT_VERSION,
+    _extract_abs_day_return_pct,
+    get_llm_escalation_model_id,
     get_llm_model_id,
+    get_llm_standard_model_id,
     get_llm_thinking_level,
     is_ai_synthesis_enabled,
+    is_materiality_skip_enabled,
+    is_tiered_routing_enabled,
     synthesize_stock_insight,
 )
 from packages.postgres_bundle import load_postgres_bundle
@@ -338,17 +345,23 @@ def run_ai_insight_v2_batch(
     connection: Any | None = None,
     llm_caller: Callable[[str, str, str], str | GeminiCallResult] | None = None,
 ) -> dict[str, Any]:
-    """執行盤後個股洞察 v2 批次：讀取去識別母體 -> 合成/降級 -> 寫入 snapshots。"""
+    """執行盤後個股洞察 v2 批次：讀取去識別母體 -> 分級排序/略過/合成/降級 -> 寫入 snapshots。"""
     as_of = _parse_as_of_date(os.getenv("INSIGHT_V2_AS_OF_DATE"))
     session = os.getenv("INSIGHT_V2_SESSION", "post_market").strip() or "post_market"
     max_symbols = max(1, min(200, int(os.getenv("INSIGHT_V2_MAX_SYMBOLS", "50"))))
-    max_calls = max(1, int(os.getenv("MAX_DAILY_LLM_CALLS", "200")))
-    max_tokens = max(1000, int(os.getenv("MAX_DAILY_TOKENS", "500000")))
+    max_calls = max(1, int(os.getenv("MAX_DAILY_LLM_CALLS", "30")))
+    max_escalation_calls = max(0, int(os.getenv("MAX_DAILY_ESCALATION_CALLS", "3")))
+    max_tokens = max(1000, int(os.getenv("MAX_DAILY_TOKENS", "120000")))
     explicit_raw = os.getenv("INSIGHT_V2_SYMBOLS", "").strip()
     explicit_symbols = [s.strip().upper() for s in explicit_raw.split(",") if s.strip()]
     force_refresh = os.getenv("INSIGHT_V2_FORCE_REFRESH", "false").strip().lower() in {"1", "true", "yes", "on"}
+    skip_immaterial = (not force_refresh) and (not explicit_symbols) and is_materiality_skip_enabled()
 
-    budget = DailyLLMBudget(max_calls=max_calls, max_tokens=max_tokens)
+    budget = DailyLLMBudget(
+        max_calls=max_calls,
+        max_tokens=max_tokens,
+        max_escalation_calls=max_escalation_calls,
+    )
     caller = llm_caller
     gemini_configured = caller is not None
     if caller is None:
@@ -359,10 +372,7 @@ def run_ai_insight_v2_batch(
 
     def _execute(conn: Any) -> dict[str, Any]:
         targets = _load_target_universe(conn, explicit_symbols, max_symbols)
-        ai_count = 0
-        cache_hit_count = 0
-        fallback_count = 0
-        results: list[dict[str, str]] = []
+        prepared: list[tuple[str, AIAnalysisInput, StockInsightV2 | None, str]] = []
 
         for item in targets:
             symbol = item["symbol"]
@@ -415,20 +425,51 @@ def run_ai_insight_v2_batch(
                 external_estimates=ExternalEstimates(status="not_covered"),
                 previous_insights=prev_refs,
             )
+            prepared.append((canonical, input_data, cached, source_status))
 
+        # 優先處理異常/大幅波動標的，確保有限的升級名額優先配給最需要深度分析的個股
+        _severity_rank = {"REVIEW": 0, "WARN": 1, "OK": 2}
+        prepared.sort(
+            key=lambda entry: (
+                _severity_rank.get(entry[1].deterministic_review.review_status, 2),
+                -(_extract_abs_day_return_pct(entry[1]) or 0.0),
+                entry[0],
+            )
+        )
+
+        ai_count = 0
+        cache_hit_count = 0
+        immaterial_skip_count = 0
+        fallback_count = 0
+        results: list[dict[str, str]] = []
+
+        for canonical, input_data, cached, source_status in prepared:
             calls_before = budget.used_calls
             err_before = len(budget.last_errors)
+            target_hash = compute_facts_events_hash(input_data)
+            exact_cache_match = (
+                not force_refresh
+                and cached is not None
+                and cached.canonical_symbol == input_data.meta.canonical_symbol
+                and cached.generation_meta.facts_events_hash == target_hash
+                and cached.generation_meta.prompt_version == PROMPT_VERSION
+            )
+
             insight = synthesize_stock_insight(
                 input_data,
                 cached_insight=None if force_refresh else cached,
                 llm_caller=caller,
                 budget=budget,
                 source_status=source_status,
+                skip_immaterial=skip_immaterial,
             )
             _upsert_snapshot(conn, insight, session=session)
 
             if budget.used_calls == calls_before and cached is not None and insight.generation_meta.mode == "ai_synthesis":
-                cache_hit_count += 1
+                if exact_cache_match:
+                    cache_hit_count += 1
+                else:
+                    immaterial_skip_count += 1
             elif insight.generation_meta.mode == "ai_synthesis":
                 ai_count += 1
             else:
@@ -437,6 +478,7 @@ def run_ai_insight_v2_batch(
             entry_result: dict[str, str] = {
                 "symbol": canonical,
                 "mode": insight.generation_meta.mode,
+                "model_id": insight.generation_meta.model_id or "",
                 "review_status": insight.review_status,
                 "source_status": insight.generation_meta.source_status,
             }
@@ -452,16 +494,26 @@ def run_ai_insight_v2_batch(
             "as_of_date": as_of.isoformat(),
             "session": session,
             "model_id": get_llm_model_id(),
+            "tiered_routing_enabled": is_tiered_routing_enabled(),
+            "standard_model_id": get_llm_standard_model_id(),
+            "escalation_model_id": get_llm_escalation_model_id(),
+            "materiality_skip_enabled": skip_immaterial,
             "thinking_level": get_llm_thinking_level(),
             "key_source": getattr(caller, "key_source", "injected" if llm_caller is not None else "none"),
             "ai_synthesis_enabled": is_ai_synthesis_enabled(),
             "force_refresh": force_refresh,
             "gemini_configured": gemini_configured,
-            "symbols_processed": len(targets),
+            "max_daily_calls": max_calls,
+            "max_daily_escalation_calls": max_escalation_calls,
+            "max_daily_tokens": max_tokens,
+            "symbols_processed": len(prepared),
             "ai_synthesis_count": ai_count,
             "cache_hit_count": cache_hit_count,
+            "immaterial_skip_count": immaterial_skip_count,
             "fallback_count": fallback_count,
             "llm_calls": budget.used_calls,
+            "standard_llm_calls": budget.used_standard_calls,
+            "escalation_llm_calls": budget.used_escalation_calls,
             "prompt_tokens": budget.used_prompt_tokens,
             "candidates_tokens": budget.used_candidates_tokens,
             "thoughts_tokens": budget.used_thoughts_tokens,

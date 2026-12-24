@@ -405,3 +405,141 @@ def test_list_latest_insight_v2_matches_bare_and_canonical_symbols() -> None:
     assert res["2330"]["canonical_symbol"] == "2330.TW"
     assert res["2330.TW"]["canonical_symbol"] == "2330.TW"
     assert res["6488"]["canonical_symbol"] == "6488.TWO"
+
+
+def test_batch_priority_sorting_escalation_cap_and_immaterial_skip(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("INSIGHT_V2_AS_OF_DATE", "2026-12-02")
+    monkeypatch.delenv("INSIGHT_V2_SYMBOLS", raising=False)
+    monkeypatch.delenv("INSIGHT_V2_FORCE_REFRESH", raising=False)
+    monkeypatch.delenv("JANUS_LLM_TIERED_ROUTING", raising=False)
+    monkeypatch.delenv("JANUS_LLM_MODEL", raising=False)
+    monkeypatch.delenv("JANUS_LLM_STANDARD_MODEL", raising=False)
+    monkeypatch.delenv("JANUS_LLM_ESCALATION_MODEL", raising=False)
+    monkeypatch.delenv("MAX_DAILY_LLM_CALLS", raising=False)
+    monkeypatch.delenv("MAX_DAILY_ESCALATION_CALLS", raising=False)
+    monkeypatch.delenv("MAX_DAILY_TOKENS", raising=False)
+
+    # 先產生 2330 前一日的 OK 快取
+    prior_input = _sample_input("2330.TW")
+    from datetime import date
+    prior_input = prior_input.model_copy(
+        update={
+            "meta": prior_input.meta.model_copy(
+                update={"as_of_date": date(2026, 12, 1), "price_as_of_date": date(2026, 12, 1)}
+            )
+        }
+    )
+    prior_snapshot = synthesize_stock_insight(
+        prior_input,
+        llm_caller=lambda *_a: GeminiCallResult(
+            text=json.dumps({
+                "summary_30s": {"current_state": "收盤 1,050.00 元", "key_delta": "無", "top_watch": "量價"},
+                "primary_insights": [{
+                    "previous_id": None,
+                    "statement_type": "confirmed_fact",
+                    "category": "price",
+                    "state": "new",
+                    "rank_reason": "price_volume_anomaly",
+                    "headline": "收盤 1,050.00 元",
+                    "meaning": None,
+                    "next_check": "觀察量價",
+                    "invalidation_condition": "跌破 1,050.00 元",
+                    "evidence_ids": ["fact:price:2330:close:2026-11-28"],
+                }],
+            }, ensure_ascii=False),
+            prompt_tokens=100,
+            candidates_tokens=40,
+            total_tokens=140,
+        ),
+    )
+
+    class _MultiSymbolConn:
+        def __init__(self, snapshots: dict[str, dict]) -> None:
+            self.upserted: list[tuple[object, ...]] = []
+            self.committed = False
+            self._snapshots = snapshots
+
+        def execute(self, sql: str, params=()):
+            if "FROM control.ai_insight_v2_target_symbols()" in sql:
+                # 故意讓 1101/2330 排在字母序前面，2882 (REVIEW) 排在最後
+                return _FakeCursor([
+                    ("1101", "TWSE", "台泥", "EQUITY"),
+                    ("2330", "TWSE", "台積電", "EQUITY"),
+                    ("2882", "TWSE", "國泰金", "EQUITY"),
+                    ("2317", "TWSE", "鴻海", "EQUITY"),
+                ])
+            if "FROM control.stock_serving_recent" in sql:
+                dataset, sym = params[0], params[1]
+                if dataset == "ohlcv":
+                    if sym == "2330":
+                        return _FakeCursor([
+                            ({"trade_date": "2026-12-02", "close": 100.5},),
+                            ({"trade_date": "2026-12-01", "close": 100.0},),
+                        ])
+                    if sym == "1101":
+                        return _FakeCursor([
+                            ({"trade_date": "2026-12-02", "close": 102.5},),
+                            ({"trade_date": "2026-12-01", "close": 100.0},),
+                        ])
+                    if sym == "2317":
+                        return _FakeCursor([
+                            ({"trade_date": "2026-12-02", "close": 106.0},),
+                            ({"trade_date": "2026-12-01", "close": 100.0},),
+                        ])
+                    return _FakeCursor([
+                        ({"trade_date": "2026-12-02", "close": 100.2},),
+                        ({"trade_date": "2026-12-01", "close": 100.0},),
+                    ])
+                if dataset == "events" and sym == "2882":
+                    return _FakeCursor([
+                        ({"event_type": "mops_disposition", "title": "處置股票公告", "summary": "本公司經公告列為處置股票分盤交易。", "as_of_date": "2026-12-02"},),
+                    ])
+                return _FakeCursor([])
+            if "FROM control.stock_insight_v2_snapshots" in sql:
+                snap = self._snapshots.get(params[0])
+                return _FakeCursor([(snap,)] if snap else [])
+            if "INSERT INTO control.stock_insight_v2_snapshots" in sql:
+                self.upserted.append(params)
+                return _FakeCursor([])
+            return _FakeCursor([])
+
+        def commit(self) -> None:
+            self.committed = True
+
+    calls: list[str] = []
+
+    def _caller(_sys: str, _usr: str, model: str) -> GeminiCallResult:
+        calls.append(model)
+        return GeminiCallResult(
+            text=json.dumps({
+                "summary_30s": {"current_state": "狀態正常", "key_delta": "當日變動", "top_watch": "量價"},
+                "primary_insights": [],
+            }, ensure_ascii=False),
+            prompt_tokens=100,
+            candidates_tokens=40,
+            total_tokens=140,
+        )
+
+    conn = _MultiSymbolConn({"2330.TW": json.loads(prior_snapshot.model_dump_json())})
+    receipt = run_ai_insight_v2_batch(connection=conn, llm_caller=_caller)
+
+    assert receipt["max_daily_calls"] == 30
+    assert receipt["max_daily_escalation_calls"] == 3
+    assert receipt["max_daily_tokens"] == 120000
+    assert receipt["tiered_routing_enabled"] is True
+    assert receipt["standard_model_id"] == "gemini-3.5-flash-lite"
+    assert receipt["escalation_model_id"] == "gemini-4-hydrogen"
+    assert receipt["materiality_skip_enabled"] is True
+    assert receipt["symbols_processed"] == 4
+    # 2330 無顯著變化 (+0.5%, OK, 無新事件, 前日 AI OK 快取) 跳過 LLM
+    assert receipt["immaterial_skip_count"] == 1
+    assert receipt["cache_hit_count"] == 0
+    # 排序：2882 (REVIEW) -> 2317 (+6.0% shock) -> 1101 (+2.5% OK) -> 2330 (+0.5% OK skipped)
+    assert [r["symbol"] for r in receipt["results"]] == ["2882.TW", "2317.TW", "1101.TW", "2330.TW"]
+    assert receipt["escalation_llm_calls"] == 2
+    assert receipt["standard_llm_calls"] == 1
+    assert calls == ["gemini-4-hydrogen", "gemini-4-hydrogen", "gemini-3.5-flash-lite"]
+    assert receipt["results"][0]["model_id"] == "gemini-4-hydrogen"
+    assert receipt["results"][1]["model_id"] == "gemini-4-hydrogen"
+    assert receipt["results"][2]["model_id"] == "gemini-3.5-flash-lite"
+    assert receipt["results"][3]["model_id"] == "gemini-3.5-flash-lite"

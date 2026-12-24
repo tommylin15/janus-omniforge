@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 import json
 import os
 import re
@@ -60,13 +60,128 @@ _FORBIDDEN_DIRECTIVE_RE = re.compile(
 )
 
 DEFAULT_LLM_MODEL = "gemini-4-hydrogen"
+DEFAULT_LLM_STANDARD_MODEL = "gemini-3.5-flash-lite"
+DEFAULT_LLM_ESCALATION_MODEL = "gemini-4-hydrogen"
 DEFAULT_LLM_THINKING_LEVEL = "LOW"
+DEFAULT_MIN_ABS_RETURN_PCT = 2.0
+DEFAULT_ESCALATION_ABS_RETURN_PCT = 5.0
+DEFAULT_MAX_CARRY_DAYS = 7
 _VALID_THINKING_LEVELS = frozenset({"LOW", "MEDIUM", "HIGH", "XHIGH"})
+
+
+def _parse_bool_env(name: str, default: bool) -> bool:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
 
 
 def get_llm_model_id() -> str:
     """讀取核准 LLM 模型識別碼（預設 gemini-4-hydrogen）。"""
     return os.getenv("JANUS_LLM_MODEL", DEFAULT_LLM_MODEL).strip() or DEFAULT_LLM_MODEL
+
+
+def is_tiered_routing_enabled() -> bool:
+    """讀取分級路由總開關（預設開啟：一般用輕量模型、重大異常才升級 Hydrogen）。"""
+    return _parse_bool_env("JANUS_LLM_TIERED_ROUTING", True)
+
+
+def get_llm_standard_model_id() -> str:
+    """讀取日常分級標準模型識別碼（預設 gemini-3.5-flash-lite）。"""
+    return os.getenv("JANUS_LLM_STANDARD_MODEL", DEFAULT_LLM_STANDARD_MODEL).strip() or DEFAULT_LLM_STANDARD_MODEL
+
+
+def get_llm_escalation_model_id() -> str:
+    """讀取升級模型識別碼（優先 JANUS_LLM_ESCALATION_MODEL，其次 JANUS_LLM_MODEL，預設 gemini-4-hydrogen）。"""
+    esc = os.getenv("JANUS_LLM_ESCALATION_MODEL", "").strip()
+    if esc:
+        return esc
+    legacy = os.getenv("JANUS_LLM_MODEL", "").strip()
+    if legacy:
+        return legacy
+    return DEFAULT_LLM_ESCALATION_MODEL
+
+
+def is_materiality_skip_enabled() -> bool:
+    """讀取無顯著變化跳過開關（預設開啟：平盤無新事件沿用前日摘要轉 ongoing）。"""
+    return _parse_bool_env("INSIGHT_V2_MATERIALITY_SKIP_ENABLED", True)
+
+
+def get_min_abs_return_pct() -> float:
+    """讀取觸發重算之最小單日漲跌幅絕對值（預設 2.0%）。"""
+    raw = os.getenv("INSIGHT_V2_MIN_ABS_RETURN_PCT", "").strip()
+    if not raw:
+        return DEFAULT_MIN_ABS_RETURN_PCT
+    try:
+        return max(0.0, float(raw))
+    except ValueError:
+        return DEFAULT_MIN_ABS_RETURN_PCT
+
+
+def get_max_carry_days() -> int:
+    """讀取無顯著變化沿用前日摘要之最大日曆天數（預設 7 天）。"""
+    raw = os.getenv("INSIGHT_V2_MAX_CARRY_DAYS", "").strip()
+    if not raw:
+        return DEFAULT_MAX_CARRY_DAYS
+    try:
+        return max(0, int(raw))
+    except ValueError:
+        return DEFAULT_MAX_CARRY_DAYS
+
+
+def _extract_abs_day_return_pct(input_data: AIAnalysisInput) -> float | None:
+    for fact in input_data.deterministic_facts:
+        if fact.metric == "day_return_pct" and fact.value is not None:
+            try:
+                return abs(float(fact.value))
+            except (TypeError, ValueError):
+                return None
+    return None
+
+
+def _has_new_events_since(input_data: AIAnalysisInput, since_date: date | None) -> bool:
+    cutoff = since_date if since_date is not None else input_data.meta.as_of_date
+    for ev in input_data.recent_events:
+        ev_date = ev.published_at.date()
+        if since_date is None:
+            if ev_date >= cutoff:
+                return True
+        elif ev_date > cutoff:
+            return True
+    return False
+
+
+def should_skip_immaterial_update(
+    input_data: AIAnalysisInput,
+    cached_insight: StockInsightV2 | None,
+    *,
+    min_abs_return_pct: float | None = None,
+    max_carry_days: int | None = None,
+) -> bool:
+    """僅當昨日為有效 AI 摘要、狀態皆 OK、無新事件、波動小於門檻且未超過沿用天數時略過 LLM。"""
+    if cached_insight is None:
+        return False
+    if cached_insight.canonical_symbol != input_data.meta.canonical_symbol:
+        return False
+    if cached_insight.generation_meta.mode != "ai_synthesis":
+        return False
+    if cached_insight.generation_meta.prompt_version != PROMPT_VERSION:
+        return False
+    carry_limit = get_max_carry_days() if max_carry_days is None else max(0, max_carry_days)
+    age_days = (input_data.meta.as_of_date - cached_insight.as_of_date).days
+    if age_days <= 0 or age_days > carry_limit:
+        return False
+    if input_data.deterministic_review.review_status != "OK" or input_data.deterministic_review.triggered_rules:
+        return False
+    if cached_insight.review_status != "OK":
+        return False
+    if _has_new_events_since(input_data, cached_insight.as_of_date):
+        return False
+    threshold = get_min_abs_return_pct() if min_abs_return_pct is None else max(0.0, min_abs_return_pct)
+    abs_ret = _extract_abs_day_return_pct(input_data)
+    if abs_ret is not None and abs_ret >= threshold:
+        return False
+    return True
 
 
 def get_llm_thinking_level() -> str:
@@ -125,9 +240,12 @@ def is_ai_synthesis_enabled() -> bool:
 class DailyLLMBudget:
     """每日 LLM 呼叫次數與 Token 消耗硬上限控管。"""
 
-    max_calls: int = 200
-    max_tokens: int = 500_000
+    max_calls: int = 30
+    max_tokens: int = 120_000
+    max_escalation_calls: int = 3
     used_calls: int = 0
+    used_standard_calls: int = 0
+    used_escalation_calls: int = 0
     used_tokens: int = 0
     used_prompt_tokens: int = 0
     used_candidates_tokens: int = 0
@@ -137,6 +255,9 @@ class DailyLLMBudget:
     def can_spend(self, estimated_tokens: int = 0) -> bool:
         return (self.used_calls + 1) <= self.max_calls and (self.used_tokens + estimated_tokens) <= self.max_tokens
 
+    def can_escalate(self) -> bool:
+        return (self.used_escalation_calls + 1) <= self.max_escalation_calls
+
     def record(
         self,
         tokens: int = 0,
@@ -144,12 +265,40 @@ class DailyLLMBudget:
         prompt_tokens: int = 0,
         candidates_tokens: int = 0,
         thoughts_tokens: int = 0,
+        tier: str = "standard",
     ) -> None:
         self.used_calls += 1
+        if tier == "escalation":
+            self.used_escalation_calls += 1
+        else:
+            self.used_standard_calls += 1
         self.used_tokens += max(0, tokens)
         self.used_prompt_tokens += max(0, prompt_tokens)
         self.used_candidates_tokens += max(0, candidates_tokens)
         self.used_thoughts_tokens += max(0, thoughts_tokens)
+
+
+def select_llm_model_for_input(
+    input_data: AIAnalysisInput,
+    *,
+    cached_insight: StockInsightV2 | None = None,
+    budget: DailyLLMBudget | None = None,
+) -> tuple[str, str]:
+    """依分級路由規則選擇本次呼叫之 Gemini 模型與層級。"""
+    if not is_tiered_routing_enabled():
+        return get_llm_model_id(), "override"
+
+    review_status = input_data.deterministic_review.review_status
+    since_date = cached_insight.as_of_date if cached_insight is not None else None
+    abs_ret = _extract_abs_day_return_pct(input_data) or 0.0
+    wants_escalation = (
+        review_status == "REVIEW"
+        or (review_status == "WARN" and _has_new_events_since(input_data, since_date))
+        or abs_ret >= DEFAULT_ESCALATION_ABS_RETURN_PCT
+    )
+    if wants_escalation and (budget is None or budget.can_escalate()):
+        return get_llm_escalation_model_id(), "escalation"
+    return get_llm_standard_model_id(), "standard"
 
 
 @dataclass(frozen=True)
@@ -529,8 +678,9 @@ def synthesize_stock_insight(
     generated_at: datetime | None = None,
     source_status: str = "available",
     secondary_insights: Sequence[dict[str, Any]] = (),
+    skip_immaterial: bool = False,
 ) -> StockInsightV2:
-    """執行完整 AI-REF-04 管線：快取檢查 -> Gemini Hydrogen -> 5 道防線 -> 必要時降級。"""
+    """執行完整 AI-REF-04 管線：快取/無顯著變化檢查 -> 分級 Gemini 路由 -> 5 道防線 -> 必要時降級。"""
     now = generated_at or datetime.now(timezone.utc)
     target_hash = compute_facts_events_hash(input_data)
 
@@ -548,6 +698,11 @@ def synthesize_stock_insight(
     ):
         return _advance_cached_insight_for_new_day(cached_insight, input_data)
 
+    # 1b. 無顯著變化跳過檢查：狀態皆 OK、波動低於門檻且無新事件 -> 沿用前日 AI 摘要轉 ongoing
+    if skip_immaterial and should_skip_immaterial_update(input_data, cached_insight):
+        assert cached_insight is not None
+        return _advance_cached_insight_for_new_day(cached_insight, input_data)
+
     # 2. 開關與預算防線
     if not is_ai_synthesis_enabled() or llm_caller is None:
         return build_deterministic_fallback(
@@ -559,18 +714,19 @@ def synthesize_stock_insight(
             secondary_insights=secondary_insights,
         )
 
+    model_id, tier = select_llm_model_for_input(input_data, cached_insight=cached_insight, budget=budget)
+
     if budget is not None and not budget.can_spend():
         return build_deterministic_fallback(
             input_data,
             generated_at=now,
-            model_id=get_llm_model_id(),
+            model_id=model_id,
             quality_gate=QualityGate(status="FALLBACK_ON_ERROR", error_count=1, warning_count=0),
             source_status=source_status,
             secondary_insights=secondary_insights,
         )
 
     # 3. 呼叫 LLM 並通過 5 道防線
-    model_id = get_llm_model_id()
     user_prompt = build_user_prompt(input_data)
     try:
         call_result = llm_caller(SYSTEM_PROMPT_V2_1_0, user_prompt, model_id)
@@ -592,10 +748,11 @@ def synthesize_stock_insight(
                 prompt_tokens=prompt_tokens,
                 candidates_tokens=candidates_tokens,
                 thoughts_tokens=thoughts_tokens,
+                tier=tier,
             )
     except Exception as exc:
         if budget is not None:
-            budget.record(tokens=0)
+            budget.record(tokens=0, tier=tier)
             budget.last_errors.append(f"llm_error:{type(exc).__name__}:{str(exc)[:180]}")
         return build_deterministic_fallback(
             input_data,

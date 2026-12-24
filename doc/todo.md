@@ -1,5 +1,15 @@
 # Janus — 唯一 Active TODO
 
+## 2026-12-24｜AI 洞察 v2 降本方案 B（分級路由＋無顯著變化跳過＋NT$3/日上限）實作與離線測試 PASS
+
+- [x] **背景與目標**：因應 `TommyGeminiProject`（`gen-lang-client-0593591102`）12 月份 NT$100 `hardCap` 耗盡暫停（實測每日 26–28 檔全量跑 `gemini-4-hydrogen` `LOW` 約 NT$17–20/天），依 Owner 核准執行 **方案 B**，將 `ai-insight-v2` 每日批次成本壓至目標 **≤ NT$3/天**。
+- [x] **程式碼變更（零 DB Migration、零新增付費 API、零 GCP 異動）**：
+  - `packages/ai_insight_engine.py`：新增 `JANUS_LLM_TIERED_ROUTING`（預設 `true`）、標準模型 `JANUS_LLM_STANDARD_MODEL`（預設 `gemini-3.5-flash-lite`）、升級模型 `JANUS_LLM_ESCALATION_MODEL`（預設 `gemini-4-hydrogen`）、無顯著變化跳過 `should_skip_immaterial_update()`（前次為有效 `ai_synthesis`、`OK` 狀態、無新事件、`abs(day_return_pct) < 2.0%` 且 `<= 7` 天內沿用前日摘要確定性轉 `ongoing`）、分級路由 `select_llm_model_for_input()`（`REVIEW`、`WARN` 搭新事件或 `abs(day_return_pct) >= 5.0%` 始升級 Hydrogen）及 `DailyLLMBudget` 硬上限（預設 `max_calls=30`、`max_escalation_calls=3`、`max_tokens=120_000`）。
+  - `jobs/intelligence-mart/intelligence_mart/ai_insight_batch.py`：收斂預設環境上限（`MAX_DAILY_LLM_CALLS=30`、`MAX_DAILY_ESCALATION_CALLS=3`、`MAX_DAILY_TOKENS=120000`）、依 `REVIEW → WARN → |單日漲跌幅| desc` 排序確保升級名額優先配給異常個股、預設啟用 `skip_immaterial`（`force_refresh` 或指定 `INSIGHT_V2_SYMBOLS` 時自動關閉）並擴充收據欄位（`immaterial_skip_count`、`standard_llm_calls`、`escalation_llm_calls` 與逐檔 `model_id`）。
+  - `.github/workflows/ai-insight-v2-dev.yml`：補齊 `tiered_routing`、`standard_model`、`escalation_model`、`materiality_skip` 四個 `workflow_dispatch` 選填輸入並轉傳環境變數。
+  - `tests/test_ai_insight_engine.py`、`tests/test_ai_insight_batch.py`：定向離線單元測試 **24/24 PASS**（含既有 `test_ai_insight_contracts.py`）。
+- [ ] **真實 Gemini API 收據與 Jobs Rollout（`NOT_VERIFIED`）**：目前 `TommyGeminiProject` 仍處於 NT$100 `hardCap` 強制暫停狀態，未執行任何呼叫 Gemini API 的實機測試或 Jobs Rollout；待 2027/01/01 週期重設或 Owner 確認恢復額度後，再發布 `janus-intelligence-mart` 新映像並補驗單日實測 Token／費用收據。
+
 ## 2026-12-21｜關注清單精簡列表化與個股詳情清爽改版（盤中／長期整併）Dev API-only 100% 切流與實機讀回 PASS
 
 - [x] **正式 Dev API SHA 與可逆回退基準**：現役 Dev `janus-api`（100% 流量）已切換至 **`1782eb1b745859d850441c967931e436ceeb7c7a`**（保留上一版可逆 GHCR 回退基準 **`c909207af8ec73ce8aff4c20c7d98c7ce1eac561`**；本次零 `jobs/` 變更，四支盤後 Jobs 與 `janus-ceo-analysis` 維持 `c909207a` 不異動）。

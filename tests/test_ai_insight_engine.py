@@ -14,8 +14,12 @@ from packages.ai_insight_contracts import (
     TriggeredRule,
 )
 from packages.ai_insight_engine import (
+    DEFAULT_LLM_ESCALATION_MODEL,
+    DEFAULT_LLM_STANDARD_MODEL,
     DailyLLMBudget,
     PROMPT_VERSION,
+    select_llm_model_for_input,
+    should_skip_immaterial_update,
     synthesize_stock_insight,
 )
 
@@ -121,6 +125,7 @@ def _valid_llm_json(*, headline: str = "收盤價 1,050.0 元", meaning: str | N
 
 
 def test_ai_synthesis_passes_all_gates_and_exempts_neutral_news(monkeypatch):
+    monkeypatch.setenv("JANUS_LLM_TIERED_ROUTING", "false")
     monkeypatch.setenv("JANUS_LLM_MODEL", "gemini-hydrogen")
     inp = _make_input()
     calls: list[tuple[str, str]] = []
@@ -232,6 +237,7 @@ def test_disabled_flag_and_daily_budget_exceeded_fallback(monkeypatch):
 
 def test_negative_return_abs_phrasing_passes_gate_and_fallback_upgrades_on_llm_enabled(monkeypatch):
     monkeypatch.setenv("AI_SYNTHESIS_ENABLED", "true")
+    monkeypatch.setenv("JANUS_LLM_TIERED_ROUTING", "false")
     monkeypatch.setenv("JANUS_LLM_MODEL", "gemini-4-hydrogen")
     inp_neg = AIAnalysisInput(
         meta=AnalysisMeta(
@@ -300,3 +306,232 @@ def test_negative_return_abs_phrasing_passes_gate_and_fallback_upgrades_on_llm_e
     assert upgraded.generation_meta.mode == "ai_synthesis"
     assert upgraded.generation_meta.model_id == "gemini-4-hydrogen"
     assert upgraded.generation_meta.quality_gate.status == "PASS"
+
+
+def _make_input_with_return(
+    *,
+    as_of: date,
+    day_return_pct: float | None = None,
+    with_t4: bool = False,
+    with_warn: bool = False,
+    event_date: date | None = None,
+    symbol: str = "2330",
+) -> AIAnalysisInput:
+    rules = []
+    events = []
+    if event_date is not None:
+        events.append(
+            RecentEvent(
+                evidence_id=f"evt_{event_date.isoformat()}",
+                event_type="mops_notice",
+                title="一般公告",
+                summary="例行公告說明。",
+                source_name="MOPS",
+                published_at=datetime(event_date.year, event_date.month, event_date.day, 9, 0, tzinfo=timezone.utc),
+                deep_link=f"/stock/{symbol}?tab=event",
+            )
+        )
+    review_status = "OK"
+    if with_t4:
+        review_status = "REVIEW"
+        eid = events[0].evidence_id if events else "evt_t4"
+        if not events:
+            events.append(
+                RecentEvent(
+                    evidence_id=eid,
+                    event_type="mops_disposition",
+                    title="處置公告",
+                    summary="分盤交易處置。",
+                    source_name="MOPS",
+                    published_at=datetime(as_of.year, as_of.month, as_of.day, 8, 0, tzinfo=timezone.utc),
+                    deep_link=f"/stock/{symbol}?tab=event",
+                )
+            )
+        rules.append(
+            TriggeredRule(
+                rule_id="T4_MOPS_GOVERNANCE_EVENT",
+                severity="REVIEW",
+                evidence_ids=[eid],
+                reason="列為處置股票。",
+            )
+        )
+    elif with_warn:
+        review_status = "WARN"
+        eid = events[0].evidence_id if events else "evt_warn"
+        if not events:
+            events.append(
+                RecentEvent(
+                    evidence_id=eid,
+                    event_type="mops_notice",
+                    title="注意股公告",
+                    summary="波動偏大。",
+                    source_name="MOPS",
+                    published_at=datetime(as_of.year, as_of.month, as_of.day, 8, 0, tzinfo=timezone.utc),
+                    deep_link=f"/stock/{symbol}?tab=event",
+                )
+            )
+        rules.append(
+            TriggeredRule(
+                rule_id="T3_CREDIT_OR_VOLATILITY_STRESS",
+                severity="WARN",
+                evidence_ids=[eid],
+                reason="波動偏高。",
+            )
+        )
+    facts = [
+        DeterministicFact(
+            evidence_id="fact_price_1",
+            category="price",
+            metric="close",
+            label="還原收盤價",
+            value=1050.0,
+            display_value="1,050.0 元",
+            currency="TWD",
+            source_name="TWSE_CORE",
+            as_of=as_of,
+            deep_link=f"/stock/{symbol}?tab=price",
+        )
+    ]
+    if day_return_pct is not None:
+        facts.append(
+            DeterministicFact(
+                evidence_id="fact_day_ret",
+                category="price",
+                metric="day_return_pct",
+                label="單日漲跌幅",
+                value=day_return_pct,
+                display_value=f"{day_return_pct:+.2f}%",
+                currency="N/A",
+                source_name="TWSE_CORE",
+                as_of=as_of,
+                deep_link=f"/stock/{symbol}?tab=price",
+            )
+        )
+    return AIAnalysisInput(
+        meta=AnalysisMeta(
+            canonical_symbol=symbol,
+            company_name="台積電",
+            market="TWSE",
+            security_type="common_stock",
+            as_of_date=as_of,
+            price_as_of_date=as_of,
+            session="post_market",
+        ),
+        deterministic_review=DeterministicReview(review_status=review_status, triggered_rules=rules),
+        deterministic_facts=facts,
+        recent_events=events,
+        external_estimates=ExternalEstimates(status="not_covered", items=[]),
+        previous_insights=[],
+    )
+
+
+def test_should_skip_immaterial_update_rules(monkeypatch):
+    monkeypatch.delenv("JANUS_LLM_TIERED_ROUTING", raising=False)
+    monkeypatch.delenv("INSIGHT_V2_MIN_ABS_RETURN_PCT", raising=False)
+    monkeypatch.delenv("INSIGHT_V2_MAX_CARRY_DAYS", raising=False)
+
+    day1_inp = _make_input_with_return(as_of=date(2026, 12, 1), day_return_pct=0.5, event_date=date(2026, 11, 30))
+    calls = {"n": 0}
+
+    def _caller(_sys: str, _usr: str, _model: str) -> str:
+        calls["n"] += 1
+        return json.dumps(
+            {
+                "summary_30s": {
+                    "current_state": "收盤報 1,050.0 元",
+                    "key_delta": "例行公告說明",
+                    "top_watch": "後續成交量與月營收",
+                },
+                "primary_insights": [
+                    {
+                        "previous_id": None,
+                        "statement_type": "confirmed_fact",
+                        "category": "price",
+                        "state": "new",
+                        "rank_reason": "material_event",
+                        "headline": "收盤價 1,050.0 元",
+                        "meaning": None,
+                        "next_check": "觀察下一次月營收公告",
+                        "invalidation_condition": "股價跌破前波支撐",
+                        "evidence_ids": ["fact_price_1"],
+                    }
+                ],
+            },
+            ensure_ascii=False,
+        )
+
+    day1_out = synthesize_stock_insight(day1_inp, llm_caller=_caller)
+    assert calls["n"] == 1
+    assert day1_out.generation_meta.mode == "ai_synthesis"
+
+    # 隔日 OK、漲跌幅 1.2% < 2%、無新事件、1 天內 -> 跳過 LLM 並轉 ongoing
+    day2_flat = _make_input_with_return(as_of=date(2026, 12, 2), day_return_pct=1.2, event_date=date(2026, 11, 30))
+    assert should_skip_immaterial_update(day2_flat, day1_out) is True
+    day2_out = synthesize_stock_insight(day2_flat, cached_insight=day1_out, llm_caller=_caller, skip_immaterial=True)
+    assert calls["n"] == 1
+    assert day2_out.as_of_date == date(2026, 12, 2)
+    assert day2_out.primary_insights[0].state == "ongoing"
+    assert day2_out.primary_insights[0].previous_id == day1_out.primary_insights[0].insight_id
+
+    # 波動 >= 2.0% -> 重算
+    day2_move = _make_input_with_return(as_of=date(2026, 12, 2), day_return_pct=-2.0, event_date=date(2026, 11, 30))
+    assert should_skip_immaterial_update(day2_move, day1_out) is False
+
+    # 有新事件 -> 重算
+    day2_event = _make_input_with_return(as_of=date(2026, 12, 2), day_return_pct=0.3, event_date=date(2026, 12, 2))
+    assert should_skip_immaterial_update(day2_event, day1_out) is False
+
+    # REVIEW 或 WARN -> 重算
+    assert should_skip_immaterial_update(_make_input_with_return(as_of=date(2026, 12, 2), day_return_pct=0.2, with_t4=True), day1_out) is False
+    assert should_skip_immaterial_update(_make_input_with_return(as_of=date(2026, 12, 2), day_return_pct=0.2, with_warn=True), day1_out) is False
+
+    # 超過 7 天 -> 重算
+    day9_stale = _make_input_with_return(as_of=date(2026, 12, 9), day_return_pct=0.1, event_date=date(2026, 11, 30))
+    assert should_skip_immaterial_update(day9_stale, day1_out) is False
+
+    # 前次快取本身為 REVIEW -> 重算
+    cached_review = day1_out.model_copy(update={"review_status": "REVIEW"})
+    assert should_skip_immaterial_update(day2_flat, cached_review) is False
+
+
+def test_tiered_routing_and_escalation_cap(monkeypatch):
+    monkeypatch.delenv("JANUS_LLM_TIERED_ROUTING", raising=False)
+    monkeypatch.delenv("JANUS_LLM_MODEL", raising=False)
+    monkeypatch.delenv("JANUS_LLM_STANDARD_MODEL", raising=False)
+    monkeypatch.delenv("JANUS_LLM_ESCALATION_MODEL", raising=False)
+
+    routine = _make_input_with_return(as_of=date(2026, 12, 2), day_return_pct=2.5)
+    assert select_llm_model_for_input(routine) == (DEFAULT_LLM_STANDARD_MODEL, "standard")
+
+    shock = _make_input_with_return(as_of=date(2026, 12, 2), day_return_pct=-5.1)
+    assert select_llm_model_for_input(shock) == (DEFAULT_LLM_ESCALATION_MODEL, "escalation")
+
+    review_inp = _make_input_with_return(as_of=date(2026, 12, 2), day_return_pct=0.5, with_t4=True)
+    assert select_llm_model_for_input(review_inp) == (DEFAULT_LLM_ESCALATION_MODEL, "escalation")
+
+    # 升級上限 3 次：第 4 檔 REVIEW 必須自動降級至標準輕量模型
+    budget = DailyLLMBudget(max_calls=10, max_tokens=100_000, max_escalation_calls=3)
+    models_used: list[str] = []
+
+    def _caller(_sys: str, _usr: str, model: str) -> str:
+        models_used.append(model)
+        return _valid_llm_json(meaning=None)
+
+    for idx in range(4):
+        inp = _make_input_with_return(
+            as_of=date(2026, 12, 2),
+            day_return_pct=0.5,
+            with_t4=True,
+            symbol=f"233{idx}",
+        )
+        synthesize_stock_insight(inp, llm_caller=_caller, budget=budget)
+
+    assert models_used == [
+        DEFAULT_LLM_ESCALATION_MODEL,
+        DEFAULT_LLM_ESCALATION_MODEL,
+        DEFAULT_LLM_ESCALATION_MODEL,
+        DEFAULT_LLM_STANDARD_MODEL,
+    ]
+    assert budget.used_escalation_calls == 3
+    assert budget.used_standard_calls == 1
+    assert budget.used_calls == 4

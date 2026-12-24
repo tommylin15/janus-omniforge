@@ -18,6 +18,26 @@ on:
         required: false
         default: 'gemini-4-hydrogen'
         type: string
+      tiered_routing:
+        description: Enable tiered routing (standard flash-lite, escalate REVIEW/shock to hydrogen)
+        required: false
+        default: 'true'
+        type: string
+      standard_model:
+        description: Standard-tier Gemini model ID
+        required: false
+        default: 'gemini-3.5-flash-lite'
+        type: string
+      escalation_model:
+        description: Escalation-tier Gemini model ID
+        required: false
+        default: 'gemini-4-hydrogen'
+        type: string
+      materiality_skip:
+        description: Skip LLM and carry forward prior AI insight when change is immaterial
+        required: false
+        default: 'true'
+        type: string
       thinking_level:
         description: Thinking level (LOW, MEDIUM, HIGH, XHIGH, or NONE)
         required: false
@@ -65,7 +85,7 @@ jobs:
             EXEC_NAME="${{ inputs.read_execution }}"
             EXEC_EXIT=0
           else
-            ENV_VARS="^@^MART_OPERATION=ai-insight-v2@AI_SYNTHESIS_ENABLED=${{ inputs.ai_synthesis_enabled }}@INSIGHT_V2_MAX_SYMBOLS=${{ inputs.max_symbols }}@JANUS_LLM_MODEL=${{ inputs.llm_model }}@JANUS_LLM_THINKING_LEVEL=${{ inputs.thinking_level }}@INSIGHT_V2_SYMBOLS=${{ inputs.symbols }}@INSIGHT_V2_AS_OF_DATE=${{ inputs.as_of_date }}"
+            ENV_VARS="^@^MART_OPERATION=ai-insight-v2@AI_SYNTHESIS_ENABLED=${{ inputs.ai_synthesis_enabled }}@INSIGHT_V2_MAX_SYMBOLS=${{ inputs.max_symbols }}@JANUS_LLM_MODEL=${{ inputs.llm_model }}@JANUS_LLM_TIERED_ROUTING=${{ inputs.tiered_routing }}@JANUS_LLM_STANDARD_MODEL=${{ inputs.standard_model }}@JANUS_LLM_ESCALATION_MODEL=${{ inputs.escalation_model }}@INSIGHT_V2_MATERIALITY_SKIP_ENABLED=${{ inputs.materiality_skip }}@JANUS_LLM_THINKING_LEVEL=${{ inputs.thinking_level }}@INSIGHT_V2_SYMBOLS=${{ inputs.symbols }}@INSIGHT_V2_AS_OF_DATE=${{ inputs.as_of_date }}"
             set +e
             gcloud run jobs execute janus-intelligence-mart \
               --project=gen-lang-client-0593591102 \
