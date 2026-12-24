@@ -423,22 +423,27 @@ class PrivatePipeline:
         }])
         history_writer = getattr(self.repository, "upsert_portfolio_value_history_daily", None)
         if callable(history_writer):
-            from .portfolio_value_history import build_portfolio_value_history_point
-            point = build_portfolio_value_history_point(
-                prepared["valuation_date"],
-                int(prepared["ledger_version"]),
-                int(prepared.get("change_version") or 0),
-                snapshot_id,
-                payload,
-            )
-            if point is not None:
-                history_writer(
-                    UUID(prepared["user_id"]),
-                    [point],
-                    synced_through=date.fromisoformat(prepared["valuation_date"]),
-                    synced_ledger_version=int(prepared["ledger_version"]),
-                    synced_change_version=int(prepared.get("change_version") or 0),
+            try:
+                owner_uuid = UUID(str(prepared["user_id"]))
+            except (ValueError, TypeError):
+                owner_uuid = None
+            if owner_uuid is not None:
+                from .portfolio_value_history import build_portfolio_value_history_point
+                point = build_portfolio_value_history_point(
+                    prepared["valuation_date"],
+                    int(prepared["ledger_version"]),
+                    int(prepared.get("change_version") or 0),
+                    snapshot_id,
+                    payload,
                 )
+                if point is not None:
+                    history_writer(
+                        owner_uuid,
+                        [point],
+                        synced_through=date.fromisoformat(prepared["valuation_date"]),
+                        synced_ledger_version=int(prepared["ledger_version"]),
+                        synced_change_version=int(prepared.get("change_version") or 0),
+                    )
 
     def _write_user(self, user_id: Any, valuation_date: date) -> None:
         prepared=self._prepare_user(user_id, valuation_date)

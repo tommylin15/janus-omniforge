@@ -304,3 +304,52 @@ def test_load_portfolio_value_history_uses_pg_cache_and_incremental_sync():
     assert "DROP TABLE IF EXISTS private.portfolio_value_history_state" in down_sql
     assert "085_portfolio_value_history_daily" in (root / "scripts/gcp/analysis_schema_bootstrap.py").read_text(encoding="utf-8")
     assert "085_portfolio_value_history_daily" in (root / ".github/workflows/serving-schema-migration-dev.yml").read_text(encoding="utf-8")
+
+
+def test_private_pipeline_write_through_guards_non_uuid_owner():
+    from unittest.mock import Mock
+    from uuid import UUID
+    from services.api.private_pipeline import PrivatePipeline
+
+    # Non-UUID mock owner (mirrors test_unified_batch_flow.py) must not raise ValueError
+    mock_repo = Mock()
+    mock_store = Mock()
+    pipeline = PrivatePipeline(mock_repo, mock_store, lambda *_: {})
+    pipeline._write_prepared({
+        "user_id": "owner-a",
+        "valuation_date": "2026-10-23",
+        "ledger_version": 4,
+        "ledger": [],
+        "watchlist": [],
+        "profile": None,
+        "marts": {"mart_user_positions": []},
+        "risk": {},
+    })
+    mock_repo.upsert_portfolio_value_history_daily.assert_not_called()
+
+    # Valid UUID owner writes through to daily cache
+    owner = UUID("00000000-0000-0000-0000-000000000020")
+    calls = []
+
+    class Repo:
+        def upsert_portfolio_value_history_daily(self, user_id, rows, **kwargs):
+            calls.append((user_id, rows, kwargs))
+
+    pipeline_real = PrivatePipeline(Repo(), Mock(), lambda *_: {})
+    pipeline_real._write_prepared({
+        "user_id": str(owner),
+        "valuation_date": "2026-10-23",
+        "ledger_version": 4,
+        "change_version": 7,
+        "ledger": [],
+        "watchlist": [],
+        "profile": None,
+        "marts": {"mart_user_positions": []},
+        "risk": {},
+    })
+    assert len(calls) == 1
+    assert calls[0][0] == owner
+    assert calls[0][1][0]["date"] == "2026-10-23"
+    assert calls[0][2]["synced_through"] == date(2026, 10, 23)
+    assert calls[0][2]["synced_ledger_version"] == 4
+    assert calls[0][2]["synced_change_version"] == 7
