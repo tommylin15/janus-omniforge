@@ -1,10 +1,10 @@
 {
   "intent": "verify-ghcr-candidate-boundary",
-  "sha": "5902c8741f203c8b2b8f962155dcf9cbdb0d1d60",
+  "sha": "c5a8baa2179215411a0cc819ebed8c255b5d1e81",
   "scope": "read-only",
   "no_gcp_mutation": true,
-  "purpose": "2026-12-24 portfolio report cash allocation & 6m weekly trend (5902c874): Release #51520903099 & 0% Candidate #51521852838 PASS; verify OAuth, personal strategy, Owner/Admin/MCP & public quote boundaries.",
-  "request_attempt": 91,
+  "purpose": "2026-12-24 value-history PG pre-aggregation & lazy range fetch (c5a8baa2): Mig 085 #51524496575, Release #51524502299 & 0% Candidate #51525403479 PASS; verify OAuth, personal strategy, Owner/Admin/MCP & public quote boundaries.",
+  "request_attempt": 92,
   "personal_strategy_access_check": true,
   "market_index_quote_check": true
 }
