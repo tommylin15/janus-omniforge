@@ -1,10 +1,10 @@
 {
   "intent": "verify-ghcr-candidate-boundary",
-  "sha": "e951f93a651916f6471780e5a205dcb86859488e",
+  "sha": "5902c8741f203c8b2b8f962155dcf9cbdb0d1d60",
   "scope": "read-only",
   "no_gcp_mutation": true,
-  "purpose": "2026-12-24 ai-insight-v2 plan B cost optimization (e951f93a): Release #51490995222 & 0% Candidate #51492249945 PASS; verify OAuth, personal strategy, Owner/Admin/MCP & public quote boundaries.",
-  "request_attempt": 90,
+  "purpose": "2026-12-24 portfolio report cash allocation & 6m weekly trend (5902c874): Release #51520903099 & 0% Candidate #51521852838 PASS; verify OAuth, personal strategy, Owner/Admin/MCP & public quote boundaries.",
+  "request_attempt": 91,
   "personal_strategy_access_check": true,
   "market_index_quote_check": true
 }
