@@ -267,9 +267,9 @@ def test_watchlist_signal_labels_are_unambiguous_daily_momentum() -> None:
     assert _watchlist_signal(None, "missing") == {"signal_label": "今日平盤", "signal_tone": "neutral"}
 
 
-def test_watchlist_auto_includes_held_positions_and_supports_live_refresh() -> None:
+def test_watchlist_auto_includes_held_positions_and_supports_live_refresh(monkeypatch) -> None:
     from uuid import uuid4
-    from services.api.auth import AuthenticatedUser
+    from services.api import app as app_module
 
     uid = uuid4()
     repo = MagicMock()
@@ -304,8 +304,20 @@ def test_watchlist_auto_includes_held_positions_and_supports_live_refresh() -> N
 
     router = MagicMock()
     router.read.return_value = {}
-    quote_service = MagicMock()
-    quote_service.resolve.return_value = {}
+    router.resolve.return_value = (
+        {
+            "3037": {
+                "price": "575.00",
+                "price_date": "2026-12-24",
+                "state": "intraday",
+                "source": "twse_mis",
+                "is_final": False,
+            }
+        },
+        {"status": "updated"},
+    )
+    router.refresh_tpex.return_value = {"status": "idle", "updated": 0}
+    monkeypatch.setattr(app_module, "QuoteRouter", lambda *_args: router)
 
     claims = {
         "sub": "sub-1",
@@ -333,4 +345,7 @@ def test_watchlist_auto_includes_held_positions_and_supports_live_refresh() -> N
 
     refresh_resp = client.post("/api/v1/me/watchlist/quotes/refresh", headers=headers)
     assert refresh_resp.status_code == 200
-    assert {item["symbol"] for item in refresh_resp.json()} == {"3037", "2317"}
+    refreshed = {item["symbol"]: item for item in refresh_resp.json()}
+    assert set(refreshed.keys()) == {"3037", "2317"}
+    assert refreshed["3037"]["market_price"] == "575.00"
+    assert refreshed["3037"]["price_status"] == "available"

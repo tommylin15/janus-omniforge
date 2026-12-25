@@ -2102,8 +2102,8 @@ def create_app(repository: Any | None = None, store: Any | None = None,
             if identities:
                 if force_refresh:
                     try:
-                        resolved = resolve_prices(identities, force=True)
-                        prices = resolved if isinstance(resolved, dict) else {}
+                        resolved_prices, *_ = resolve_prices(identities, force=True)
+                        prices = resolved_prices if isinstance(resolved_prices, dict) else {}
                     except Exception as error:
                         LOGGER.warning("watchlist live quote refresh unavailable: %s", type(error).__name__)
                         try:
