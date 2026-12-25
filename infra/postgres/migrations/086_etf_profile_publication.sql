@@ -4,6 +4,7 @@ BEGIN;
 
 -- PHASE: control-prepare
 SET ROLE janus_control;
+SET LOCAL lock_timeout = '5s';
 
 -- Extend stock_detail_publications.pub_kind to allow 'etf_profile_v1'
 -- for official ETF strategy / holdings / rebalance announcements.
@@ -25,14 +26,18 @@ ALTER TABLE control.stock_detail_publications
 RESET ROLE;
 
 -- PHASE: acceptance
-SELECT
-    pg_get_constraintdef(oid) LIKE '%etf_profile_v1%' AS has_etf_profile_v1_kind
-FROM pg_constraint
-WHERE conname = 'stock_detail_publications_pub_kind_check'
-  AND conrelid = 'control.stock_detail_publications'::regclass;
+SELECT EXISTS (
+    SELECT 1 FROM pg_constraint c
+    JOIN pg_class t ON t.oid = c.conrelid
+    JOIN pg_namespace n ON n.oid = t.relnamespace
+    WHERE n.nspname = 'control'
+      AND t.relname = 'stock_detail_publications'
+      AND c.conname = 'stock_detail_publications_pub_kind_check'
+      AND pg_get_constraintdef(c.oid) LIKE '%etf_profile_v1%'
+);
 
 INSERT INTO control.schema_migrations(version)
 VALUES ('086_etf_profile_publication')
-ON CONFLICT(version) DO NOTHING;
+ON CONFLICT DO NOTHING;
 
 COMMIT;
