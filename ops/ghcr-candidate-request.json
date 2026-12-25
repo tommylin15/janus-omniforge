@@ -1,12 +1,12 @@
 {
   "intent": "dev-api-zero-traffic",
-  "sha": "ff18b5b9107cf15fa2815cff76e920f1bcb1ca6f",
+  "sha": "8aa883a1ea2db1d2a7f08773b2f600b1df8637b7",
   "digest": "",
-  "release_run": "51698997094",
+  "release_run": "51717719743",
   "promotion": false,
   "scope": "janus-api-only",
   "allow_service_traffic_promotion": false,
   "allow_job_image_update": false,
-  "purpose": "2026-12-25 7-tab stock detail redesign, /overview aggregation, on-demand AI assistant & disable batch AI (ff18b5b9): Release #51698997094 PASS; deploy 0% candidate only.",
-  "request_attempt": 100
+  "purpose": "2026-12-25 pin compact header + summary tab + unified dividend tab + ETF 3-section profile (8aa883a1): Release #51717719743 PASS; deploy 0% candidate only.",
+  "request_attempt": 101
 }
