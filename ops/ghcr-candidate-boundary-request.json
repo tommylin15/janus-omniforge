@@ -1,10 +1,10 @@
 {
   "intent": "verify-ghcr-candidate-boundary",
-  "sha": "e2e1d7cec9450940abfa8fab7c2903c80c26f04b",
+  "sha": "ea6f7672db0df13f1d2215a3ee4b9314e933ed7a",
   "scope": "read-only",
   "no_gcp_mutation": true,
-  "purpose": "2026-12-25 default summary tab + 2-col dark watchlist card wall with signals + ETF profile pipeline (e2e1d7ce): Release #51722773118 & 0% Candidate #51723669380 PASS; holiday-aware boundary check.",
-  "request_attempt": 96,
+  "purpose": "2026-12-25 watchlist two-tier signals + live quote refresh + auto-include all held positions (ea6f7672): Release #51733816561 & 0% Candidate #51734577444 PASS; holiday-aware boundary check.",
+  "request_attempt": 97,
   "personal_strategy_access_check": true,
   "market_index_quote_check": true
 }
