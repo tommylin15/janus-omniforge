@@ -1024,7 +1024,7 @@ class _FinalLedgerPageState extends State<FinalLedgerPage>
           heading('總損益', 27, last: true),
         ]),
       ),
-      for (final (index, row) in sorted.indexed) ...[
+      for (final row in sorted) ...[
         Builder(builder: (context) {
           final symbol = fvText(row['symbol']);
           final name = fvText(row['stock_name'], missing: symbol);
@@ -1070,138 +1070,137 @@ class _FinalLedgerPageState extends State<FinalLedgerPage>
               );
 
           return Card(
-            margin: const EdgeInsets.only(bottom: 5),
+            margin: const EdgeInsets.only(bottom: 6),
             elevation: 0,
+            color: fvDarkCardBg,
             clipBehavior: Clip.antiAlias,
             shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12)),
-            child: Ink(
-              decoration: fvPastelDecoration(
-                tone: !hasPnl ? FvCardTone.peach
-                    : index.isEven ? FvCardTone.mint : FvCardTone.sky,
-                radius: 12,
+              borderRadius: BorderRadius.circular(12),
+              side: BorderSide(
+                color: !hasPnl ? const Color(0xFF8F6A34) : fvDarkCardBorder,
               ),
-              child: InkWell(
-                borderRadius: BorderRadius.circular(12),
-                key: Key('holding-row-$symbol'),
-                onTap: () => widget.onOpenStock?.call(symbol),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 9, vertical: 9),
-                  child: Column(
-                    key: Key('holding-main-row-$symbol'),
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      // All primary figures occupy the SAME visual line,
-                      // rather than four columns with unrelated line heights.
-                      Row(
-                        key: Key('holding-primary-row-$symbol'),
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          gridCell(
-                            Row(children: [
-                              Expanded(child: Text(name,
-                                maxLines: 1, overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(color: fvInk,
-                                    fontSize: 16.5,
-                                    fontWeight: FontWeight.w800))),
-                              if (reference)
-                                const Tooltip(message: '非即時參考報價',
-                                  child: Icon(Icons.schedule,
-                                      color: fvMuted, size: 13)),
-                              if (missingReason.isNotEmpty && !reference)
-                                Tooltip(message: missingReason,
-                                  child: const Icon(Icons.info_outline,
-                                      color: fvMuted, size: 13)),
-                            ]), 25, first: true),
-                          gridCell(
-                            Align(alignment: Alignment.centerRight,
-                              child: FittedBox(
-                                fit: BoxFit.scaleDown,
-                                alignment: Alignment.centerRight,
-                                child: fvLimitPriceText(row,
-                                  legacy.accountingNumber(row['market_price'],
-                                      decimals: 2, missing: '—'),
-                                  key: Key('holding-latest-price-$symbol'),
-                                  fontSize: 19,
-                                  ordinaryColor: valid
-                                      ? fvSignedColor(row['change']) : fvInk),
+            ),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(12),
+              key: Key('holding-row-$symbol'),
+              onTap: () => widget.onOpenStock?.call(symbol),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                    horizontal: 9, vertical: 9),
+                child: Column(
+                  key: Key('holding-main-row-$symbol'),
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    // All primary figures occupy the SAME visual line,
+                    // rather than four columns with unrelated line heights.
+                    Row(
+                      key: Key('holding-primary-row-$symbol'),
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        gridCell(
+                          Row(children: [
+                            Expanded(child: Text(name,
+                              maxLines: 1, overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(color: Colors.white,
+                                  fontSize: 16.5,
+                                  fontWeight: FontWeight.w800))),
+                            if (reference)
+                              const Tooltip(message: '非即時參考報價',
+                                child: Icon(Icons.schedule,
+                                    color: fvDarkMuted, size: 13)),
+                            if (missingReason.isNotEmpty && !reference)
+                              Tooltip(message: missingReason,
+                                child: const Icon(Icons.info_outline,
+                                    color: fvDarkMuted, size: 13)),
+                          ]), 25, first: true),
+                        gridCell(
+                          Align(alignment: Alignment.centerRight,
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: Alignment.centerRight,
+                              child: fvLimitPriceText(row,
+                                legacy.accountingNumber(row['market_price'],
+                                    decimals: 2, missing: '—'),
+                                key: Key('holding-latest-price-$symbol'),
+                                fontSize: 19,
+                                ordinaryColor: valid
+                                    ? fvDarkSignedColor(row['change']) : Colors.white),
+                            ),
+                          ), 23),
+                        gridCell(
+                          amount(valid
+                              ? legacy.accountingNumber(row['day_change_amount'])
+                              : '—',
+                            key: Key('holding-day-amount-$symbol'),
+                            color: valid
+                                ? fvDarkSignedColor(row['day_change_amount']) : fvDarkMuted),
+                          25),
+                        gridCell(
+                          amount(hasPnl
+                              ? legacy.accountingNumber(row['unrealized_pnl'])
+                              : '—',
+                            key: Key('holding-pnl-$symbol'),
+                            color: hasPnl
+                                ? fvDarkSignedColor(row['unrealized_pnl']) : fvDarkMuted),
+                          27, last: true),
+                      ],
+                    ),
+                    const SizedBox(height: 3),
+                    // A shared secondary line preserves a real horizontal
+                    // gutter even for long shares, costs or daily % values.
+                    Row(
+                      key: Key('holding-secondary-row-$symbol'),
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        gridCell(
+                          Align(alignment: Alignment.centerLeft,
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: Alignment.centerLeft,
+                              child: Text(
+                                '${legacy.accountingNumber(row['shares'])} 股',
+                                key: Key('holding-shares-$symbol'),
+                                maxLines: 1, softWrap: false,
+                                style: const TextStyle(
+                                    color: fvDarkMuted, fontSize: 12),
                               ),
-                            ), 23),
-                          gridCell(
-                            amount(valid
-                                ? legacy.accountingNumber(row['day_change_amount'])
-                                : '—',
-                              key: Key('holding-day-amount-$symbol'),
-                              color: valid
-                                  ? fvSignedColor(row['day_change_amount']) : fvMuted),
-                            25),
-                          gridCell(
-                            amount(hasPnl
-                                ? legacy.accountingNumber(row['unrealized_pnl'])
-                                : '—',
-                              key: Key('holding-pnl-$symbol'),
-                              color: hasPnl
-                                  ? fvSignedColor(row['unrealized_pnl']) : fvMuted),
-                            27, last: true),
-                        ],
-                      ),
-                      const SizedBox(height: 3),
-                      // A shared secondary line preserves a real horizontal
-                      // gutter even for long shares, costs or daily % values.
-                      Row(
-                        key: Key('holding-secondary-row-$symbol'),
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          gridCell(
-                            Align(alignment: Alignment.centerLeft,
-                              child: FittedBox(
-                                fit: BoxFit.scaleDown,
-                                alignment: Alignment.centerLeft,
-                                child: Text(
-                                  '${legacy.accountingNumber(row['shares'])} 股',
-                                  key: Key('holding-shares-$symbol'),
-                                  maxLines: 1, softWrap: false,
-                                  style: const TextStyle(
-                                      color: fvMuted, fontSize: 12),
-                                ),
+                            ),
+                          ), 25, first: true),
+                        gridCell(
+                          Align(alignment: Alignment.centerRight,
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: Alignment.centerRight,
+                              child: Text(
+                                '成本 ${legacy.accountingNumber(row['average_cost'], decimals: 2)}',
+                                key: Key('holding-cost-$symbol'),
+                                maxLines: 1, softWrap: false,
+                                style: const TextStyle(
+                                    color: fvDarkMuted, fontSize: 11.5),
                               ),
-                            ), 25, first: true),
-                          gridCell(
-                            Align(alignment: Alignment.centerRight,
-                              child: FittedBox(
-                                fit: BoxFit.scaleDown,
-                                alignment: Alignment.centerRight,
-                                child: Text(
-                                  '成本 ${legacy.accountingNumber(row['average_cost'], decimals: 2)}',
-                                  key: Key('holding-cost-$symbol'),
-                                  maxLines: 1, softWrap: false,
-                                  style: const TextStyle(
-                                      color: fvMuted, fontSize: 11.5),
-                                ),
-                              ),
-                            ), 23),
-                          gridCell(
-                            Tooltip(
-                              message: '每股當日漲跌點數（漲跌幅），非整筆持股損益',
-                              child: amount(dailyMove,
-                                key: Key('holding-daily-change-$symbol'),
-                                fontSize: 12,
-                                color: hasDailyPriceDelta
-                                    ? fvSignedColor(dailyPriceDelta) : fvMuted),
-                            ), 25),
-                          gridCell(
-                            amount(hasPnl
-                                ? legacy.portfolioReturnLabel(row['unrealized_return'])
-                                : '待估值',
-                              key: Key('holding-return-$symbol'),
-                              color: hasPnl
-                                  ? fvSignedColor(row['unrealized_return']) : fvMuted),
-                            27, last: true),
-                        ],
-                      ),
-                    ],
-                  ),
+                            ),
+                          ), 23),
+                        gridCell(
+                          Tooltip(
+                            message: '每股當日漲跌點數（漲跌幅），非整筆持股損益',
+                            child: amount(dailyMove,
+                              key: Key('holding-daily-change-$symbol'),
+                              fontSize: 12,
+                              color: hasDailyPriceDelta
+                                  ? fvDarkSignedColor(dailyPriceDelta, zero: fvDarkMuted)
+                                  : fvDarkMuted),
+                          ), 25),
+                        gridCell(
+                          amount(hasPnl
+                              ? legacy.portfolioReturnLabel(row['unrealized_return'])
+                              : '待估值',
+                            key: Key('holding-return-$symbol'),
+                            color: hasPnl
+                                ? fvDarkSignedColor(row['unrealized_return']) : fvDarkMuted),
+                          27, last: true),
+                      ],
+                    ),
+                  ],
                 ),
               ),
             ),

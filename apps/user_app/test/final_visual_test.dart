@@ -1081,8 +1081,8 @@ void main() {
         tester.widget<Text>(find.byKey(const Key('holding-pnl-2330')));
     final holdingReturn =
         tester.widget<Text>(find.byKey(const Key('holding-return-2330')));
-    expect(holdingPnl.style?.color, fvGain);
-    expect(holdingReturn.style?.color, fvGain);
+    expect(holdingPnl.style?.color, fvDarkGain);
+    expect(holdingReturn.style?.color, fvDarkGain);
     expect(tester.takeException(), isNull);
   });
 
@@ -1879,7 +1879,7 @@ void main() {
     final day = tester.widget<Text>(dayFinder);
     expect(day.data, '-52,500');
     final price = tester.widget<Text>(find.byKey(const Key('holding-latest-price-2382')));
-    expect(price.style?.color, fvLoss);
+    expect(price.style?.color, fvDarkLoss);
     final navigationY = tester.getTopLeft(find.byType(SegmentedButton<int>)).dy;
     await tester.drag(find.byKey(const Key('final-ledger-scroll')), const Offset(0, -300));
     await tester.pumpAndSettle();

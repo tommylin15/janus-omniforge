@@ -9,6 +9,17 @@ const fvCanvas = Color(0xFFF1F6F8);
 const fvSoft = Color(0xFFE6F1F3);
 const fvGain = Color(0xFFC62828);
 const fvLoss = Color(0xFF16814F);
+const Color fvDarkCardBg = Color(0xFF202024);
+const Color fvDarkCardBorder = Color(0xFF323238);
+const Color fvDarkMuted = Color(0xFFA6A6B2);
+const Color fvDarkGain = Color(0xFFFF5A4E);
+const Color fvDarkLoss = Color(0xFF4CD964);
+
+Color fvDarkSignedColor(dynamic value, {Color zero = Colors.white}) {
+  final n = fvNumber(value);
+  if (n == null || n == 0) return zero;
+  return n > 0 ? fvDarkGain : fvDarkLoss;
+}
 
 // Life-inspired pastel surfaces are presentation-only: never encode an
 // investment recommendation, price direction or model confidence as a tint.
