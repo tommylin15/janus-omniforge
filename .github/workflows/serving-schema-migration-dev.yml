@@ -119,6 +119,11 @@ jobs:
             if [[ "${bootstrap_rc}" != '0' ]]; then
               err_summary="$(tail -n 5 /tmp/migration-bootstrap.log | tr '\n' ' ' | sed 's/%/%25/g; s/\r//g')"
               echo "::error::analysis_schema_bootstrap failed (rc=${bootstrap_rc}): ${err_summary}"
+              latest_exec="$(gcloud run jobs executions list --job="${job}" --project="${project}" --region="${region}" --limit=1 --format='value(metadata.name)' 2>/dev/null || true)"
+              if [[ -n "${latest_exec}" ]]; then
+                exec_logs="$(gcloud logging read "resource.type=\"cloud_run_job\" AND resource.labels.job_name=\"${job}\" AND labels.\"run.googleapis.com/execution_name\"=\"${latest_exec}\"" --project="${project}" --freshness=15m --limit=40 --order=asc --format=json 2>/dev/null | jq -r '[.[] | (.textPayload // (.jsonPayload | tostring)) | select(length > 0)] | .[-12:] | join(" | ")' 2>/dev/null | tr '\n' ' ' | sed 's/%/%25/g; s/\r//g' | cut -c1-1800)"
+                echo "::error::migration_exec=${latest_exec} logs=${exec_logs}"
+              fi
               exit "${bootstrap_rc}"
             fi
             exit 0
