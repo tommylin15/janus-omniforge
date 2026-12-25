@@ -492,6 +492,276 @@ class FvCompanyProfileTable extends StatelessWidget {
   }
 }
 
+/// ETF 專用「基本資料」視圖：持股策略｜持股內容｜變化公告（三張簡潔卡片）。
+class FvEtfProfileView extends StatelessWidget {
+  const FvEtfProfileView({
+    required this.symbol,
+    required this.stockName,
+    required this.etfProfile,
+    required this.dividends,
+    super.key,
+  });
+
+  final String symbol;
+  final String stockName;
+  final Map<String, dynamic> etfProfile;
+  final Map<String, dynamic> dividends;
+
+  Widget _sectionCard({
+    required String title,
+    required IconData icon,
+    required Widget child,
+  }) =>
+      Container(
+        margin: const EdgeInsets.only(bottom: 10),
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: _borderLight),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Icon(icon, color: _accentOrange, size: 18),
+                const SizedBox(width: 7),
+                Text(
+                  title,
+                  style: const TextStyle(
+                    color: fvInk,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            child,
+          ],
+        ),
+      );
+
+  Widget _kvRow(String label, String value) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SizedBox(
+              width: 96,
+              child: Text(label, style: const TextStyle(color: fvMuted, fontSize: 12.5)),
+            ),
+            Expanded(
+              child: Text(
+                value,
+                textAlign: TextAlign.right,
+                style: const TextStyle(
+                  color: fvInk,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final strategy = fvMap(etfProfile['strategy']);
+    final holdings = fvMap(etfProfile['holdings']);
+    final topHoldings = fvRows(holdings['top_holdings']).map(fvMap).toList();
+    final announcements = fvMap(etfProfile['announcements']);
+    final annItems = fvRows(announcements['items']).map(fvMap).toList();
+
+    final fillRate = fvNumber(dividends['fill_rate_5y_pct']);
+    final consecYears = fvInt(dividends['consecutive_dividend_years']);
+    final expensePct = fvNumber(strategy['expense_ratio_pct']);
+    final strategySummary = fvText(strategy['strategy_summary'], missing: '');
+    final trackingIndex = fvText(strategy['tracking_index'], missing: '');
+    final issuer = fvText(strategy['issuer'], missing: '');
+    final listingDate = fvText(strategy['listing_date'], missing: '');
+    final divFreq = fvText(strategy['dividend_frequency'], missing: '');
+
+    return Column(
+      key: const Key('stock-etf-profile-view'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _sectionCard(
+          title: '持股策略',
+          icon: Icons.track_changes_outlined,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _kvRow('商品名稱', '$stockName（$symbol）'),
+              const Divider(height: 1, color: _borderLight),
+              _kvRow('追蹤指數', trackingIndex.isNotEmpty ? trackingIndex : '待同步'),
+              const Divider(height: 1, color: _borderLight),
+              _kvRow('發行投信', issuer.isNotEmpty ? issuer : '待同步'),
+              if (listingDate.isNotEmpty) ...[
+                const Divider(height: 1, color: _borderLight),
+                _kvRow('上市日期', listingDate),
+              ],
+              if (expensePct != null) ...[
+                const Divider(height: 1, color: _borderLight),
+                _kvRow('內扣費用率', '${expensePct.toStringAsFixed(2)}%'),
+              ],
+              const Divider(height: 1, color: _borderLight),
+              _kvRow('配息頻率', divFreq.isNotEmpty ? divFreq : '—'),
+              const Divider(height: 1, color: _borderLight),
+              _kvRow(
+                '近5年填息 / 連配',
+                '${fillRate == null ? '—' : '${fillRate.toStringAsFixed(0)}%'} / ${consecYears > 0 ? '$consecYears年' : '—'}',
+              ),
+              if (strategySummary.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Text(
+                  strategySummary,
+                  style: const TextStyle(color: fvInk, fontSize: 12.5, height: 1.5),
+                ),
+              ] else if (trackingIndex.isEmpty && issuer.isEmpty) ...[
+                const SizedBox(height: 8),
+                const Text(
+                  '官方追蹤指數與選股策略待接入盤後同步（來源：TWSE t187ap47_L／投信官方）。',
+                  style: TextStyle(color: fvMuted, fontSize: 11.5, height: 1.4),
+                ),
+              ],
+            ],
+          ),
+        ),
+        _sectionCard(
+          title: '持股內容（成分股權重）',
+          icon: Icons.pie_chart_outline,
+          child: topHoldings.isEmpty
+              ? const Text(
+                  'ETF 成分股明細待接入盤後同步（來源：投信投顧公會／投信每日揭露）；資料就緒後將顯示前大成分股與權重分布。',
+                  style: TextStyle(color: fvMuted, fontSize: 12, height: 1.45),
+                )
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (fvText(holdings['as_of_date'], missing: '').isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Text(
+                          '資料基準：${fvText(holdings['as_of_date'])}${holdings['total_count'] != null ? ' · 共 ${fvInt(holdings['total_count'])} 檔' : ''}',
+                          style: const TextStyle(color: fvMuted, fontSize: 11),
+                        ),
+                      ),
+                    for (var i = 0; i < topHoldings.length; i++) ...[
+                      if (i > 0) const SizedBox(height: 8),
+                      Builder(
+                        builder: (_) {
+                          final h = topHoldings[i];
+                          final w = fvNumber(h['weight_pct']) ?? 0;
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      '${fvText(h['name'], missing: fvText(h['symbol']))} ${fvText(h['symbol'], missing: '')}'.trim(),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        color: fvInk,
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                  Text(
+                                    '${w.toStringAsFixed(2)}%',
+                                    style: const TextStyle(
+                                      color: fvInk,
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 3),
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(4),
+                                child: LinearProgressIndicator(
+                                  value: (w / 100).clamp(0.0, 1.0),
+                                  minHeight: 6,
+                                  backgroundColor: const Color(0xFFF1F4F7),
+                                  valueColor: const AlwaysStoppedAnimation<Color>(_accentOrange),
+                                ),
+                              ),
+                            ],
+                          );
+                        },
+                      ),
+                    ],
+                  ],
+                ),
+        ),
+        _sectionCard(
+          title: '變化公告（成分股調整與重大公告）',
+          icon: Icons.campaign_outlined,
+          child: annItems.isEmpty
+              ? const Text(
+                  '近期無已同步之成分股調整或重大公告（來源：臺灣指數公司／MOPS 公開資訊觀測站）。',
+                  style: TextStyle(color: fvMuted, fontSize: 12, height: 1.45),
+                )
+              : Column(
+                  children: [
+                    for (var i = 0; i < annItems.length; i++) ...[
+                      if (i > 0) const Divider(height: 12, color: _borderLight),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFF8EDE8),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              fvText(annItems[i]['category'], missing: '公告'),
+                              style: const TextStyle(
+                                color: _accentOrange,
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  fvText(annItems[i]['title']),
+                                  style: const TextStyle(
+                                    color: fvInk,
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                if (fvText(annItems[i]['date'], missing: '').isNotEmpty)
+                                  Text(
+                                    fvText(annItems[i]['date']),
+                                    style: const TextStyle(color: fvMuted, fontSize: 11),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ],
+                ),
+        ),
+      ],
+    );
+  }
+}
+
 /// 視圖 9：隨選 AI 助理服務抽屜（深色模式、4 大精選 Skill、接通 /api/v1/me/ai-assistant/ask）。
 class FvAiAssistantSheet extends StatefulWidget {
   const FvAiAssistantSheet({

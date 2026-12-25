@@ -1015,6 +1015,72 @@ def create_app(repository: Any | None = None, store: Any | None = None,
             latest_close=header.get("close"),
         )
 
+        inst_kind = str(header.get("instrument_kind") or "").strip().upper()
+        is_etf = inst_kind in {"ETF", "ETN", "FUND"} or (
+            not inst_kind and looks_like_etf_code(normalized)
+        )
+        etf_profile_v1: dict[str, Any] | None = None
+        if is_etf:
+            pub_etf = detail_v2.get("etf_profile_v1") if isinstance(detail_v2, dict) and isinstance(detail_v2.get("etf_profile_v1"), dict) else None
+            prof = detail_v2.get("company_profile") if isinstance(detail_v2, dict) and isinstance(detail_v2.get("company_profile"), dict) else {}
+            pub_strategy = pub_etf.get("strategy") if pub_etf and isinstance(pub_etf.get("strategy"), dict) else {}
+            pub_holdings = pub_etf.get("holdings") if pub_etf and isinstance(pub_etf.get("holdings"), dict) else {}
+            top_holdings = pub_holdings.get("top_holdings") if isinstance(pub_holdings.get("top_holdings"), list) else []
+            pub_ann = pub_etf.get("announcements") if pub_etf and isinstance(pub_etf.get("announcements"), dict) else {}
+            ann_items = list(pub_ann.get("items")) if isinstance(pub_ann.get("items"), list) else []
+            if not ann_items:
+                confs = detail_v2.get("investor_conferences_v1") if isinstance(detail_v2, dict) and isinstance(detail_v2.get("investor_conferences_v1"), dict) else {}
+                for ev in (confs.get("events") or [])[-5:]:
+                    if isinstance(ev, dict):
+                        ann_items.append({
+                            "date": str(ev.get("conference_date") or "")[:10],
+                            "category": "公告",
+                            "title": str(ev.get("subject") or ""),
+                            "summary": "",
+                        })
+
+            # Infer dividend frequency strictly from observed same-year ex-dividend events.
+            year_counts: dict[str, int] = {}
+            for row in dividends_v1.get("history") or []:
+                ex_d = str(row.get("ex_date") or "")
+                if len(ex_d) >= 4:
+                    year_counts[ex_d[:4]] = year_counts.get(ex_d[:4], 0) + 1
+            inferred_freq = pub_strategy.get("dividend_frequency")
+            if not inferred_freq and year_counts:
+                max_per_yr = max(year_counts.values())
+                if max_per_yr >= 10:
+                    inferred_freq = "月配"
+                elif max_per_yr >= 3:
+                    inferred_freq = "季配"
+                elif max_per_yr == 2:
+                    inferred_freq = "半年配"
+
+            etf_profile_v1 = {
+                "schema_version": "etf-profile.v1",
+                "symbol": normalized,
+                "name": header.get("stock_name") or normalized,
+                "data_status": "available" if pub_etf else "partial",
+                "strategy": {
+                    "tracking_index": pub_strategy.get("tracking_index"),
+                    "issuer": pub_strategy.get("issuer"),
+                    "strategy_summary": pub_strategy.get("strategy_summary"),
+                    "dividend_frequency": inferred_freq,
+                    "listing_date": pub_strategy.get("listing_date") or prof.get("listing_date"),
+                    "expense_ratio_pct": pub_strategy.get("expense_ratio_pct"),
+                    "status": "available" if pub_strategy else "pending_ingestion",
+                },
+                "holdings": {
+                    "as_of_date": pub_holdings.get("as_of_date"),
+                    "total_count": pub_holdings.get("total_count"),
+                    "top_holdings": top_holdings,
+                    "status": "available" if top_holdings else "pending_ingestion",
+                },
+                "announcements": {
+                    "items": ann_items,
+                    "status": "available" if ann_items else "pending_ingestion",
+                },
+            }
+
         return jsonable_encoder({
             "schema_version": "stock-overview.v1",
             "symbol": normalized,
@@ -1023,6 +1089,7 @@ def create_app(repository: Any | None = None, store: Any | None = None,
             "price_day": price_day,
             "dividends_v1": dividends_v1,
             "safety_v1": safety_v1,
+            "etf_profile_v1": etf_profile_v1,
         })
 
     @public_router.get("/history/{symbol}", response_model=PublicDatasetOut)

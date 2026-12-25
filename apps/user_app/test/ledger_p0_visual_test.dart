@@ -643,6 +643,10 @@ void main() {
     expect(find.byKey(const Key('visual-tab-pe')), findsNothing);
     expect(find.byKey(const Key('visual-tab-foreign')), findsNothing);
     expect(find.byKey(const Key('visual-tab-events')), findsNothing);
+    await tester.tap(find.byKey(const Key('stock-section-profile')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('stock-etf-profile-view')), findsOneWidget);
+    expect(find.byKey(const Key('stock-profile-table-view')), findsNothing);
     expect(tester.takeException(), isNull);
   });
 

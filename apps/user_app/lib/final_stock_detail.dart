@@ -376,6 +376,9 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
     if (overview['safety_v1'] is Map) {
       values['safety-v1'] = fvMap(overview['safety_v1']);
     }
+    if (overview['etf_profile_v1'] is Map) {
+      values['etf-profile-v1'] = fvMap(overview['etf_profile_v1']);
+    }
   }
 
   Future<void> loadPrimary({bool force = false}) async {
@@ -2113,13 +2116,20 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
                         else if (section == 'financials' && !nonEquity)
                           _buildFinancialsTab(detailV2)
                         else if (section == 'profile')
-                          FvCompanyProfileTable(
-                            profile: fvMap(detailV2['company_profile']),
-                            financialRatios: fvMap(detailV2['financial_ratios_v1']),
-                            conferences: fvMap(detailV2['investor_conferences_v1']),
-                            safety: fvMap(values['safety-v1']),
-                            latestClose: latestCloseNum,
-                          )
+                          nonEquity
+                              ? FvEtfProfileView(
+                                  symbol: widget.symbol,
+                                  stockName: name,
+                                  etfProfile: fvMap(values['etf-profile-v1']),
+                                  dividends: fvMap(values['dividends-v1']),
+                                )
+                              : FvCompanyProfileTable(
+                                  profile: fvMap(detailV2['company_profile']),
+                                  financialRatios: fvMap(detailV2['financial_ratios_v1']),
+                                  conferences: fvMap(detailV2['investor_conferences_v1']),
+                                  safety: fvMap(values['safety-v1']),
+                                  latestClose: latestCloseNum,
+                                )
                         else
                           _buildKlineTab(
                             dailySummary: dailySummary,

@@ -175,3 +175,43 @@ def test_stock_overview_endpoint_aggregates_all_sections() -> None:
     assert body["safety_v1"]["schema_version"] == "safety-assessment.v1"
     assert body["safety_v1"]["total_count"] == 7
     assert body["safety_v1"]["passed_count"] >= 3
+    assert body["etf_profile_v1"] is None
+
+
+def test_stock_overview_endpoint_returns_etf_profile_v1() -> None:
+    repo = MagicMock()
+    repo.stock_identities.return_value = {
+        "0050": {"symbol": "0050", "name": "元大台灣50", "enabled": True, "instrument_kind": "ETF"}
+    }
+    repo.stock_dividends.return_value = {
+        "next_dividend": None,
+        "previous_dividend": {"ex_date": "2026-07-15", "cash_dividend_per_share": "1.0", "stock_dividend_ratio": "0"},
+        "history": [
+            {"ex_date": "2026-07-15", "cash_dividend_per_share": "1.0", "stock_dividend_ratio": "0"},
+            {"ex_date": "2026-01-17", "cash_dividend_per_share": "2.7", "stock_dividend_ratio": "0"},
+        ],
+    }
+    query_core = CoreQueryService(
+        lambda *_: [],
+        serving_series=lambda *_: [],
+        serving_stock_detail_v2=lambda _: None,
+    )
+    public = MagicMock()
+    public.require_enabled_symbol.return_value = "0050"
+
+    app = create_app(repo, object(), public=public, query_core=query_core)
+    client = TestClient(app)
+
+    resp = client.get("/api/v1/public/stocks/0050/overview")
+    assert resp.status_code == 200
+    body = resp.json()
+    etf = body["etf_profile_v1"]
+    assert etf is not None
+    assert etf["schema_version"] == "etf-profile.v1"
+    assert etf["symbol"] == "0050"
+    assert etf["strategy"]["dividend_frequency"] == "半年配"
+    assert etf["strategy"]["status"] == "pending_ingestion"
+    assert etf["holdings"]["status"] == "pending_ingestion"
+    assert etf["holdings"]["top_holdings"] == []
+    assert etf["announcements"]["status"] == "pending_ingestion"
+    assert etf["announcements"]["items"] == []
