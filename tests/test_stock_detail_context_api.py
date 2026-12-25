@@ -190,6 +190,7 @@ def test_stock_dividends_merges_same_ex_date_and_handles_missing_table():
     assert missing_repo.stock_dividends("2330", today=date(2026, 12, 21)) == {
         "next_dividend": None,
         "previous_dividend": None,
+        "history": [],
     }
 
     repo = _repo_with_conn(
