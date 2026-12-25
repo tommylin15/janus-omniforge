@@ -1,10 +1,10 @@
 {
   "intent": "verify-ghcr-candidate-boundary",
-  "sha": "ff18b5b9107cf15fa2815cff76e920f1bcb1ca6f",
+  "sha": "8aa883a1ea2db1d2a7f08773b2f600b1df8637b7",
   "scope": "read-only",
   "no_gcp_mutation": true,
-  "purpose": "2026-12-25 7-tab stock detail redesign, /overview aggregation, on-demand AI assistant & disable batch AI (ff18b5b9): holiday-aware quote parity check; Release #51698997094 & 0% Candidate #51699862179 PASS.",
-  "request_attempt": 94,
+  "purpose": "2026-12-25 pin compact header + summary tab + unified dividend tab + ETF 3-section profile (8aa883a1): Release #51717719743 & 0% Candidate #51718538009 PASS; holiday-aware boundary check.",
+  "request_attempt": 95,
   "personal_strategy_access_check": true,
   "market_index_quote_check": true
 }
