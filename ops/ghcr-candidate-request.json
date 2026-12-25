@@ -1,12 +1,12 @@
 {
   "intent": "dev-api-zero-traffic",
-  "sha": "c5a8baa2179215411a0cc819ebed8c255b5d1e81",
+  "sha": "ff18b5b9107cf15fa2815cff76e920f1bcb1ca6f",
   "digest": "",
-  "release_run": "51524502299",
+  "release_run": "51698997094",
   "promotion": false,
   "scope": "janus-api-only",
   "allow_service_traffic_promotion": false,
   "allow_job_image_update": false,
-  "purpose": "2026-12-24 value-history PG pre-aggregation & lazy range fetch (c5a8baa2): Mig 085 #51524496575 & Release #51524502299 PASS; deploy 0% candidate only.",
-  "request_attempt": 99
+  "purpose": "2026-12-25 7-tab stock detail redesign, /overview aggregation, on-demand AI assistant & disable batch AI (ff18b5b9): Release #51698997094 PASS; deploy 0% candidate only.",
+  "request_attempt": 100
 }
