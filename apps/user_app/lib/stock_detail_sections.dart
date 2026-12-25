@@ -12,9 +12,9 @@ const Color _passGreen = Color(0xFF2E9B4E);
 const Color _failRed = Color(0xFFD6453A);
 const Color _borderLight = Color(0xFFE6ECF0);
 
-String _fmtMaybeNum(Object? value, {int decimals = 2, String suffix = ''}) {
+String _fmtMaybeNum(Object? value, {int decimals = 2, String suffix = '', bool hideZero = false}) {
   final n = fvNumber(value);
-  if (n == null || !n.isFinite) return '—';
+  if (n == null || !n.isFinite || (hideZero && n == 0)) return '—';
   return '${n.toStringAsFixed(decimals)}$suffix';
 }
 
@@ -192,30 +192,18 @@ class FvSafetyAssessmentTab extends StatelessWidget {
   }
 }
 
-/// 視圖 6：股利（近 5 年填息統計＋歷年除息／除權明細表）。
-class FvDividendTab extends StatefulWidget {
+/// 視圖 6：股利（單一合併視圖：填息與連配息 KPI＋完整除權息明細表）。
+class FvDividendTab extends StatelessWidget {
   const FvDividendTab({required this.dividends, super.key});
 
   final Map<String, dynamic> dividends;
 
   @override
-  State<FvDividendTab> createState() => _FvDividendTabState();
-}
-
-class _FvDividendTabState extends State<FvDividendTab> {
-  String mode = 'cash'; // cash | stock | policy
-
-  @override
   Widget build(BuildContext context) {
-    final fillRate = fvNumber(widget.dividends['fill_rate_5y_pct']);
-    final avgFillDays = fvNumber(widget.dividends['avg_fill_days_5y']);
-    final consecYears = fvInt(widget.dividends['consecutive_dividend_years']);
-    final history = fvRows(widget.dividends['history']).map(fvMap).toList();
-    final filtered = switch (mode) {
-      'stock' => history.where((r) => (fvNumber(r['stock_dividend_ratio']) ?? 0) > 0).toList(),
-      'cash' => history.where((r) => (fvNumber(r['cash_dividend_per_share']) ?? 0) > 0).toList(),
-      _ => history,
-    };
+    final fillRate = fvNumber(dividends['fill_rate_5y_pct']);
+    final avgFillDays = fvNumber(dividends['avg_fill_days_5y']);
+    final consecYears = fvInt(dividends['consecutive_dividend_years']);
+    final history = fvRows(dividends['history']).map(fvMap).toList();
 
     return Container(
       key: const Key('stock-dividend-tab-view'),
@@ -228,32 +216,7 @@ class _FvDividendTabState extends State<FvDividendTab> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(12, 12, 12, 10),
-            child: Wrap(
-              alignment: WrapAlignment.center,
-              spacing: 8,
-              children: [
-                for (final entry in const {
-                  'policy': '股利政策',
-                  'cash': '除息日',
-                  'stock': '除權日',
-                }.entries)
-                  ChoiceChip(
-                    label: Text(entry.value),
-                    selected: mode == entry.key,
-                    selectedColor: _accentOrange,
-                    labelStyle: TextStyle(
-                      color: mode == entry.key ? Colors.white : fvInk,
-                      fontWeight: FontWeight.w700,
-                      fontSize: 12.5,
-                    ),
-                    onSelected: (_) => setState(() => mode = entry.key),
-                  ),
-              ],
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(14, 2, 14, 14),
+            padding: const EdgeInsets.fromLTRB(12, 14, 12, 14),
             child: Row(
               children: [
                 Expanded(
@@ -262,23 +225,30 @@ class _FvDividendTabState extends State<FvDividendTab> {
                     fillRate == null ? '—' : '${fillRate.toStringAsFixed(0)}%',
                   ),
                 ),
-                const SizedBox(width: 10),
+                const SizedBox(width: 8),
                 Expanded(
                   child: _kpiBox(
-                    mode == 'policy' ? '連續配息年數' : '填息所需天數(近5年)',
-                    mode == 'policy'
-                        ? (consecYears > 0 ? '$consecYears 年' : '—')
-                        : (avgFillDays == null ? '—' : '${avgFillDays.toStringAsFixed(avgFillDays % 1 == 0 ? 0 : 1)} 天'),
+                    '平均填息(近5年)',
+                    avgFillDays == null
+                        ? '—'
+                        : '${avgFillDays.toStringAsFixed(avgFillDays % 1 == 0 ? 0 : 1)} 天',
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _kpiBox(
+                    '連續配息',
+                    consecYears > 0 ? '$consecYears 年' : '—',
                   ),
                 ),
               ],
             ),
           ),
-          if (filtered.isEmpty)
+          if (history.isEmpty)
             const Padding(
               padding: EdgeInsets.all(18),
               child: Center(
-                child: Text('尚無對應除權息紀錄', style: TextStyle(color: fvMuted, fontSize: 13)),
+                child: Text('尚無除權息紀錄', style: TextStyle(color: fvMuted, fontSize: 13)),
               ),
             )
           else
@@ -292,7 +262,7 @@ class _FvDividendTabState extends State<FvDividendTab> {
                     TableRow(
                       decoration: const BoxDecoration(color: Color(0xFF6F7C86)),
                       children: [
-                        for (final h in const ['除息/權日', '現金', '股票', '參考價', '填息', '發放日'])
+                        for (final h in const ['除權息日', '現金', '股票', '參考價', '填息', '發放日'])
                           Padding(
                             padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8),
                             child: Text(
@@ -307,24 +277,24 @@ class _FvDividendTabState extends State<FvDividendTab> {
                           ),
                       ],
                     ),
-                    for (var i = 0; i < filtered.length; i++)
+                    for (var i = 0; i < history.length; i++)
                       TableRow(
                         decoration: BoxDecoration(
                           color: i.isEven ? Colors.white : const Color(0xFFF8FAFB),
                         ),
                         children: [
                           for (final v in [
-                            _shortDate(filtered[i]['ex_date']),
-                            _fmtMaybeNum(filtered[i]['cash_dividend_per_share']),
-                            _fmtMaybeNum(filtered[i]['stock_dividend_ratio'], decimals: 3),
-                            _fmtMaybeNum(filtered[i]['ex_reference_price']),
-                            switch (fvText(filtered[i]['fill_status'], missing: '')) {
-                              'filled' => '${fvText(filtered[i]['fill_days'])}天',
+                            _shortDate(history[i]['ex_date']),
+                            _fmtMaybeNum(history[i]['cash_dividend_per_share'], hideZero: true),
+                            _fmtMaybeNum(history[i]['stock_dividend_ratio'], decimals: 3, hideZero: true),
+                            _fmtMaybeNum(history[i]['ex_reference_price']),
+                            switch (fvText(history[i]['fill_status'], missing: '')) {
+                              'filled' => '${fvText(history[i]['fill_days'])}天',
                               'unfilled' => '未填',
                               'upcoming' => '待除',
                               _ => '—',
                             },
-                            _shortDate(filtered[i]['payment_date']),
+                            _shortDate(history[i]['payment_date']),
                           ])
                             Padding(
                               padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
@@ -353,7 +323,7 @@ class _FvDividendTabState extends State<FvDividendTab> {
   }
 
   Widget _kpiBox(String label, String value) => Container(
-        padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
+        padding: const EdgeInsets.fromLTRB(8, 10, 8, 8),
         decoration: BoxDecoration(
           color: const Color(0xFFF8FAFC),
           borderRadius: BorderRadius.circular(10),
@@ -361,14 +331,22 @@ class _FvDividendTabState extends State<FvDividendTab> {
         ),
         child: Column(
           children: [
-            Text(label, style: const TextStyle(color: fvMuted, fontSize: 11.5)),
-            const SizedBox(height: 4),
             Text(
-              value,
-              style: const TextStyle(
-                color: Color(0xFF1A2A3A),
-                fontSize: 22,
-                fontWeight: FontWeight.w900,
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(color: fvMuted, fontSize: 11),
+            ),
+            const SizedBox(height: 4),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                value,
+                style: const TextStyle(
+                  color: Color(0xFF1A2A3A),
+                  fontSize: 20,
+                  fontWeight: FontWeight.w900,
+                ),
               ),
             ),
           ],

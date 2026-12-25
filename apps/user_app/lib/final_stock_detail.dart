@@ -953,9 +953,121 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
         ),
       );
 
-  Widget _buildHero({
+  Widget _buildCompactTopHeader({
     required String name,
     required Map<String, dynamic> header,
+  }) {
+    final changeNum = fvNumber(header['change']);
+    final priceColor = changeNum == null ? fvInk : fvSignedColor(changeNum);
+    final isLive = header['price_source'] == 'twse_mis' ||
+        header['price_source'] == 'shioaji';
+    final priceStatus =
+        fvText(header['price_status'], missing: loading ? 'partial' : 'missing');
+
+    return Container(
+      key: const Key('stock-clean-hero'),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: const BoxDecoration(
+        color: Colors.white,
+        border: Border(bottom: BorderSide(color: fvCleanCardBorder)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Expanded(
+            flex: 11,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        '${widget.symbol} $name',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: fvInk,
+                          fontSize: 16.5,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                    if (priceStatus != 'available') ...[
+                      const SizedBox(width: 6),
+                      fvStatusPill(priceStatus),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  '${isLive ? '盤中最新價' : '正式收盤價'} · 行情日 ${fvText(header['trade_date'])}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: fvMuted, fontSize: 11),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            flex: 10,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerRight,
+                  child: Text(
+                    legacy.accountingNumber(
+                      header['close'],
+                      decimals: 2,
+                      missing: '尚未取得',
+                    ),
+                    key: const Key('stock-price-value'),
+                    style: TextStyle(
+                      color: priceColor,
+                      fontSize: 24,
+                      fontWeight: FontWeight.w900,
+                      height: 1.05,
+                    ),
+                  ),
+                ),
+                if (header['change'] != null) ...[
+                  const SizedBox(height: 2),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerRight,
+                    child: Text(
+                      '${changeNum != null && changeNum > 0 ? '▲ +' : changeNum != null && changeNum < 0 ? '▼ ' : ''}'
+                      '${legacy.accountingNumber(header['change'], decimals: 2)} (${fvSignedPercent(header['change_percent'])})',
+                      key: const Key('stock-price-change'),
+                      style: TextStyle(
+                        color: priceColor,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                ],
+                if (errors.contains('header'))
+                  const Text(
+                    '報價更新失敗，顯示上次資料',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: fvMuted, fontSize: 10),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSummaryTab({
     required Map<String, dynamic> position,
     required StockTechnicalSummary summary,
     required Map<String, dynamic> contextData,
@@ -968,12 +1080,6 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
         ? fvMap(contextData['previous_dividend'])
         : null;
     final latestBar = summary.latestBar;
-    final changeNum = fvNumber(header['change']);
-    final priceColor = changeNum == null ? fvInk : fvSignedColor(changeNum);
-    final isLive = header['price_source'] == 'twse_mis' ||
-        header['price_source'] == 'shioaji';
-    final priceStatus =
-        fvText(header['price_status'], missing: loading ? 'partial' : 'missing');
 
     final conf = fvMap(detailV2['investor_conferences_v1']);
     final nextConf = fvMap(conf['next_conference']);
@@ -1001,7 +1107,7 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
     final kdD = kd?.d;
 
     return Container(
-      key: const Key('stock-clean-hero'),
+      key: const Key('stock-summary-tab-view'),
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.all(15),
       decoration: BoxDecoration(
@@ -1012,170 +1118,94 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                flex: 12,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Flexible(
-                          child: Text(
-                            '${widget.symbol} $name',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              color: fvInk,
-                              fontSize: 19,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                        ),
-                        if (priceStatus != 'available') ...[
-                          const SizedBox(width: 6),
-                          fvStatusPill(priceStatus),
-                        ],
-                      ],
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      '${isLive ? '盤中最新價' : '正式收盤價'} · 行情日 ${fvText(header['trade_date'])}',
-                      style: const TextStyle(color: fvMuted, fontSize: 11.5),
-                    ),
-                    const SizedBox(height: 7),
-                    Wrap(
-                      spacing: 5,
-                      runSpacing: 5,
-                      children: [
-                        if (summary.overallBias != null)
-                          _pillBadge(
-                            '綜合 ${summary.overallBias}',
-                            bg: Colors.white,
-                            fg: summary.overallBias == '偏多'
-                                ? fvGain
-                                : summary.overallBias == '偏空'
-                                    ? fvLoss
-                                    : fvMuted,
-                            border: summary.overallBias == '偏多'
-                                ? fvGain
-                                : summary.overallBias == '偏空'
-                                    ? fvLoss
-                                    : fvCleanCardBorder,
-                          ),
-                        if (summary.reversalTone != 'neutral')
-                          _pillBadge(
-                            '${summary.reversalTone == 'bull' ? '▲' : '▼'} ${summary.reversalLabel} (多${summary.bullConditions.length}・空${summary.bearConditions.length})',
-                            bg: summary.reversalTone == 'bull'
-                                ? fvBullBadgeBg
-                                : fvBearBadgeBg,
-                            fg: Colors.white,
-                          ),
-                        if (nextDiv != null)
-                          _pillBadge(
-                            '除息 ${fmtIsoMonthDay(fvText(nextDiv['ex_date'], missing: ''))}',
-                            bg: fvWarmAmberBg,
-                            fg: fvWarmAmberInk,
-                          ),
-                        if (summary.maAlignment != null)
-                          _pillBadge(
-                            summary.maAlignment!,
-                            bg: fvCleanTileBg,
-                            fg: fvInk,
-                            border: fvCleanCardBorder,
-                          ),
-                        if (summary.kdZoneLabel != null)
-                          _pillBadge(
-                            summary.kdZoneLabel!,
-                            bg: Colors.white,
-                            fg: summary.kdZoneLabel == 'KD超買區'
-                                ? fvGain
-                                : fvLoss,
-                            border: summary.kdZoneLabel == 'KD超買區'
-                                ? fvGain
-                                : fvLoss,
-                          ),
-                        if (position.isNotEmpty)
-                          _pillBadge(
-                            '已持有',
-                            bg: fvSoft,
-                            fg: fvTeal,
-                          ),
-                      ],
-                    ),
-                  ],
+          if (summary.overallBias != null ||
+              summary.reversalTone != 'neutral' ||
+              nextDiv != null ||
+              summary.maAlignment != null ||
+              summary.kdZoneLabel != null ||
+              position.isNotEmpty) ...[
+            Wrap(
+              spacing: 5,
+              runSpacing: 5,
+              children: [
+                if (summary.overallBias != null)
+                  _pillBadge(
+                    '綜合 ${summary.overallBias}',
+                    bg: Colors.white,
+                    fg: summary.overallBias == '偏多'
+                        ? fvGain
+                        : summary.overallBias == '偏空'
+                            ? fvLoss
+                            : fvMuted,
+                    border: summary.overallBias == '偏多'
+                        ? fvGain
+                        : summary.overallBias == '偏空'
+                            ? fvLoss
+                            : fvCleanCardBorder,
+                  ),
+                if (summary.reversalTone != 'neutral')
+                  _pillBadge(
+                    '${summary.reversalTone == 'bull' ? '▲' : '▼'} ${summary.reversalLabel} (多${summary.bullConditions.length}・空${summary.bearConditions.length})',
+                    bg: summary.reversalTone == 'bull'
+                        ? fvBullBadgeBg
+                        : fvBearBadgeBg,
+                    fg: Colors.white,
+                  ),
+                if (nextDiv != null)
+                  _pillBadge(
+                    '除息 ${fmtIsoMonthDay(fvText(nextDiv['ex_date'], missing: ''))}',
+                    bg: fvWarmAmberBg,
+                    fg: fvWarmAmberInk,
+                  ),
+                if (summary.maAlignment != null)
+                  _pillBadge(
+                    summary.maAlignment!,
+                    bg: fvCleanTileBg,
+                    fg: fvInk,
+                    border: fvCleanCardBorder,
+                  ),
+                if (summary.kdZoneLabel != null)
+                  _pillBadge(
+                    summary.kdZoneLabel!,
+                    bg: Colors.white,
+                    fg: summary.kdZoneLabel == 'KD超買區' ? fvGain : fvLoss,
+                    border: summary.kdZoneLabel == 'KD超買區' ? fvGain : fvLoss,
+                  ),
+                if (position.isNotEmpty)
+                  _pillBadge(
+                    '已持有',
+                    bg: fvSoft,
+                    fg: fvTeal,
+                  ),
+              ],
+            ),
+            const SizedBox(height: 10),
+          ],
+          if (latestBar != null) ...[
+            Wrap(
+              spacing: 12,
+              runSpacing: 4,
+              children: [
+                Text(
+                  '開 ${legacy.accountingNumber(latestBar.open, decimals: latestBar.open >= 1000 ? 0 : 2)}',
+                  style: const TextStyle(color: fvMuted, fontSize: 12, fontWeight: FontWeight.w600),
                 ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                flex: 9,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: Alignment.centerRight,
-                      child: Text(
-                        legacy.accountingNumber(
-                          header['close'],
-                          decimals: 2,
-                          missing: '尚未取得',
-                        ),
-                        key: const Key('stock-price-value'),
-                        style: TextStyle(
-                          color: priceColor,
-                          fontSize: 30,
-                          fontWeight: FontWeight.w900,
-                          height: 1.05,
-                        ),
-                      ),
-                    ),
-                    if (header['change'] != null) ...[
-                      const SizedBox(height: 3),
-                      FittedBox(
-                        fit: BoxFit.scaleDown,
-                        alignment: Alignment.centerRight,
-                        child: Text(
-                          '${changeNum != null && changeNum > 0 ? '▲ +' : changeNum != null && changeNum < 0 ? '▼ ' : ''}'
-                          '${legacy.accountingNumber(header['change'], decimals: 2)} (${fvSignedPercent(header['change_percent'])})',
-                          key: const Key('stock-price-change'),
-                          style: TextStyle(
-                            color: priceColor,
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                      ),
-                    ],
-                    if (latestBar != null) ...[
-                      const SizedBox(height: 4),
-                      Text(
-                        '開 ${legacy.accountingNumber(latestBar.open, decimals: latestBar.open >= 1000 ? 0 : 2)}  '
-                        '高 ${legacy.accountingNumber(latestBar.high, decimals: latestBar.high >= 1000 ? 0 : 2)}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(color: fvMuted, fontSize: 11),
-                      ),
-                      Text(
-                        '低 ${legacy.accountingNumber(latestBar.low, decimals: latestBar.low >= 1000 ? 0 : 2)}  '
-                        '收 ${legacy.accountingNumber(latestBar.close, decimals: latestBar.close >= 1000 ? 0 : 2)}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(color: fvMuted, fontSize: 11),
-                      ),
-                    ],
-                    if (errors.contains('header'))
-                      const Text(
-                        '報價更新失敗，顯示上次資料',
-                        style: TextStyle(color: fvMuted, fontSize: 10.5),
-                      ),
-                  ],
+                Text(
+                  '高 ${legacy.accountingNumber(latestBar.high, decimals: latestBar.high >= 1000 ? 0 : 2)}',
+                  style: const TextStyle(color: fvMuted, fontSize: 12, fontWeight: FontWeight.w600),
                 ),
-              ),
-            ],
-          ),
+                Text(
+                  '低 ${legacy.accountingNumber(latestBar.low, decimals: latestBar.low >= 1000 ? 0 : 2)}',
+                  style: const TextStyle(color: fvMuted, fontSize: 12, fontWeight: FontWeight.w600),
+                ),
+                Text(
+                  '收 ${legacy.accountingNumber(latestBar.close, decimals: latestBar.close >= 1000 ? 0 : 2)}',
+                  style: const TextStyle(color: fvInk, fontSize: 12, fontWeight: FontWeight.w700),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+          ],
           if (summary.bars.isNotEmpty) ...[
             const SizedBox(height: 12),
             Column(
@@ -1404,12 +1434,14 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
   Widget _buildMainTabs(bool nonEquity) {
     final tabs = nonEquity
         ? const <String, String>{
+            'summary': '概覽',
             'intraday': '走勢',
             'kline': 'K線',
             'dividend': '股利',
             'profile': '基本資料',
           }
         : const <String, String>{
+            'summary': '概覽',
             'intraday': '走勢',
             'kline': 'K線',
             'safety': '安全評估',
@@ -1419,7 +1451,6 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
             'profile': '基本資料',
           };
     return Container(
-      margin: const EdgeInsets.only(bottom: 10),
       decoration: const BoxDecoration(
         color: Colors.white,
         border: Border(bottom: BorderSide(color: fvCleanCardBorder)),
@@ -2034,90 +2065,99 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
         body: Center(
           child: SizedBox(
             width: 960,
-            child: RefreshIndicator(
-              onRefresh: () async {
-                await loadPrimary(force: true);
-                if (!mounted) return;
-                if (section == 'kline' && pricePeriod != 'day') {
-                  await loadPriceSeries(pricePeriod, force: true);
-                } else if (section == 'intraday' && _canViewIntraday) {
-                  _refreshIntradayPoints();
-                } else if ((section == 'chips_valuation' || section == 'financials') &&
-                    !nonEquity &&
-                    selectedVisual != null) {
-                  final metric =
-                      selectedVisual == 'pe_river' ? 'eps' : selectedVisual!;
-                  values.remove('visual-$metric');
-                  await openVisual(metric, setVisual: false);
-                }
-              },
-              child: ListView(
-                controller: scrollController,
-                key: const Key('final-stock-detail-scroll'),
-                padding: const EdgeInsets.fromLTRB(14, 6, 14, 36),
-                children: [
-                  _buildHero(
-                    name: name,
-                    header: header,
-                    position: position,
-                    summary: dailySummary,
-                    contextData: contextData,
-                    detailV2: detailV2,
-                  ),
-                  _buildMainTabs(nonEquity),
-                  if (section == 'intraday')
-                    _buildIntradayTab()
-                  else if (section == 'safety' && !nonEquity)
-                    FvSafetyAssessmentTab(safety: fvMap(values['safety-v1']))
-                  else if (section == 'chips_valuation' && !nonEquity)
-                    _buildChipsValuationTab(detailV2)
-                  else if (section == 'dividend')
-                    FvDividendTab(dividends: fvMap(values['dividends-v1']))
-                  else if (section == 'financials' && !nonEquity)
-                    _buildFinancialsTab(detailV2)
-                  else if (section == 'profile')
-                    FvCompanyProfileTable(
-                      profile: fvMap(detailV2['company_profile']),
-                      financialRatios: fvMap(detailV2['financial_ratios_v1']),
-                      conferences: fvMap(detailV2['investor_conferences_v1']),
-                      safety: fvMap(values['safety-v1']),
-                      latestClose: latestCloseNum,
-                    )
-                  else
-                    _buildKlineTab(
-                      dailySummary: dailySummary,
-                      contextData: contextData,
+            child: Column(
+              children: [
+                _buildCompactTopHeader(
+                  name: name,
+                  header: header,
+                ),
+                _buildMainTabs(nonEquity),
+                Expanded(
+                  child: RefreshIndicator(
+                    onRefresh: () async {
+                      await loadPrimary(force: true);
+                      if (!mounted) return;
+                      if (section == 'kline' && pricePeriod != 'day') {
+                        await loadPriceSeries(pricePeriod, force: true);
+                      } else if (section == 'intraday' && _canViewIntraday) {
+                        _refreshIntradayPoints();
+                      } else if ((section == 'chips_valuation' || section == 'financials') &&
+                          !nonEquity &&
+                          selectedVisual != null) {
+                        final metric =
+                            selectedVisual == 'pe_river' ? 'eps' : selectedVisual!;
+                        values.remove('visual-$metric');
+                        await openVisual(metric, setVisual: false);
+                      }
+                    },
+                    child: ListView(
+                      controller: scrollController,
+                      key: const Key('final-stock-detail-scroll'),
+                      padding: const EdgeInsets.fromLTRB(14, 10, 14, 36),
+                      children: [
+                        if (section == 'summary')
+                          _buildSummaryTab(
+                            position: position,
+                            summary: dailySummary,
+                            contextData: contextData,
+                            detailV2: detailV2,
+                          )
+                        else if (section == 'intraday')
+                          _buildIntradayTab()
+                        else if (section == 'safety' && !nonEquity)
+                          FvSafetyAssessmentTab(safety: fvMap(values['safety-v1']))
+                        else if (section == 'chips_valuation' && !nonEquity)
+                          _buildChipsValuationTab(detailV2)
+                        else if (section == 'dividend')
+                          FvDividendTab(dividends: fvMap(values['dividends-v1']))
+                        else if (section == 'financials' && !nonEquity)
+                          _buildFinancialsTab(detailV2)
+                        else if (section == 'profile')
+                          FvCompanyProfileTable(
+                            profile: fvMap(detailV2['company_profile']),
+                            financialRatios: fvMap(detailV2['financial_ratios_v1']),
+                            conferences: fvMap(detailV2['investor_conferences_v1']),
+                            safety: fvMap(values['safety-v1']),
+                            latestClose: latestCloseNum,
+                          )
+                        else
+                          _buildKlineTab(
+                            dailySummary: dailySummary,
+                            contextData: contextData,
+                          ),
+                        const SizedBox(height: 10),
+                        OutlinedButton(
+                          key: const Key('stock-watchlist-toggle-button'),
+                          onPressed: _watchlistBusy ? null : _toggleWatchlist,
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: _isWatched ? fvInk : fvTeal,
+                            backgroundColor: Colors.white,
+                            side: BorderSide(
+                              color: _isWatched ? fvCleanCardBorder : fvTeal,
+                            ),
+                            padding: const EdgeInsets.symmetric(vertical: 13),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                          ),
+                          child: Text(
+                            _isWatched
+                                ? '從自選清單移除 ${widget.symbol}'
+                                : '加入自選清單 ${widget.symbol}',
+                            style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        const Text(
+                          '本頁提供研究資訊，不構成投資建議。資料可能不完整、過期或暫時無法取得，請以標示的資料日期與來源為準。',
+                          style: TextStyle(color: fvMuted, fontSize: 11.5, height: 1.45),
+                        ),
+                        const SizedBox(height: 20),
+                      ],
                     ),
-                  const SizedBox(height: 10),
-                  OutlinedButton(
-                    key: const Key('stock-watchlist-toggle-button'),
-                    onPressed: _watchlistBusy ? null : _toggleWatchlist,
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: _isWatched ? fvInk : fvTeal,
-                      backgroundColor: Colors.white,
-                      side: BorderSide(
-                        color: _isWatched ? fvCleanCardBorder : fvTeal,
-                      ),
-                      padding: const EdgeInsets.symmetric(vertical: 13),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                    ),
-                    child: Text(
-                      _isWatched
-                          ? '從自選清單移除 ${widget.symbol}'
-                          : '加入自選清單 ${widget.symbol}',
-                      style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800),
-                    ),
                   ),
-                  const SizedBox(height: 12),
-                  const Text(
-                    '本頁提供研究資訊，不構成投資建議。資料可能不完整、過期或暫時無法取得，請以標示的資料日期與來源為準。',
-                    style: TextStyle(color: fvMuted, fontSize: 11.5, height: 1.45),
-                  ),
-                  const SizedBox(height: 20),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         ),

@@ -632,6 +632,7 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: FinalStockDetailPage(
       api: api, symbol: '00719B')));
     await tester.pumpAndSettle();
+    expect(find.byKey(const Key('stock-section-summary')), findsOneWidget);
     expect(find.byKey(const Key('stock-section-intraday')), findsOneWidget);
     expect(find.byKey(const Key('stock-section-kline')), findsOneWidget);
     expect(find.byKey(const Key('stock-section-dividend')), findsOneWidget);

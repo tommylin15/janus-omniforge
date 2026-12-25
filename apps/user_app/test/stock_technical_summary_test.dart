@@ -152,6 +152,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byKey(const Key('stock-clean-hero')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('stock-section-summary')));
+    await tester.pumpAndSettle();
     expect(find.byKey(const Key('stock-tech-kpi-grid')), findsOneWidget);
     expect(find.byKey(const Key('stock-range-60d-bar')), findsOneWidget);
     expect(find.byKey(const Key('stock-next-dividend-line')), findsOneWidget);
@@ -159,6 +161,9 @@ void main() {
     expect(find.text('多空因素健診'), findsNothing);
     expect(api.reads.where((p) => p.contains('/intraday')), isEmpty);
     expect(api.reads.where((p) => p.contains('/model-timeline')), isEmpty);
+
+    await tester.tap(find.byKey(const Key('stock-section-kline')));
+    await tester.pumpAndSettle();
 
     await tester.scrollUntilVisible(
       find.byKey(const Key('fv-clean-kline-chart')),
