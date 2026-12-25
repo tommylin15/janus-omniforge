@@ -9,7 +9,8 @@ from .intraday_quotes import TAIPEI, market_phase
 
 LOGGER = logging.getLogger(__name__)
 ROUTE_VERSION = "latest-price.v2"
-TTL_SECONDS = 60
+TTL_SECONDS = 15
+STALE_WINDOW_SECONDS = 120
 INDEX_TTL_SECONDS = 15
 MANUAL_THROTTLE_SECONDS = 10
 
@@ -129,8 +130,8 @@ class QuoteRouter:
             age = (now - received).total_seconds() if received is not None else None
             tick_age = (now - at).total_seconds() if at is not None else None
             if (same_day and phase == "regular" and age is not None
-                and tick_age is not None and 0 <= age <= TTL_SECONDS * 2
-                and 0 <= tick_age <= TTL_SECONDS * 2):
+                and tick_age is not None and 0 <= age <= STALE_WINDOW_SECONDS
+                and 0 <= tick_age <= STALE_WINDOW_SECONDS):
                 state = "intraday"
             elif same_day and phase != "regular":
                 state = "closing_pending_eod"

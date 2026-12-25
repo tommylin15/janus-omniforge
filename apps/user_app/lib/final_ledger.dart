@@ -149,7 +149,7 @@ class _FinalLedgerPageState extends State<FinalLedgerPage>
     if (!quotesActive) return;
     final now = taipeiNow;
     if (_marketHoursAt(now)) {
-      quoteTimer = Timer.periodic(const Duration(minutes: 1), (_) {
+      quoteTimer = Timer.periodic(const Duration(seconds: 15), (_) {
         if (!marketHours) {
           quoteTimer?.cancel();
           startQuotes();

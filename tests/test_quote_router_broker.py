@@ -125,17 +125,23 @@ def test_resolver_prefers_same_day_eod_and_uses_persistent_sixty_second_ttl():
     assert prices['2330']['state'] == 'intraday'
     assert prices['2330']['price'] == '101'
 
-    # Under 60 seconds the persisted DB receipt suppresses an upstream fetch.
+    # Under 15 seconds the persisted DB receipt suppresses an upstream fetch.
     prices, refresh = router.resolve(
-        identities, refresh=True, now=now + timedelta(seconds=59))
+        identities, refresh=True, now=now + timedelta(seconds=14))
     assert refresh['requested'] == 0
     assert len(calls) == 1
 
-    # A manual refresh has a 10-second hard throttle, not the normal 60-second TTL.
+    # A manual refresh has a 10-second hard throttle, not the normal 15-second TTL.
     _, refresh = router.resolve(
         identities, refresh=True, force=True, now=now + timedelta(seconds=11))
     assert refresh['requested'] == 1
     assert len(calls) == 2
+
+    # Non-forced refresh resumes after 15 seconds from the prior fetch.
+    _, refresh = router.resolve(
+        identities, refresh=True, now=now + timedelta(seconds=27))
+    assert refresh['requested'] == 1
+    assert len(calls) == 3
 
     repository.eod['2330'] = {
         'price':'102', 'price_date':'2026-10-06',
@@ -180,7 +186,8 @@ def test_tpex_and_bond_etf_quotes_reach_exact_exchange_mis_dispatch():
         assert quote[s]["state"] == "intraday"
         assert quote[s]["previous_close"] in ("31.63", "34.90")
     assert "7777" not in quote
-    assert router.resolve(identities, refresh=True, now=now + timedelta(seconds=30))[1]["requested"] == 0
+    assert router.resolve(identities, refresh=True, now=now + timedelta(seconds=14))[1]["requested"] == 0
+    assert router.resolve(identities, refresh=True, now=now + timedelta(seconds=15))[1]["requested"] == 3
 
 
 def test_unverified_b_suffix_candidate_is_attempted_but_unknown_skipped():
@@ -569,10 +576,11 @@ def test_index_15_second_ttl_and_independent_distributed_lane():
     assert calls == [("TAIEX",), ("2330",)] and lanes == ["index", "stocks"]
     assert router.refresh(index, now=now + timedelta(seconds=14))["status"] == "fresh"
     assert router.refresh(index, now=now + timedelta(seconds=15))["updated"] == 1
-    assert router.refresh(stocks, now=now + timedelta(seconds=15))["status"] == "fresh"
+    assert router.refresh(stocks, now=now + timedelta(seconds=14))["status"] == "fresh"
+    assert router.refresh(stocks, now=now + timedelta(seconds=15))["updated"] == 1
     assert router.refresh(index, force=True, now=now + timedelta(seconds=24))["status"] == "throttled"
     assert router.refresh(index, force=True, now=now + timedelta(seconds=25))["updated"] == 1
-    assert calls == [("TAIEX",), ("2330",), ("TAIEX",), ("TAIEX",)]
+    assert calls == [("TAIEX",), ("2330",), ("TAIEX",), ("2330",), ("TAIEX",)]
 
 
 def test_index_busy_does_not_block_equities_and_never_dispatches_duplicate():

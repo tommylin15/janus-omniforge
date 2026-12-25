@@ -66,7 +66,7 @@ class _FinalWatchlistPageState extends State<FinalWatchlistPage>
   void _startQuoteTimer() {
     quoteTimer?.cancel();
     if (quotesActive && marketHours) {
-      quoteTimer = Timer.periodic(const Duration(minutes: 1), (_) {
+      quoteTimer = Timer.periodic(const Duration(seconds: 15), (_) {
         if (!quotesActive || !marketHours) {
           quoteTimer?.cancel();
         } else {

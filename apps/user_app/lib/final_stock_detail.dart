@@ -261,7 +261,7 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
     if (foreground &&
         marketHours &&
         (ModalRoute.of(context)?.isCurrent ?? true)) {
-      quoteTimer = Timer.periodic(const Duration(minutes: 1), (_) {
+      quoteTimer = Timer.periodic(const Duration(seconds: 15), (_) {
         if (!foreground ||
             !marketHours ||
             !(ModalRoute.of(context)?.isCurrent ?? true)) {
