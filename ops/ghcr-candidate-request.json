@@ -1,12 +1,12 @@
 {
   "intent": "dev-api-zero-traffic",
-  "sha": "ea6f7672db0df13f1d2215a3ee4b9314e933ed7a",
+  "sha": "99774f50ea9b449b40224e93a68894099d9d5721",
   "digest": "",
-  "release_run": "51733816561",
+  "release_run": "51763926532",
   "promotion": false,
   "scope": "janus-api-only",
   "allow_service_traffic_promotion": false,
   "allow_job_image_update": false,
-  "purpose": "2026-12-25 watchlist two-tier signals + live quote refresh + auto-include all held positions (ea6f7672): Release #51733816561 PASS; deploy 0% candidate only.",
-  "request_attempt": 103
+  "purpose": "2026-12-25 watchlist ETF tab + dark #202024 holding cards (99774f50): Release #51763926532 PASS; deploy 0% candidate only.",
+  "request_attempt": 104
 }
