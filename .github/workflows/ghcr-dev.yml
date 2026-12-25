@@ -750,7 +750,6 @@ jobs:
           receipt = json.dumps(result, sort_keys=True)
           Path('/tmp/ghcr-jobs-baseline.json').write_text(receipt)
           print(receipt)
-          print('::notice::jobs-baseline=' + receipt)
           PY
       - uses: actions/upload-artifact@v4
         with:
