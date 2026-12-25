@@ -342,14 +342,25 @@ class _FinalWatchlistPageState extends State<FinalWatchlistPage>
     }
   }
 
+  bool _isEtfRow(Map<String, dynamic> row) {
+    final kind = fvText(row['instrument_kind'], missing: '').toUpperCase();
+    if (kind.contains('ETF')) return true;
+    final symbol = fvText(row['symbol']).toUpperCase();
+    return RegExp(r'^00\d{2,4}[A-Z]?$').hasMatch(symbol);
+  }
+
   List<dynamic> _applyFilter(List<dynamic> allRows) {
     if (poolFilter == 'ALL') return allRows;
     if (poolFilter == 'HELD') {
       return allRows.where((r) => fvMap(r)['held'] == true).toList();
     }
-    return allRows
-        .where((r) => fvText(fvMap(r)['tier'], missing: 'C') == poolFilter)
-        .toList();
+    if (poolFilter == 'ETF') {
+      return allRows.where((r) => _isEtfRow(fvMap(r))).toList();
+    }
+    return allRows.where((r) {
+      final m = fvMap(r);
+      return !_isEtfRow(m) && fvText(m['tier'], missing: 'C') == poolFilter;
+    }).toList();
   }
 
   Widget _gridCell(
@@ -528,6 +539,7 @@ class _FinalWatchlistPageState extends State<FinalWatchlistPage>
                   'B': 'B 池',
                   'C': 'C 池',
                   'HELD': '已持有',
+                  'ETF': 'ETF',
                 }.entries)
                   Padding(
                     padding: const EdgeInsets.only(right: 6),

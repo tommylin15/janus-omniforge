@@ -61,6 +61,22 @@ class WatchListApi extends legacy.Api {
           'price_date': '2026-12-21',
           'in_market': true,
         },
+        {
+          'symbol': '0050',
+          'stock_name': '元大台灣50',
+          'tier': 'C',
+          'version': 4,
+          'sort_order': 3,
+          'held': true,
+          'instrument_kind': 'ETF',
+          'market_price': '195',
+          'price_status': 'available',
+          'quote_state': 'intraday',
+          'change': '1.5',
+          'change_percent': '0.0078',
+          'price_date': '2026-12-21',
+          'in_market': true,
+        },
       ];
 
   @override
@@ -105,7 +121,7 @@ void main() {
     expect(find.byKey(const ValueKey('watch-row-2327')), findsOneWidget);
     expect(find.byKey(const ValueKey('watch-row-2317')), findsOneWidget);
     // Manual count excludes auto_held rows.
-    expect(find.text('我的關注 2/50'), findsOneWidget);
+    expect(find.text('我的關注 3/50'), findsOneWidget);
     // Two-tier crisp daily momentum + 3-indicator technical bias badge.
     expect(find.text('今日強彈'), findsOneWidget);
     expect(find.byKey(const Key('watch-tech-bias-2330')), findsOneWidget);
@@ -146,7 +162,23 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('watch-row-2330')), findsOneWidget);
     expect(find.byKey(const ValueKey('watch-row-2317')), findsOneWidget);
+    expect(find.byKey(const ValueKey('watch-row-0050')), findsOneWidget);
     expect(find.byKey(const ValueKey('watch-row-2327')), findsNothing);
+
+    await tester.ensureVisible(find.byKey(const Key('watch-filter-ETF')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('watch-filter-ETF')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('watch-row-0050')), findsOneWidget);
+    expect(find.byKey(const ValueKey('watch-row-2330')), findsNothing);
+    expect(find.byKey(const ValueKey('watch-row-2327')), findsNothing);
+    expect(find.byKey(const ValueKey('watch-row-2317')), findsNothing);
+
+    await tester.ensureVisible(find.byKey(const Key('watch-filter-C')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('watch-filter-C')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('watch-row-0050')), findsNothing);
 
     expect(tester.takeException(), isNull);
   });
