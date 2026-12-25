@@ -7,11 +7,7 @@ class WatchListApi extends legacy.Api {
   WatchListApi() : super('test');
   final calls = <String>[];
 
-  @override
-  Future<dynamic> get(String path) async {
-    calls.add(path);
-    if (path == '/api/v1/me/watchlist') {
-      return [
+  List<Map<String, dynamic>> _rows({String tsmcPrice = '1000'}) => [
         {
           'symbol': '2330',
           'stock_name': '台積電',
@@ -19,7 +15,7 @@ class WatchListApi extends legacy.Api {
           'version': 4,
           'sort_order': 1,
           'held': true,
-          'market_price': '1000',
+          'market_price': tsmcPrice,
           'price_status': 'available',
           'quote_state': 'intraday',
           'change': '10',
@@ -29,6 +25,10 @@ class WatchListApi extends legacy.Api {
           'tier_confirmed': true,
           'target_price': '1100',
           'in_market': true,
+          'signal_label': '今日強彈',
+          'signal_tone': 'strong_bull',
+          'tech_bias_label': '技術偏空',
+          'tech_bias_tone': 'bear',
         },
         {
           'symbol': '2327',
@@ -46,7 +46,37 @@ class WatchListApi extends legacy.Api {
           'tier_confirmed': true,
           'in_market': false,
         },
+        {
+          'symbol': '2317',
+          'stock_name': '鴻海',
+          'tier': 'HELD',
+          'sort_order': 999999,
+          'held': true,
+          'auto_held': true,
+          'market_price': '210',
+          'price_status': 'available',
+          'quote_state': 'intraday',
+          'change': '2',
+          'change_percent': '0.0096',
+          'price_date': '2026-12-21',
+          'in_market': true,
+        },
       ];
+
+  @override
+  Future<dynamic> get(String path) async {
+    calls.add(path);
+    if (path == '/api/v1/me/watchlist') {
+      return _rows();
+    }
+    return {};
+  }
+
+  @override
+  Future<dynamic> post(String path, Map<String, dynamic> body) async {
+    calls.add('POST $path');
+    if (path == '/api/v1/me/watchlist/quotes/refresh') {
+      return _rows(tsmcPrice: '1015');
     }
     return {};
   }
@@ -73,12 +103,25 @@ void main() {
     expect(find.byKey(const Key('watchlist-card-wall')), findsOneWidget);
     expect(find.byKey(const ValueKey('watch-row-2330')), findsOneWidget);
     expect(find.byKey(const ValueKey('watch-row-2327')), findsOneWidget);
+    expect(find.byKey(const ValueKey('watch-row-2317')), findsOneWidget);
+    // Manual count excludes auto_held rows.
+    expect(find.text('我的關注 2/50'), findsOneWidget);
+    // Two-tier crisp daily momentum + 3-indicator technical bias badge.
+    expect(find.text('今日強彈'), findsOneWidget);
+    expect(find.byKey(const Key('watch-tech-bias-2330')), findsOneWidget);
+    expect(find.text('技術偏空'), findsOneWidget);
     expect(find.byKey(const Key('watch-tab-live')), findsNothing);
     expect(find.byKey(const Key('watch-tab-longterm')), findsNothing);
     expect(find.byKey(const Key('watch-stock-picker')), findsNothing);
     expect(find.text('已退出有效名冊 · 仍保留關注'), findsOneWidget);
     expect(api.calls, ['/api/v1/me/watchlist']);
     expect(api.calls.where((p) => p.contains('intraday') || p.contains('kline')), isEmpty);
+
+    // Manual live quote refresh button updates prices via POST endpoint.
+    await tester.tap(find.byKey(const Key('watch-refresh-button')));
+    await tester.pumpAndSettle();
+    expect(api.calls, contains('POST /api/v1/me/watchlist/quotes/refresh'));
+    expect(find.text('1,015.00'), findsOneWidget);
 
     // Toggle to list mode and verify 4-column table header still works.
     await tester.tap(find.byKey(const Key('watch-view-toggle')));
@@ -102,6 +145,7 @@ void main() {
     await tester.tap(find.byKey(const Key('watch-filter-HELD')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('watch-row-2330')), findsOneWidget);
+    expect(find.byKey(const ValueKey('watch-row-2317')), findsOneWidget);
     expect(find.byKey(const ValueKey('watch-row-2327')), findsNothing);
 
     expect(tester.takeException(), isNull);

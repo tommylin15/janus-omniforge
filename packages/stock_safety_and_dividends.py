@@ -415,3 +415,140 @@ def compute_safety_assessment(
         "grade": grade,
         "checks": checks,
     }
+
+
+def _to_float(value: Any) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        out = float(value)
+    except (TypeError, ValueError):
+        return None
+    if out != out:  # NaN guard
+        return None
+    return out
+
+
+def compute_technical_bias_vote(bars: Sequence[dict[str, Any]] | None) -> dict[str, Any]:
+    """Deterministic 3-indicator vote matching apps/user_app stock_technical_summary.dart.
+
+    Indicators:
+      - MACD(12,26,9): latest OSC = DIF - DEA (>0 bull, <0 bear)
+      - KD(9,3,3): latest K vs D (K>D bull, K<D bear)
+      - MA20: latest close vs 20-bar simple moving average (>MA20 bull, <MA20 bear)
+    """
+    empty: dict[str, Any] = {
+        "tech_bias_label": None,
+        "tech_bias_tone": "neutral",
+        "tech_vote_sum": None,
+        "tech_vote_count": 0,
+    }
+    if not bars:
+        return empty
+
+    parsed: list[tuple[str, float, float, float]] = []
+    for row in bars:
+        if not isinstance(row, dict):
+            continue
+        close = _to_float(row.get("close"))
+        if close is None:
+            continue
+        high = _to_float(row.get("high"))
+        low = _to_float(row.get("low"))
+        day = str(row.get("trade_date") or row.get("date") or "")[:10]
+        parsed.append((
+            day,
+            high if high is not None else close,
+            low if low is not None else close,
+            close,
+        ))
+    if not parsed:
+        return empty
+    # Ensure oldest -> newest order when trade dates are present.
+    if all(item[0] for item in parsed):
+        parsed.sort(key=lambda item: item[0])
+
+    # MACD(12,26,9)
+    ema12: float | None = None
+    ema26: float | None = None
+    dea: float | None = None
+    latest_osc: float | None = None
+    k12 = 2.0 / 13.0
+    k26 = 2.0 / 27.0
+    k9 = 2.0 / 10.0
+    for i, (_, _, _, close) in enumerate(parsed):
+        ema12 = close if ema12 is None else ema12 + k12 * (close - ema12)
+        ema26 = close if ema26 is None else ema26 + k26 * (close - ema26)
+        if i < 25:
+            continue
+        dif = ema12 - ema26
+        dea = dif if dea is None else dea + k9 * (dif - dea)
+        latest_osc = dif - dea
+
+    # KD(9,3,3)
+    prev_k = 50.0
+    prev_d = 50.0
+    latest_k: float | None = None
+    latest_d: float | None = None
+    for i in range(8, len(parsed)):
+        window = parsed[i - 8 : i + 1]
+        hi = max(item[1] for item in window)
+        lo = min(item[2] for item in window)
+        close = parsed[i][3]
+        if abs(hi - lo) < 1e-9:
+            rsv = 50.0
+        else:
+            rsv = max(0.0, min(100.0, (close - lo) / (hi - lo) * 100.0))
+        prev_k = (2.0 / 3.0) * prev_k + (1.0 / 3.0) * rsv
+        prev_d = (2.0 / 3.0) * prev_d + (1.0 / 3.0) * prev_k
+        latest_k = prev_k
+        latest_d = prev_d
+
+    # MA20
+    latest_close = parsed[-1][3]
+    ma20 = (
+        sum(item[3] for item in parsed[-20:]) / 20.0
+        if len(parsed) >= 20
+        else None
+    )
+
+    vote_sum = 0
+    vote_count = 0
+    if latest_osc is not None:
+        vote_count += 1
+        if latest_osc > 0:
+            vote_sum += 1
+        elif latest_osc < 0:
+            vote_sum -= 1
+    if latest_k is not None and latest_d is not None:
+        vote_count += 1
+        if latest_k > latest_d:
+            vote_sum += 1
+        elif latest_k < latest_d:
+            vote_sum -= 1
+    if ma20 is not None:
+        vote_count += 1
+        if latest_close > ma20:
+            vote_sum += 1
+        elif latest_close < ma20:
+            vote_sum -= 1
+
+    if vote_count < 2:
+        return {
+            "tech_bias_label": None,
+            "tech_bias_tone": "neutral",
+            "tech_vote_sum": None,
+            "tech_vote_count": vote_count,
+        }
+    if vote_sum >= 2:
+        label, tone = "技術偏多", "bull"
+    elif vote_sum <= -2:
+        label, tone = "技術偏空", "bear"
+    else:
+        label, tone = "技術中性", "neutral"
+    return {
+        "tech_bias_label": label,
+        "tech_bias_tone": tone,
+        "tech_vote_sum": vote_sum,
+        "tech_vote_count": vote_count,
+    }

@@ -215,3 +215,122 @@ def test_stock_overview_endpoint_returns_etf_profile_v1() -> None:
     assert etf["holdings"]["top_holdings"] == []
     assert etf["announcements"]["status"] == "pending_ingestion"
     assert etf["announcements"]["items"] == []
+
+
+def _trend_bars(start: float, step: float, count: int = 45) -> list[dict]:
+    base = date(2026, 10, 1)
+    out = []
+    for i in range(count):
+        c = round(start + step * i, 2)
+        out.append({
+            "trade_date": (base + timedelta(days=i)).isoformat(),
+            "open": c,
+            "high": c + 1.0,
+            "low": c - 1.0,
+            "close": c,
+        })
+    return out
+
+
+def test_compute_technical_bias_vote_matches_trend_directions() -> None:
+    from packages.stock_safety_and_dividends import compute_technical_bias_vote
+
+    up = compute_technical_bias_vote(_trend_bars(100.0, 2.0, 45))
+    assert up["tech_bias_label"] == "技術偏多"
+    assert up["tech_bias_tone"] == "bull"
+    assert up["tech_vote_count"] == 3
+    assert up["tech_vote_sum"] >= 2
+
+    down = compute_technical_bias_vote(_trend_bars(200.0, -2.0, 45))
+    assert down["tech_bias_label"] == "技術偏空"
+    assert down["tech_bias_tone"] == "bear"
+    assert down["tech_vote_count"] == 3
+    assert down["tech_vote_sum"] <= -2
+
+    flat = compute_technical_bias_vote(_trend_bars(100.0, 0.0, 45))
+    assert flat["tech_bias_label"] == "技術中性"
+    assert flat["tech_bias_tone"] == "neutral"
+
+    short = compute_technical_bias_vote(_trend_bars(100.0, 1.0, 5))
+    assert short["tech_bias_label"] is None
+    assert short["tech_vote_count"] == 0
+
+
+def test_watchlist_signal_labels_are_unambiguous_daily_momentum() -> None:
+    from services.api.app import _watchlist_signal
+
+    assert _watchlist_signal("0.0545", "available") == {"signal_label": "今日強彈", "signal_tone": "strong_bull"}
+    assert _watchlist_signal("0.02", "available") == {"signal_label": "今日偏多", "signal_tone": "bull"}
+    assert _watchlist_signal("0.002", "available") == {"signal_label": "今日平盤", "signal_tone": "neutral"}
+    assert _watchlist_signal("-0.02", "available") == {"signal_label": "今日偏弱", "signal_tone": "bear"}
+    assert _watchlist_signal("-0.05", "available") == {"signal_label": "今日轉弱", "signal_tone": "strong_bear"}
+    assert _watchlist_signal(None, "missing") == {"signal_label": "今日平盤", "signal_tone": "neutral"}
+
+
+def test_watchlist_auto_includes_held_positions_and_supports_live_refresh() -> None:
+    from uuid import uuid4
+    from services.api.auth import AuthenticatedUser
+
+    uid = uuid4()
+    repo = MagicMock()
+    repo.resolve_user.return_value = uid
+    repo.watchlist.return_value = [
+        {
+            "symbol": "3037",
+            "stock_name": "欣興",
+            "tier": "A",
+            "sort_order": 1,
+            "held": True,
+            "in_market": True,
+            "market_price": "561.00",
+            "price_date": "2026-12-24",
+            "previous_close": "532.00",
+            "previous_close_date": "2026-12-23",
+            "price_status": "persisted",
+        }
+    ]
+    repo.positions.return_value = [
+        {"symbol": "3037", "shares": "1000"},
+        {"symbol": "2317", "shares": "2000", "stock_name": "鴻海"},
+    ]
+    repo.stock_identities.return_value = {
+        "3037": {"symbol": "3037", "name": "欣興", "market": "TWSE", "instrument_kind": "EQUITY"},
+        "2317": {"symbol": "2317", "name": "鴻海", "market": "TWSE", "instrument_kind": "EQUITY"},
+    }
+    repo.watchlist_recent_ohlcv.return_value = {
+        "3037": _trend_bars(600.0, -2.0, 45),
+        "2317": _trend_bars(150.0, 1.5, 45),
+    }
+
+    router = MagicMock()
+    router.read.return_value = {}
+    quote_service = MagicMock()
+    quote_service.resolve.return_value = {}
+
+    claims = {
+        "sub": "sub-1",
+        "email": "owner@example.com",
+        "email_verified": True,
+        "aud": "user-client",
+        "iss": "https://accounts.google.com",
+        "exp": 1_900_000_000,
+    }
+    app = create_app(repo, object(), lambda _token, _aud: claims, audience="user-client")
+    client = TestClient(app)
+    headers = {"Authorization": "Bearer test-token"}
+
+    resp = client.get("/api/v1/me/watchlist", headers=headers)
+    assert resp.status_code == 200
+    items = resp.json()
+    by_sym = {item["symbol"]: item for item in items}
+    assert set(by_sym.keys()) == {"3037", "2317"}
+    assert by_sym["3037"]["signal_label"] == "今日強彈"
+    assert by_sym["3037"]["tech_bias_label"] == "技術偏空"
+    assert by_sym["3037"].get("auto_held") is not True
+    assert by_sym["2317"]["auto_held"] is True
+    assert by_sym["2317"]["held"] is True
+    assert by_sym["2317"]["tech_bias_label"] == "技術偏多"
+
+    refresh_resp = client.post("/api/v1/me/watchlist/quotes/refresh", headers=headers)
+    assert refresh_resp.status_code == 200
+    assert {item["symbol"] for item in refresh_resp.json()} == {"3037", "2317"}

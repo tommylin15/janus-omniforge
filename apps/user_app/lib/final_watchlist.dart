@@ -34,6 +34,7 @@ class _FinalWatchlistPageState extends State<FinalWatchlistPage>
   Timer? quoteTimer;
   bool foreground = true;
   bool managing = false;
+  bool quoteBusy = false;
   bool cardWallMode = true; // 預設 2 欄暗色卡片牆（對照附圖）
   String poolFilter = 'ALL'; // 'ALL' | 'A' | 'B' | 'C' | 'HELD'
 
@@ -69,9 +70,34 @@ class _FinalWatchlistPageState extends State<FinalWatchlistPage>
         if (!quotesActive || !marketHours) {
           quoteTimer?.cancel();
         } else {
-          reload(force: false);
+          unawaited(refreshLiveQuotes(silent: true));
         }
       });
+    }
+  }
+
+  Future<void> refreshLiveQuotes({bool silent = false}) async {
+    if (quoteBusy) return;
+    setState(() => quoteBusy = true);
+    try {
+      final response = await widget.api
+          .post('/api/v1/me/watchlist/quotes/refresh', const {})
+          .timeout(const Duration(seconds: 28));
+      if (!mounted) return;
+      setState(() {
+        lastGoodData = response;
+        data = Future<dynamic>.value(response);
+      });
+    } catch (_) {
+      if (mounted && !silent) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('報價暫時無法更新，保留上次有效資料')),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => quoteBusy = false);
+      }
     }
   }
 
@@ -438,6 +464,23 @@ class _FinalWatchlistPageState extends State<FinalWatchlistPage>
                     label: const Text('新增', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
                   ),
                   IconButton(
+                    key: const Key('watch-refresh-button'),
+                    tooltip: '重新更新',
+                    onPressed: quoteBusy ? null : () => refreshLiveQuotes(),
+                    style: IconButton.styleFrom(
+                      backgroundColor: Colors.white,
+                      side: const BorderSide(color: fvCleanCardBorder),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    icon: quoteBusy
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.refresh, color: fvTeal, size: 18),
+                  ),
+                  IconButton(
                     key: const Key('watch-view-toggle'),
                     tooltip: cardWallMode ? '切換為清單模式' : '切換為卡片牆模式',
                     onPressed: managing ? null : () => setState(() => cardWallMode = !cardWallMode),
@@ -557,36 +600,82 @@ class _FinalWatchlistPageState extends State<FinalWatchlistPage>
     }
     return switch (tone) {
       'strong_bull' => (
-          label: serverLabel.isNotEmpty ? serverLabel : '強勢',
+          label: serverLabel.isNotEmpty ? serverLabel : '今日強彈',
           icon: Icons.wb_sunny_rounded,
           iconColor: const Color(0xFFFF5A36),
           textColor: const Color(0xFFFF5A36),
         ),
       'bull' => (
-          label: serverLabel.isNotEmpty ? serverLabel : '偏多',
+          label: serverLabel.isNotEmpty ? serverLabel : '今日偏多',
           icon: Icons.wb_cloudy_rounded,
           iconColor: const Color(0xFFFF8A4C),
           textColor: const Color(0xFFFF7A45),
         ),
       'strong_bear' => (
-          label: serverLabel.isNotEmpty ? serverLabel : '弱勢',
+          label: serverLabel.isNotEmpty ? serverLabel : '今日轉弱',
           icon: Icons.thunderstorm_rounded,
           iconColor: const Color(0xFF4CD964),
           textColor: const Color(0xFF4CD964),
         ),
       'bear' => (
-          label: serverLabel.isNotEmpty ? serverLabel : '偏弱',
+          label: serverLabel.isNotEmpty ? serverLabel : '今日偏弱',
           icon: Icons.grain_rounded,
           iconColor: const Color(0xFF7BE089),
           textColor: const Color(0xFF6CD97A),
         ),
       _ => (
-          label: serverLabel.isNotEmpty ? serverLabel : '中立',
+          label: serverLabel.isNotEmpty ? serverLabel : '今日平盤',
           icon: Icons.cloud_rounded,
           iconColor: const Color(0xFFE0E0E4),
           textColor: Colors.white,
         ),
     };
+  }
+
+  Widget? _techBiasBadge(Map<String, dynamic> row) {
+    final label = fvText(row['tech_bias_label'], missing: '');
+    if (label.isEmpty) return null;
+    final symbol = fvText(row['symbol']);
+    final tone = fvText(row['tech_bias_tone'], missing: 'neutral');
+    final (bg, border, fg) = switch (tone) {
+      'bull' => (
+          const Color(0xFF3A1E20),
+          const Color(0xFF8C363A),
+          const Color(0xFFFF7A70),
+        ),
+      'bear' => (
+          const Color(0xFF193221),
+          const Color(0xFF2D6A40),
+          const Color(0xFF6CD97A),
+        ),
+      _ => (
+          const Color(0xFF2C2C33),
+          const Color(0xFF45454F),
+          const Color(0xFFC8C8D2),
+        ),
+    };
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      child: Container(
+        key: Key('watch-tech-bias-$symbol'),
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1.5),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: border, width: 0.8),
+        ),
+        child: Text(
+          label,
+          maxLines: 1,
+          softWrap: false,
+          style: TextStyle(
+            color: fg,
+            fontSize: 10.5,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ),
+    );
   }
 
   Widget _watchCardWall(List<dynamic> rows) {
@@ -600,7 +689,7 @@ class _FinalWatchlistPageState extends State<FinalWatchlistPage>
           crossAxisCount: 2,
           crossAxisSpacing: 8,
           mainAxisSpacing: 8,
-          mainAxisExtent: 128.0 * textScale,
+          mainAxisExtent: 148.0 * textScale,
         ),
         itemBuilder: (context, index) {
           final row = fvMap(rows[index]);
@@ -663,23 +752,35 @@ class _FinalWatchlistPageState extends State<FinalWatchlistPage>
                       ),
                     ),
                     Flexible(
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(sig.icon, color: sig.iconColor, size: 28),
-                            const SizedBox(width: 6),
-                            Text(
-                              sig.label,
-                              style: TextStyle(
-                                color: sig.textColor,
-                                fontSize: 24,
-                                fontWeight: FontWeight.w900,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Flexible(
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(sig.icon, color: sig.iconColor, size: 24),
+                                  const SizedBox(width: 5),
+                                  Text(
+                                    sig.label,
+                                    style: TextStyle(
+                                      color: sig.textColor,
+                                      fontSize: 21,
+                                      fontWeight: FontWeight.w900,
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
+                          ),
+                          if (_techBiasBadge(row) case final badge?) ...[
+                            const SizedBox(height: 3),
+                            badge,
                           ],
-                        ),
+                        ],
                       ),
                     ),
                     Row(
@@ -1029,11 +1130,17 @@ class _FinalWatchlistPageState extends State<FinalWatchlistPage>
                     : fvInt(fvMap(a)['sort_order'])
                         .compareTo(fvInt(fvMap(b)['sort_order']));
               });
+              final manualRows = allRows
+                  .where((r) => fvMap(r)['auto_held'] != true)
+                  .toList();
               final followups = allRows.fold<int>(
                 0,
                 (total, row) => total + fvInt(fvMap(row)['pending_note_count']),
               );
               final filtered = _applyFilter(allRows);
+              final visibleRows = managing
+                  ? filtered.where((r) => fvMap(r)['auto_held'] != true).toList()
+                  : filtered;
               final canReorder = managing && poolFilter == 'ALL';
 
               if (snapshot.connectionState != ConnectionState.done &&
@@ -1101,7 +1208,7 @@ class _FinalWatchlistPageState extends State<FinalWatchlistPage>
               final headerWidget = Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  _topToolbar(allRows.length, followups: followups),
+                  _topToolbar(manualRows.length, followups: followups),
                   const SizedBox(height: 8),
                   if (snapshot.connectionState != ConnectionState.done)
                     fvBoundedState('清單更新中，保留上次有效資料', icon: Icons.sync),
@@ -1114,7 +1221,7 @@ class _FinalWatchlistPageState extends State<FinalWatchlistPage>
                         ],
                       ),
                     ),
-                  if (filtered.isEmpty)
+                  if (visibleRows.isEmpty)
                     fvBoundedState('此分類目前沒有關注股票')
                   else if (managing || !cardWallMode)
                     _tableHeader(),
@@ -1132,12 +1239,12 @@ class _FinalWatchlistPageState extends State<FinalWatchlistPage>
                     padding: const EdgeInsets.fromLTRB(14, 10, 14, 28),
                     header: headerWidget,
                     footer: const SizedBox(height: 12),
-                    itemCount: filtered.length,
+                    itemCount: visibleRows.length,
                     buildDefaultDragHandles: false,
                     onReorder: (oldIndex, newIndex) =>
-                        reorder(allRows, oldIndex, newIndex),
+                        reorder(manualRows, oldIndex, newIndex),
                     itemBuilder: (context, index) {
-                      final row = fvMap(filtered[index]);
+                      final row = fvMap(visibleRows[index]);
                       final symbol = fvText(row['symbol']);
                       return ReorderableDelayedDragStartListener(
                         key: ValueKey('watch-$symbol'),
@@ -1149,7 +1256,7 @@ class _FinalWatchlistPageState extends State<FinalWatchlistPage>
                 );
               }
 
-              if (!managing && cardWallMode && filtered.isNotEmpty) {
+              if (!managing && cardWallMode && visibleRows.isNotEmpty) {
                 return RefreshIndicator(
                   onRefresh: () async {
                     reload();
@@ -1161,7 +1268,7 @@ class _FinalWatchlistPageState extends State<FinalWatchlistPage>
                     children: [
                       headerWidget,
                       const SizedBox(height: 4),
-                      _watchCardWall(filtered),
+                      _watchCardWall(visibleRows),
                     ],
                   ),
                 );
@@ -1175,10 +1282,10 @@ class _FinalWatchlistPageState extends State<FinalWatchlistPage>
                 child: ListView.builder(
                   key: const Key('final-watchlist-scroll'),
                   padding: const EdgeInsets.fromLTRB(14, 10, 14, 28),
-                  itemCount: filtered.length + 1,
+                  itemCount: visibleRows.length + 1,
                   itemBuilder: (context, index) {
                     if (index == 0) return headerWidget;
-                    final row = fvMap(filtered[index - 1]);
+                    final row = fvMap(visibleRows[index - 1]);
                     return _watchRowCard(row);
                   },
                 ),

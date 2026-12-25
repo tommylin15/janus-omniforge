@@ -24,6 +24,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Stre
 from pydantic import BaseModel, Field
 
 from packages.observability import redact
+from packages.stock_safety_and_dividends import compute_technical_bias_vote
 from packages.etf_catalog import EtfCatalogUnavailable, find_official_etf, looks_like_etf_code
 from packages.admin_api import AdminConflictError, AdminValidationError
 from packages.web_api import (PublicReportNotFound, PublicReportWaiting, PublicStockNotFound,
@@ -67,22 +68,22 @@ class AiAssistantAskIn(BaseModel):
 
 
 def _watchlist_signal(change_percent: Any, price_status: Any) -> dict[str, str]:
-    """Pure descriptive momentum weather signal (never a buy/sell directive)."""
+    """Pure descriptive daily momentum weather signal (never a buy/sell directive)."""
     if str(price_status or "") == "missing" or change_percent is None:
-        return {"signal_label": "中立", "signal_tone": "neutral"}
+        return {"signal_label": "今日平盤", "signal_tone": "neutral"}
     try:
         pct = float(change_percent) * 100.0
     except (TypeError, ValueError):
-        return {"signal_label": "中立", "signal_tone": "neutral"}
+        return {"signal_label": "今日平盤", "signal_tone": "neutral"}
     if pct >= 4.0:
-        return {"signal_label": "強勢", "signal_tone": "strong_bull"}
+        return {"signal_label": "今日強彈", "signal_tone": "strong_bull"}
     if pct >= 1.2:
-        return {"signal_label": "偏多", "signal_tone": "bull"}
+        return {"signal_label": "今日偏多", "signal_tone": "bull"}
     if pct <= -4.0:
-        return {"signal_label": "弱勢", "signal_tone": "strong_bear"}
+        return {"signal_label": "今日轉弱", "signal_tone": "strong_bear"}
     if pct <= -1.2:
-        return {"signal_label": "偏弱", "signal_tone": "bear"}
-    return {"signal_label": "中立", "signal_tone": "neutral"}
+        return {"signal_label": "今日偏弱", "signal_tone": "bear"}
+    return {"signal_label": "今日平盤", "signal_tone": "neutral"}
 
 
 def _watchlist_price_change(row: dict[str, Any], quote: dict[str, Any] | None) -> dict[str, Any]:
@@ -2032,24 +2033,118 @@ def create_app(repository: Any | None = None, store: Any | None = None,
         except Exception as error:
             LOGGER.warning("watchlist quote refresh unavailable: %s", type(error).__name__)
 
-    @private.get("/watchlist")
-    def watchlist(background_tasks: BackgroundTasks, current:AuthenticatedUser=Depends(user)):
-        rows = repository.watchlist(current.user_id)
+    def _build_watchlist_payload(
+        current: AuthenticatedUser,
+        *,
+        force_refresh: bool = False,
+        background_tasks: BackgroundTasks | None = None,
+    ):
+        rows = list(repository.watchlist(current.user_id))
+        existing_symbols = {str(row["symbol"]).upper() for row in rows if row.get("symbol")}
+        fetch_positions = getattr(repository, "positions", None)
+        if callable(fetch_positions):
+            try:
+                positions_raw = fetch_positions(current.user_id)
+            except Exception as error:
+                LOGGER.warning("watchlist held positions merge unavailable: %s", type(error).__name__)
+                positions_raw = []
+            if isinstance(positions_raw, list):
+                for pos in positions_raw:
+                    if not isinstance(pos, dict):
+                        continue
+                    try:
+                        shares = float(pos.get("shares") or 0)
+                    except (TypeError, ValueError):
+                        shares = 0.0
+                    sym = str(pos.get("symbol") or "").strip().upper()
+                    if shares <= 0 or not sym or sym in existing_symbols:
+                        continue
+                    existing_symbols.add(sym)
+                    rows.append({
+                        "symbol": sym,
+                        "stock_name": pos.get("stock_name") or pos.get("name") or sym,
+                        "tier": "HELD",
+                        "sort_order": 999999,
+                        "held": True,
+                        "auto_held": True,
+                        "in_market": pos.get("in_market", True),
+                        "market_price": pos.get("market_price"),
+                        "price_date": pos.get("price_date"),
+                        "previous_close": pos.get("previous_close"),
+                        "previous_close_date": pos.get("previous_close_date"),
+                        "price_status": pos.get("price_status") or (
+                            "persisted" if pos.get("market_price") is not None else "missing"
+                        ),
+                        "pending_note_count": 0,
+                        "target_price": None,
+                        "sync_locked": False,
+                        "currency": pos.get("currency"),
+                    })
+
         identities: dict[str, dict[str, Any]] = {}
         prices: dict[str, dict[str, Any]] = {}
+        recent_ohlcv_by_symbol: dict[str, list[dict[str, Any]]] = {}
         if rows:
+            symbols = {str(row["symbol"]).upper() for row in rows if row.get("symbol")}
             try:
-                identities = repository.stock_identities({str(row["symbol"]) for row in rows})
-                prices = quote_router.read(identities)
+                identities = repository.stock_identities(symbols)
             except Exception as error:
-                # The persisted watchlist and its stored EOD columns are still
-                # readable when the optional quote overlay fails.
-                LOGGER.warning("watchlist cached quote overlay unavailable: %s", type(error).__name__)
+                LOGGER.warning("watchlist identities unavailable: %s", type(error).__name__)
+                identities = {}
+            fetch_ohlcv = getattr(repository, "watchlist_recent_ohlcv", None)
+            if callable(fetch_ohlcv):
+                try:
+                    fetched = fetch_ohlcv(symbols, 80)
+                    recent_ohlcv_by_symbol = fetched if isinstance(fetched, dict) else {}
+                except Exception as error:
+                    LOGGER.warning("watchlist recent ohlcv unavailable: %s", type(error).__name__)
+                    recent_ohlcv_by_symbol = {}
             if identities:
-                background_tasks.add_task(refresh_watchlist_quotes_safely, identities)
+                if force_refresh:
+                    try:
+                        resolved = resolve_prices(identities, force=True)
+                        prices = resolved if isinstance(resolved, dict) else {}
+                    except Exception as error:
+                        LOGGER.warning("watchlist live quote refresh unavailable: %s", type(error).__name__)
+                        try:
+                            prices = quote_router.read(identities)
+                        except Exception:
+                            prices = {}
+                else:
+                    try:
+                        prices = quote_router.read(identities)
+                    except Exception as error:
+                        # The persisted watchlist and its stored EOD columns are still
+                        # readable when the optional quote overlay fails.
+                        LOGGER.warning("watchlist cached quote overlay unavailable: %s", type(error).__name__)
+                        prices = {}
+                    if background_tasks is not None:
+                        background_tasks.add_task(refresh_watchlist_quotes_safely, identities)
+
         result = []
         for row in rows:
-            quote = prices.get(str(row["symbol"]))
+            sym = str(row["symbol"]).upper()
+            bars = recent_ohlcv_by_symbol.get(sym) or []
+            identity = identities.get(sym) or identities.get(str(row["symbol"])) or {}
+            if row.get("auto_held"):
+                if (not row.get("stock_name") or str(row.get("stock_name")) == sym) and identity.get("name"):
+                    row = {**row, "stock_name": identity.get("name")}
+                if row.get("market_price") is None and bars:
+                    last_bar = bars[-1]
+                    prev_bar = bars[-2] if len(bars) >= 2 else None
+                    row = {
+                        **row,
+                        "market_price": last_bar.get("close"),
+                        "price_date": last_bar.get("trade_date") or last_bar.get("date"),
+                        "previous_close": prev_bar.get("close") if prev_bar else row.get("previous_close"),
+                        "previous_close_date": (
+                            prev_bar.get("trade_date") or prev_bar.get("date")
+                            if prev_bar
+                            else row.get("previous_close_date")
+                        ),
+                        "price_status": "persisted" if last_bar.get("close") is not None else "missing",
+                    }
+            quote = prices.get(sym) or prices.get(str(row["symbol"]))
             movement = _watchlist_price_change(row, quote)
             if quote:
                 row = {**row,
@@ -2063,10 +2158,10 @@ def create_app(repository: Any | None = None, store: Any | None = None,
                        "route_version": ROUTE_VERSION}
             # Supply already-authorized identity and dated official reference
             # metadata for shared visual-limit treatment, not invented quotes.
-            identity = identities.get(str(row["symbol"])) or {}
             signal = _watchlist_signal(movement.get("change_percent"), row.get("price_status"))
+            tech_vote = compute_technical_bias_vote(bars)
             result.append({
-                **row, **movement, **signal,
+                **row, **movement, **signal, **tech_vote,
                 "instrument_kind": identity.get("instrument_kind"),
                 "currency": ("TWD" if str(identity.get("market") or "").upper()
                              in {"TWSE", "TPEX", "OTC", "TPEX_UNVERIFIED"}
@@ -2077,6 +2172,14 @@ def create_app(repository: Any | None = None, store: Any | None = None,
                 ),
             })
         return jsonable_encoder(result)
+
+    @private.get("/watchlist")
+    def watchlist(background_tasks: BackgroundTasks, current:AuthenticatedUser=Depends(user)):
+        return _build_watchlist_payload(current, force_refresh=False, background_tasks=background_tasks)
+
+    @private.post("/watchlist/quotes/refresh")
+    def refresh_watchlist_quotes(current: AuthenticatedUser = Depends(user)):
+        return _build_watchlist_payload(current, force_refresh=True)
 
     @private.post("/watchlist",status_code=201)
     def follow(value:WatchlistIn,background_tasks:BackgroundTasks,current:AuthenticatedUser=Depends(user),idempotency_key:str=Depends(key)):

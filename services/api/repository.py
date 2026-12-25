@@ -657,6 +657,39 @@ class PostgresWorkspaceRepository:
                 (user_id,),
             ).fetchall()]
 
+    def watchlist_recent_ohlcv(self, symbols: set[str], limit_per_symbol: int = 80) -> dict[str, list[dict[str, Any]]]:
+        """Batch-fetch recent OHLCV bars (oldest -> newest) for watchlist 3-indicator voting."""
+        clean_symbols = sorted({str(sym).strip().upper() for sym in symbols if str(sym).strip()})
+        if not clean_symbols:
+            return {}
+        limit = max(1, min(int(limit_per_symbol), 120))
+        with self._connection() as connection:
+            rows = connection.execute(
+                """SELECT t.symbol, t.payload_json
+                   FROM unnest(%s::text[]) AS u(symbol)
+                   JOIN LATERAL (
+                       SELECT r.symbol, r.payload_json, r.sort_at
+                       FROM publication.stock_serving_recent r
+                       WHERE r.symbol = u.symbol AND r.dataset_id = 'ohlcv'
+                       ORDER BY r.sort_at DESC
+                       LIMIT %s
+                   ) t ON true
+                   ORDER BY t.symbol, t.sort_at ASC""",
+                (clean_symbols, limit),
+            ).fetchall()
+        grouped: dict[str, list[dict[str, Any]]] = {}
+        for row in rows:
+            sym = str(row["symbol"]).upper()
+            payload = row["payload_json"]
+            if isinstance(payload, str):
+                try:
+                    payload = json.loads(payload)
+                except ValueError:
+                    continue
+            if isinstance(payload, dict):
+                grouped.setdefault(sym, []).append(payload)
+        return grouped
+
     def search_watchlist_stocks(self, query: str, limit: int = 20) -> list[dict[str, Any]]:
         query = query.strip()
         if not query:
