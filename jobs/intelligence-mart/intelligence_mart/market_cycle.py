@@ -16,7 +16,8 @@ def run():
         except Exception as error:
             stock_detail_pub = {"status": "unavailable", "error_code": type(error).__name__[:64]}
     ai_insight_v2 = {"status": "disabled"}
-    if os.getenv("MART_AI_INSIGHT_V2_ENABLED", "true").lower() == "true" and os.getenv("SCREENING_DATE", "").strip():
+    # On-demand AI Assistant replaces scheduled batch LLM generation by default (2026-12-25).
+    if os.getenv("MART_AI_INSIGHT_V2_ENABLED", "false").lower() == "true" and os.getenv("SCREENING_DATE", "").strip():
         prev_as_of = os.environ.get("INSIGHT_V2_AS_OF_DATE")
         try:
             if not (prev_as_of or "").strip():

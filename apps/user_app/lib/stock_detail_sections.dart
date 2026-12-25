@@ -1,0 +1,904 @@
+// 個股頁改版核心分頁元件（2026-12-25 核定版）：
+// - 安全評估（7 項確定性規則）
+// - 股利（近 5 年填息統計＋歷年除息明細表）
+// - 基本資料（簡潔單欄鍵值表＋近期法說會收合列）
+// - 隨選 AI 助理抽屜（深色模式、4 個精選 Skill 快捷題）
+import 'package:flutter/material.dart';
+
+import 'final_visual_common.dart';
+
+const Color _accentOrange = Color(0xFFE65A1E);
+const Color _passGreen = Color(0xFF2E9B4E);
+const Color _failRed = Color(0xFFD6453A);
+const Color _borderLight = Color(0xFFE6ECF0);
+
+String _fmtMaybeNum(Object? value, {int decimals = 2, String suffix = ''}) {
+  final n = fvNumber(value);
+  if (n == null || !n.isFinite) return '—';
+  return '${n.toStringAsFixed(decimals)}$suffix';
+}
+
+String _shortDate(Object? raw) {
+  final s = fvText(raw, missing: '');
+  if (s.length >= 10) {
+    return '${s.substring(2, 4)}/${s.substring(5, 7)}/${s.substring(8, 10)}';
+  }
+  return s.isEmpty ? '—' : s;
+}
+
+/// 視圖 4：安全評估（7 項確定性體質檢核，O / X / —）。
+class FvSafetyAssessmentTab extends StatelessWidget {
+  const FvSafetyAssessmentTab({required this.safety, super.key});
+
+  final Map<String, dynamic> safety;
+
+  @override
+  Widget build(BuildContext context) {
+    final checks = fvRows(safety['checks']).map(fvMap).toList();
+    if (checks.isEmpty) {
+      return fvBoundedState('安全評估資料尚未同步（將於下次盤後自動更新）');
+    }
+    final passed = fvInt(safety['passed_count']);
+    final total = fvInt(safety['total_count']) == 0 ? 7 : fvInt(safety['total_count']);
+    final grade = fvText(safety['grade'], missing: '一般');
+    final toneColor = switch (grade) {
+      '優良' => const Color(0xFF2E9B4E),
+      '一般' => const Color(0xFF6B8FB5),
+      _ => const Color(0xFFD67A3A),
+    };
+
+    return Container(
+      key: const Key('stock-safety-tab-view'),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: _borderLight),
+      ),
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 20, 16, 16),
+            child: Column(
+              children: [
+                Container(
+                  width: 58,
+                  height: 58,
+                  decoration: BoxDecoration(
+                    color: toneColor.withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Icon(
+                    grade == '優良'
+                        ? Icons.sentiment_very_satisfied_rounded
+                        : grade == '一般'
+                            ? Icons.sentiment_neutral_rounded
+                            : Icons.sentiment_dissatisfied_rounded,
+                    size: 38,
+                    color: toneColor,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  grade,
+                  style: TextStyle(
+                    color: toneColor,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    for (var i = 0; i < total; i++)
+                      Container(
+                        width: 24,
+                        height: 9,
+                        margin: const EdgeInsets.symmetric(horizontal: 3),
+                        decoration: BoxDecoration(
+                          color: i < passed ? toneColor : const Color(0xFFE6EAEE),
+                          borderRadius: BorderRadius.circular(5),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  '符合以下 $total 項目中的 $passed 項',
+                  style: const TextStyle(color: fvMuted, fontSize: 12.5),
+                ),
+              ],
+            ),
+          ),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+            color: const Color(0xFFF1F4F7),
+            child: const Row(
+              children: [
+                Expanded(
+                  flex: 5,
+                  child: Text('評估項目',
+                      style: TextStyle(color: fvMuted, fontSize: 12, fontWeight: FontWeight.w700)),
+                ),
+                Expanded(
+                  flex: 4,
+                  child: Text('個股表現',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: fvMuted, fontSize: 12, fontWeight: FontWeight.w700)),
+                ),
+                SizedBox(
+                  width: 58,
+                  child: Text('評估標準',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: fvMuted, fontSize: 12, fontWeight: FontWeight.w700)),
+                ),
+              ],
+            ),
+          ),
+          for (var i = 0; i < checks.length; i++) ...[
+            if (i > 0) const Divider(height: 1, color: _borderLight),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+              child: Row(
+                children: [
+                  Expanded(
+                    flex: 5,
+                    child: Text(
+                      fvText(checks[i]['label']),
+                      style: const TextStyle(color: fvInk, fontSize: 13.5, fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                  Expanded(
+                    flex: 4,
+                    child: Text(
+                      fvText(checks[i]['display_value']),
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(color: fvInk, fontSize: 13.5, fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                  SizedBox(
+                    width: 58,
+                    child: Center(
+                      child: switch (fvText(checks[i]['status'], missing: 'insufficient_data')) {
+                        'pass' => const Text(
+                            '○',
+                            style: TextStyle(color: _passGreen, fontSize: 22, fontWeight: FontWeight.w900),
+                          ),
+                        'fail' => const Text(
+                            '✕',
+                            style: TextStyle(color: _failRed, fontSize: 20, fontWeight: FontWeight.w900),
+                          ),
+                        _ => const Text(
+                            '—',
+                            style: TextStyle(color: fvMuted, fontSize: 18, fontWeight: FontWeight.w700),
+                          ),
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 4, 14, 12),
+            child: Text(
+              '確定性規則評估（基準日 ${fvText(safety['as_of_date'])}）；官方歷史不足之項目以「—」誠實標示。',
+              style: const TextStyle(color: fvMuted, fontSize: 10.5),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 視圖 6：股利（近 5 年填息統計＋歷年除息／除權明細表）。
+class FvDividendTab extends StatefulWidget {
+  const FvDividendTab({required this.dividends, super.key});
+
+  final Map<String, dynamic> dividends;
+
+  @override
+  State<FvDividendTab> createState() => _FvDividendTabState();
+}
+
+class _FvDividendTabState extends State<FvDividendTab> {
+  String mode = 'cash'; // cash | stock | policy
+
+  @override
+  Widget build(BuildContext context) {
+    final fillRate = fvNumber(widget.dividends['fill_rate_5y_pct']);
+    final avgFillDays = fvNumber(widget.dividends['avg_fill_days_5y']);
+    final consecYears = fvInt(widget.dividends['consecutive_dividend_years']);
+    final history = fvRows(widget.dividends['history']).map(fvMap).toList();
+    final filtered = switch (mode) {
+      'stock' => history.where((r) => (fvNumber(r['stock_dividend_ratio']) ?? 0) > 0).toList(),
+      'cash' => history.where((r) => (fvNumber(r['cash_dividend_per_share']) ?? 0) > 0).toList(),
+      _ => history,
+    };
+
+    return Container(
+      key: const Key('stock-dividend-tab-view'),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: _borderLight),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 12, 12, 10),
+            child: Wrap(
+              alignment: WrapAlignment.center,
+              spacing: 8,
+              children: [
+                for (final entry in const {
+                  'policy': '股利政策',
+                  'cash': '除息日',
+                  'stock': '除權日',
+                }.entries)
+                  ChoiceChip(
+                    label: Text(entry.value),
+                    selected: mode == entry.key,
+                    selectedColor: _accentOrange,
+                    labelStyle: TextStyle(
+                      color: mode == entry.key ? Colors.white : fvInk,
+                      fontWeight: FontWeight.w700,
+                      fontSize: 12.5,
+                    ),
+                    onSelected: (_) => setState(() => mode = entry.key),
+                  ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 2, 14, 14),
+            child: Row(
+              children: [
+                Expanded(
+                  child: _kpiBox(
+                    '填息機率(近5年)',
+                    fillRate == null ? '—' : '${fillRate.toStringAsFixed(0)}%',
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: _kpiBox(
+                    mode == 'policy' ? '連續配息年數' : '填息所需天數(近5年)',
+                    mode == 'policy'
+                        ? (consecYears > 0 ? '$consecYears 年' : '—')
+                        : (avgFillDays == null ? '—' : '${avgFillDays.toStringAsFixed(avgFillDays % 1 == 0 ? 0 : 1)} 天'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (filtered.isEmpty)
+            const Padding(
+              padding: EdgeInsets.all(18),
+              child: Center(
+                child: Text('尚無對應除權息紀錄', style: TextStyle(color: fvMuted, fontSize: 13)),
+              ),
+            )
+          else
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minWidth: 360),
+                child: Table(
+                  defaultColumnWidth: const IntrinsicColumnWidth(),
+                  children: [
+                    TableRow(
+                      decoration: const BoxDecoration(color: Color(0xFF6F7C86)),
+                      children: [
+                        for (final h in const ['除息/權日', '現金', '股票', '參考價', '填息', '發放日'])
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8),
+                            child: Text(
+                              h,
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                    for (var i = 0; i < filtered.length; i++)
+                      TableRow(
+                        decoration: BoxDecoration(
+                          color: i.isEven ? Colors.white : const Color(0xFFF8FAFB),
+                        ),
+                        children: [
+                          for (final v in [
+                            _shortDate(filtered[i]['ex_date']),
+                            _fmtMaybeNum(filtered[i]['cash_dividend_per_share']),
+                            _fmtMaybeNum(filtered[i]['stock_dividend_ratio'], decimals: 3),
+                            _fmtMaybeNum(filtered[i]['ex_reference_price']),
+                            switch (fvText(filtered[i]['fill_status'], missing: '')) {
+                              'filled' => '${fvText(filtered[i]['fill_days'])}天',
+                              'unfilled' => '未填',
+                              'upcoming' => '待除',
+                              _ => '—',
+                            },
+                            _shortDate(filtered[i]['payment_date']),
+                          ])
+                            Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
+                              child: Text(
+                                v,
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(color: fvInk, fontSize: 12),
+                              ),
+                            ),
+                        ],
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          const Padding(
+            padding: EdgeInsets.fromLTRB(12, 8, 12, 12),
+            child: Text(
+              '來源：TWSE/TPEx 官方除權息紀錄與已發布日 K（以除息前一日收盤價認定填息）。',
+              style: TextStyle(color: fvMuted, fontSize: 10.5),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _kpiBox(String label, String value) => Container(
+        padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
+        decoration: BoxDecoration(
+          color: const Color(0xFFF8FAFC),
+          borderRadius: BorderRadius.circular(10),
+          border: const Border(bottom: BorderSide(color: _accentOrange, width: 2.5)),
+        ),
+        child: Column(
+          children: [
+            Text(label, style: const TextStyle(color: fvMuted, fontSize: 11.5)),
+            const SizedBox(height: 4),
+            Text(
+              value,
+              style: const TextStyle(
+                color: Color(0xFF1A2A3A),
+                fontSize: 22,
+                fontWeight: FontWeight.w900,
+              ),
+            ),
+          ],
+        ),
+      );
+}
+
+/// 視圖 8：基本資料（簡潔單欄鍵值表＋近期法說會收合列）。
+class FvCompanyProfileTable extends StatelessWidget {
+  const FvCompanyProfileTable({
+    required this.profile,
+    required this.financialRatios,
+    required this.conferences,
+    required this.safety,
+    this.latestClose,
+    super.key,
+  });
+
+  final Map<String, dynamic> profile;
+  final Map<String, dynamic> financialRatios;
+  final Map<String, dynamic> conferences;
+  final Map<String, dynamic> safety;
+  final double? latestClose;
+
+  @override
+  Widget build(BuildContext context) {
+    final capitalTwd = fvNumber(profile['paid_in_capital_twd']);
+    final capitalYi = capitalTwd != null && capitalTwd > 0
+        ? '${(capitalTwd / 1e8).toStringAsFixed(1)} 億'
+        : '—';
+    final issuedShares = fvNumber(profile['issued_shares']);
+    final marketCapYi = (issuedShares != null &&
+            issuedShares > 0 &&
+            latestClose != null &&
+            latestClose! > 0)
+        ? '${(issuedShares * latestClose! / 1e8).toStringAsFixed(0)} 億'
+        : '—';
+    final listingRaw = fvText(profile['listing_date'], missing: '');
+    final listingDate = DateTime.tryParse(listingRaw);
+    final yearsListed = listingDate == null
+        ? '—'
+        : '${((DateTime.now().difference(listingDate).inDays) / 365.25).clamp(0, 200).toStringAsFixed(0)} 年';
+    final marketRaw = fvText(profile['market']);
+    final marketLabel = switch (marketRaw) {
+      'TWSE' => '上市',
+      'TPEX' => '上櫃',
+      _ => marketRaw,
+    };
+    final latestRatio = fvMap(financialRatios['latest']);
+    final bvps = fvNumber(latestRatio['book_value_per_share']);
+    final pb = (latestClose != null && bvps != null && bvps > 0)
+        ? (latestClose! / bvps)
+        : null;
+    final yieldCheck = fvRows(safety['checks'])
+        .map(fvMap)
+        .firstWhere((c) => c['rule_id'] == 'cash_yield_gt_4', orElse: () => {});
+    final yieldText = fvText(yieldCheck['display_value'], missing: '—');
+
+    final rows = <(String, String)>[
+      ('產業', fvText(profile['industry_name'])),
+      ('營業項目', fvText(profile['business_summary'], missing: '—')),
+      ('上市/上櫃', marketLabel),
+      ('上市上櫃年數', yearsListed),
+      ('股本', capitalYi),
+      ('市值', marketCapYi),
+      ('淨值', bvps == null ? '—' : '${bvps.toStringAsFixed(2)} 元'),
+      ('股價淨值比', pb == null ? '—' : '${pb.toStringAsFixed(2)} 倍'),
+      ('最新殖利率', yieldText),
+    ];
+    final confEvents = fvRows(conferences['events']).map(fvMap).toList();
+
+    return Column(
+      key: const Key('stock-profile-table-view'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: _borderLight),
+          ),
+          child: Column(
+            children: [
+              for (var i = 0; i < rows.length; i++) ...[
+                if (i > 0) const Divider(height: 1, color: _borderLight),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      SizedBox(
+                        width: 112,
+                        child: Text(
+                          rows[i].$1,
+                          style: const TextStyle(color: fvMuted, fontSize: 13),
+                        ),
+                      ),
+                      Expanded(
+                        child: Text(
+                          rows[i].$2,
+                          textAlign: TextAlign.right,
+                          style: const TextStyle(
+                            color: fvInk,
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        if (confEvents.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          Container(
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: _borderLight),
+            ),
+            child: ExpansionTile(
+              tilePadding: const EdgeInsets.symmetric(horizontal: 14),
+              title: Text(
+                '近期法說會與重大公告（最新 ${confEvents.take(5).length} 筆）',
+                style: const TextStyle(color: fvInk, fontSize: 13.5, fontWeight: FontWeight.w700),
+              ),
+              children: [
+                for (final ev in confEvents.reversed.take(5))
+                  ListTile(
+                    dense: true,
+                    title: Text(fvText(ev['subject']), style: const TextStyle(fontSize: 12.5)),
+                    subtitle: Text(fvText(ev['conference_date']), style: const TextStyle(fontSize: 11)),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+/// 視圖 9：隨選 AI 助理服務抽屜（深色模式、4 大精選 Skill、接通 /api/v1/me/ai-assistant/ask）。
+class FvAiAssistantSheet extends StatefulWidget {
+  const FvAiAssistantSheet({
+    required this.api,
+    required this.symbol,
+    required this.stockName,
+    required this.safety,
+    required this.dividends,
+    required this.header,
+    super.key,
+  });
+
+  final dynamic api;
+  final String symbol;
+  final String stockName;
+  final Map<String, dynamic> safety;
+  final Map<String, dynamic> dividends;
+  final Map<String, dynamic> header;
+
+  @override
+  State<FvAiAssistantSheet> createState() => _FvAiAssistantSheetState();
+}
+
+class _FvAiAssistantSheetState extends State<FvAiAssistantSheet> {
+  final TextEditingController _input = TextEditingController();
+  late String _replyText;
+  String _activeSkill = 'overview';
+  String _modeLabel = '確定性摘要';
+  bool _loading = false;
+  int _followUpBatch = 0;
+  bool? _feedbackUp;
+  List<String> _followUps = const [
+    '最近為什麼漲？為什麼跌？',
+    'K線與均線重點是什麼？',
+    '最新營收、EPS 與體質評估重點？',
+    '一句話看多空關鍵／風險與失效條件',
+  ];
+
+  static const _followUpPools = <List<String>>[
+    [
+      '最近為什麼漲？為什麼跌？',
+      'K線與均線重點是什麼？',
+      '最新營收、EPS 與體質評估重點？',
+    ],
+    [
+      '一句話看多空關鍵／風險與失效條件',
+      '這檔近 5 年填息與配息穩定嗎？',
+      '目前的本業佔比與 ROA 有哪些留意點？',
+    ],
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    _replyText = _buildDeterministicPreview('overview');
+  }
+
+  @override
+  void dispose() {
+    _input.dispose();
+    super.dispose();
+  }
+
+  String _skillForQuestion(String text) {
+    if (text.contains('為什麼漲') || text.contains('為什麼跌')) return 'change';
+    if (text.contains('K線') || text.contains('均線')) return 'technical';
+    if (text.contains('營收') || text.contains('EPS') || text.contains('體質') || text.contains('填息') || text.contains('ROA')) return 'safety';
+    if (text.contains('多空') || text.contains('失效條件')) return 'bull_bear';
+    return 'custom';
+  }
+
+  String _buildDeterministicPreview(String skill) {
+    final name = widget.stockName;
+    final close = fvText(widget.header['close'], missing: '—');
+    final pct = fvNumber(widget.header['change_percent']);
+    final pctText = pct == null ? '—' : '${(pct * 100).toStringAsFixed(2)}%';
+    final passed = fvInt(widget.safety['passed_count']);
+    final total = fvInt(widget.safety['total_count']) == 0 ? 7 : fvInt(widget.safety['total_count']);
+    final grade = fvText(widget.safety['grade'], missing: '一般');
+    final fillRate = fvNumber(widget.dividends['fill_rate_5y_pct']);
+    final fillText = fillRate == null ? '資料不足' : '${fillRate.toStringAsFixed(0)}%';
+    return '依最新確定性資料摘要：$name（${widget.symbol}）最新報價 $close 元（$pctText），'
+        '安全評估符合 $passed/$total 項（$grade），近 5 年填息率 $fillText。\n'
+        '點選下方 Skill 或直接提問，立即呼叫隨選 AI 助理（已停用盤後批次抓取）。';
+  }
+
+  Future<void> _askSkill(String skill, {String question = ''}) async {
+    if (_loading) return;
+    setState(() {
+      _activeSkill = skill;
+      _loading = true;
+      _feedbackUp = null;
+    });
+    try {
+      final res = fvMap(
+        await widget.api
+            .post('/api/v1/me/ai-assistant/ask', {
+              'symbol': widget.symbol,
+              'skill': skill,
+              'question': question,
+              'stream': false,
+            })
+            .timeout(const Duration(seconds: 45)),
+      );
+      if (!mounted) return;
+      final answer = fvText(res['answer'], missing: '');
+      final mode = fvText(res['mode'], missing: 'deterministic_fallback');
+      final remoteFollowUps = fvRows(res['follow_ups'])
+          .map((e) => e.toString().trim())
+          .where((e) => e.isNotEmpty)
+          .toList();
+      setState(() {
+        _replyText = answer.isNotEmpty ? answer : _buildDeterministicPreview(skill);
+        _modeLabel = switch (mode) {
+          'ai_assistant' => 'AI 助理',
+          'cache_hit' => '快取秒回',
+          _ => '確定性摘要',
+        };
+        if (remoteFollowUps.isNotEmpty) _followUps = remoteFollowUps;
+      });
+    } catch (err) {
+      if (!mounted) return;
+      final msg = err.toString().contains('429')
+          ? '今日 AI 助理提問次數已達上限，請明日再試或先檢視確定性數據分頁。'
+          : '暫時無法連線 AI 助理，已顯示確定性摘要：\n${_buildDeterministicPreview(skill)}';
+      setState(() {
+        _replyText = msg;
+        _modeLabel = '確定性摘要';
+      });
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
+    final visibleFollowUps = _followUps.isNotEmpty && _followUpBatch == 0
+        ? _followUps.take(3).toList()
+        : _followUpPools[_followUpBatch % _followUpPools.length];
+
+    return Container(
+      key: const Key('ai-assistant-sheet'),
+      padding: EdgeInsets.fromLTRB(16, 12, 16, 14 + bottomInset),
+      decoration: const BoxDecoration(
+        color: Color(0xFF1A1A1C),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  const Icon(Icons.info_outline, color: Colors.white54, size: 20),
+                  const Spacer(),
+                  const Text(
+                    'AI 助理',
+                    style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w800),
+                  ),
+                  const SizedBox(width: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF2D2D32),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      '${widget.stockName} ${widget.symbol}',
+                      style: const TextStyle(color: Colors.white70, fontSize: 11.5),
+                    ),
+                  ),
+                  const Spacer(),
+                  IconButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                    icon: const Icon(Icons.close, color: Colors.white70),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF26262A),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (_loading)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 8),
+                        child: Row(
+                          children: [
+                            SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: _accentOrange,
+                              ),
+                            ),
+                            SizedBox(width: 10),
+                            Text('正在分析確定性數據…',
+                                style: TextStyle(color: Colors.white70, fontSize: 13)),
+                          ],
+                        ),
+                      )
+                    else
+                      Text(
+                        _replyText,
+                        style: const TextStyle(color: Colors.white, fontSize: 13.5, height: 1.5),
+                      ),
+                    const SizedBox(height: 6),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF34343A),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(
+                            _modeLabel,
+                            style: const TextStyle(color: Colors.white60, fontSize: 10.5),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+              const Text('延伸議題（4 大精選 Skill）', style: TextStyle(color: Colors.white60, fontSize: 12)),
+              const SizedBox(height: 8),
+              for (final item in const [
+                ('change', '最近為什麼漲？為什麼跌？'),
+                ('technical', 'K線與均線重點是什麼？'),
+                ('safety', '最新營收、EPS 與體質評估重點？'),
+                ('bull_bear', '一句話看多空關鍵／風險與失效條件'),
+              ])
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 7),
+                  child: InkWell(
+                    key: Key('ai-skill-chip-${item.$1}'),
+                    borderRadius: BorderRadius.circular(12),
+                    onTap: _loading ? null : () => _askSkill(item.$1, question: item.$2),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
+                      decoration: BoxDecoration(
+                        color: _activeSkill == item.$1
+                            ? const Color(0xFF3A3028)
+                            : const Color(0xFF26262A),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: _activeSkill == item.$1 ? _accentOrange : Colors.transparent,
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              item.$2,
+                              style: const TextStyle(color: Colors.white, fontSize: 13),
+                            ),
+                          ),
+                          const Icon(Icons.chevron_right, color: Colors.white38, size: 18),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              const SizedBox(height: 6),
+              Container(
+                padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF222226),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('你可能還想問',
+                        style: TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w700)),
+                    for (final q in visibleFollowUps)
+                      InkWell(
+                        onTap: _loading ? null : () => _askSkill(_skillForQuestion(q), question: q),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 7),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(q, style: const TextStyle(color: Colors.white, fontSize: 12.5)),
+                              ),
+                              const Icon(Icons.chevron_right, color: Colors.white38, size: 16),
+                            ],
+                          ),
+                        ),
+                      ),
+                    TextButton.icon(
+                      onPressed: () => setState(() => _followUpBatch = (_followUpBatch + 1) % _followUpPools.length),
+                      icon: const Icon(Icons.refresh, size: 16, color: Colors.white60),
+                      label: const Text('換一批問題', style: TextStyle(color: Colors.white60, fontSize: 12)),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 6),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const Text(
+                    '資料僅供研究參考，不構成買賣建議。',
+                    style: TextStyle(color: Colors.white38, fontSize: 11),
+                  ),
+                  const SizedBox(width: 8),
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () => setState(() => _feedbackUp = true),
+                    icon: Icon(
+                      Icons.thumb_up_outlined,
+                      size: 16,
+                      color: _feedbackUp == true ? _accentOrange : Colors.white38,
+                    ),
+                  ),
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () => setState(() => _feedbackUp = false),
+                    icon: Icon(
+                      Icons.thumb_down_outlined,
+                      size: 16,
+                      color: _feedbackUp == false ? _accentOrange : Colors.white38,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _input,
+                      style: const TextStyle(color: Colors.white, fontSize: 13.5),
+                      onSubmitted: (val) {
+                        final q = val.trim();
+                        if (q.isEmpty) return;
+                        _input.clear();
+                        _askSkill('custom', question: q);
+                      },
+                      decoration: InputDecoration(
+                        hintText: '輸入你想了解的個股問題…',
+                        hintStyle: const TextStyle(color: Colors.white38, fontSize: 12.5),
+                        filled: true,
+                        fillColor: const Color(0xFF2A2A2E),
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(22),
+                          borderSide: BorderSide.none,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  IconButton.filled(
+                    style: IconButton.styleFrom(backgroundColor: _accentOrange),
+                    onPressed: _loading
+                        ? null
+                        : () {
+                            final q = _input.text.trim();
+                            if (q.isEmpty) return;
+                            _input.clear();
+                            _askSkill('custom', question: q);
+                          },
+                    icon: const Icon(Icons.arrow_upward, color: Colors.white),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

@@ -264,10 +264,7 @@ void main() {
     });
     await tester.pumpWidget(MaterialApp(home: FinalStockDetailPage(api: api, symbol: '2330')));
     await tester.pumpAndSettle();
-    await stockSection(tester, 'fundamentals_ai');
-    await tester.ensureVisible(find.byKey(const Key('subtab-chips')));
-    await tester.tap(find.byKey(const Key('subtab-chips')));
-    await tester.pumpAndSettle();
+    await stockSection(tester, 'chips_valuation');
     await tester.ensureVisible(find.byKey(const Key('visual-tab-margin_balance')));
     await tester.tap(find.byKey(const Key('visual-tab-margin_balance')));
     await tester.pumpAndSettle();

@@ -2,8 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import 'final_analysis.dart';
-import 'final_changes.dart';
 import 'final_charts.dart' show FvPeRiverChart, fvChartNumber;
 import 'final_perf.dart';
 import 'final_stock_detail_v2.dart';
@@ -11,7 +9,9 @@ import 'final_stock_fundamentals.dart';
 import 'final_visual_common.dart';
 import 'final_visual_series.dart';
 import 'main.dart' as legacy;
+import 'stock_detail_sections.dart';
 import 'stock_order_book.dart';
+import 'stock_overview_cache.dart';
 import 'stock_technical_summary.dart';
 
 int _usableVisualSeriesPoints(Map<String, dynamic> series) {
@@ -125,7 +125,6 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
   final scrollController = ScrollController();
 
   Timer? quoteTimer;
-  Timer? _insightPollTimer;
   bool foreground = true;
   bool loading = true;
   bool klineLoading = false;
@@ -135,9 +134,11 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
   int requestEpoch = 0;
   final requestVersions = <String, int>{};
 
-  // 清爽 3 分頁：longterm（預設）｜intraday｜fundamentals_ai
-  String section = 'longterm';
-  // fundamentals_ai 子分類（僅普通股）
+  // 單層 7 分頁（2026-12-25 核定版）：intraday｜kline（預設）｜safety｜chips_valuation｜dividend｜financials｜profile
+  String section = 'kline';
+  // 籌碼估值與財報子切換
+  String chipsValMode = 'chips'; // chips | valuation
+  String finMode = 'revenue'; // revenue | eps
   String subTab = 'revenue_eps';
   String pricePeriod = 'day';
   int windowBars = 60;
@@ -153,12 +154,9 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
   String? _backfillStatus;
   DateTime? _manualBackfillAt;
 
-  // 自選清單切換與 AI 洞察手動重算
+  // 自選清單切換
   bool _watchlistBusy = false;
   bool _watchlistChanged = false;
-  bool _refreshingInsight = false;
-  String? _insightRefreshError;
-  int _insightPollCount = 0;
 
   bool get marketHours {
     final taipei = DateTime.now().toUtc().add(const Duration(hours: 8));
@@ -226,10 +224,6 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
     if (oldWidget.symbol != widget.symbol ||
         !identical(oldWidget.api, widget.api)) {
       quoteTimer?.cancel();
-      _insightPollTimer?.cancel();
-      _refreshingInsight = false;
-      _insightRefreshError = null;
-      _insightPollCount = 0;
       _watchlistBusy = false;
       _watchlistChanged = false;
       _intradayFuture = null;
@@ -246,7 +240,9 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
       errors.clear();
       klineRequested = false;
       klineLoading = false;
-      section = 'longterm';
+      section = 'kline';
+      chipsValMode = 'chips';
+      finMode = 'revenue';
       subTab = 'revenue_eps';
       pricePeriod = 'day';
       windowBars = 60;
@@ -307,7 +303,6 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
   @override
   void dispose() {
     quoteTimer?.cancel();
-    _insightPollTimer?.cancel();
     scrollController.dispose();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
@@ -359,27 +354,97 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
     return parseStockBars(fvRows(fvMap(values['price-$period'])['bars']));
   }
 
-  Future<void> loadPrimary() async {
+  void _applyOverviewPayload(Map<String, dynamic> overview) {
+    if (overview['header'] is Map) {
+      values['header'] = fvMap(overview['header']);
+      errors.remove('header');
+    }
+    if (overview['detail_v2'] is Map) {
+      values['detail-v2'] = fvMap(overview['detail_v2']);
+      errors.remove('detail-v2');
+    }
+    if (overview['price_day'] is Map) {
+      values['price-day'] = fvMap(overview['price_day']);
+      errors.remove('price-day');
+      klineRequested = true;
+      klineLoading = false;
+    }
+    if (overview['dividends_v1'] is Map) {
+      values['dividends-v1'] = fvMap(overview['dividends_v1']);
+    }
+    if (overview['safety_v1'] is Map) {
+      values['safety-v1'] = fvMap(overview['safety_v1']);
+    }
+  }
+
+  Future<void> loadPrimary({bool force = false}) async {
     final generation = ++primaryGeneration;
+    final epoch = requestEpoch;
+    final requestedSymbol = widget.symbol;
+    final enc = Uri.encodeComponent(requestedSymbol);
     final stopwatch = Stopwatch()..start();
+
+    if (!force) {
+      final cached = StockOverviewCache.get(widget.api, requestedSymbol);
+      if (cached != null) {
+        if (mounted) {
+          setState(() {
+            _applyOverviewPayload(cached);
+            loading = false;
+          });
+        }
+        unawaited(safe('context', '/api/v1/me/stocks/$enc/context'));
+        unawaited(loadHoldings());
+        return;
+      }
+    } else {
+      StockOverviewCache.invalidate(widget.api, requestedSymbol);
+    }
+
     if (mounted) setState(() => loading = true);
-    final enc = Uri.encodeComponent(widget.symbol);
-    unawaited(safe('changes', '/api/v1/me/analysis/$enc/changes'));
-    unawaited(safe('health', '/api/v1/public/stock-health/$enc'));
-    unawaited(safe('detail-v2', '/api/v1/public/stocks/$enc/detail-v2'));
     unawaited(safe('context', '/api/v1/me/stocks/$enc/context'));
-    unawaited(loadKline());
+    unawaited(loadHoldings());
     try {
-      await Future.wait([
-        safe('header', '/api/v1/public/stock-header/$enc'),
-        loadHoldings(),
-      ]);
+      // Single aggregated overview call replaces 7 parallel fan-out requests.
+      final res = await widget.api
+          .get('/api/v1/public/stocks/$enc/overview')
+          .timeout(const Duration(seconds: 9));
+      if (mounted &&
+          epoch == requestEpoch &&
+          widget.symbol == requestedSymbol &&
+          res is Map &&
+          res['schema_version'] == 'stock-overview.v1') {
+        final overview = fvMap(res);
+        StockOverviewCache.put(widget.api, requestedSymbol, overview);
+        setState(() {
+          _applyOverviewPayload(overview);
+          loading = false;
+        });
+        stopwatch.stop();
+        FinalPerf.recordCore('stock-detail', stopwatch.elapsed);
+        return;
+      }
+    } catch (_) {
+      // Fall back to legacy routes when connected to an older API revision.
+    }
+    if (!mounted || epoch != requestEpoch || widget.symbol != requestedSymbol) {
+      return;
+    }
+    try {
+      unawaited(safe('detail-v2', '/api/v1/public/stocks/$enc/detail-v2'));
+      unawaited(loadKline());
+      await safe('header', '/api/v1/public/stock-header/$enc');
     } finally {
       stopwatch.stop();
       FinalPerf.recordCore('stock-detail', stopwatch.elapsed);
       if (mounted && generation == primaryGeneration) {
         setState(() => loading = false);
       }
+    }
+    stopwatch.stop();
+    FinalPerf.recordCore('stock-detail', stopwatch.elapsed);
+    if (mounted && generation == primaryGeneration) {
+      setState(() => loading = false);
     }
   }
 
@@ -528,8 +593,16 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
   void openSection(String next) {
     setState(() {
       section = next;
-      if (next == 'fundamentals_ai' && !_nonEquity) {
-        _activateSubTab(subTab);
+      if (next == 'chips_valuation' && !_nonEquity) {
+        if (chipsValMode == 'valuation') {
+          _activateSubTab('valuation');
+        } else {
+          _activateSubTab('chips');
+        }
+      } else if (next == 'financials' && !_nonEquity) {
+        subTab = 'revenue_eps';
+        selectedVisual = finMode;
+        unawaited(openVisual(finMode, setVisual: false));
       }
     });
     if (next == 'intraday') {
@@ -545,6 +618,22 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
       }
     }
     if (scrollController.hasClients) scrollController.jumpTo(0);
+  }
+
+  void _openAiAssistant(String name) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => FvAiAssistantSheet(
+        api: widget.api,
+        symbol: widget.symbol,
+        stockName: name,
+        safety: fvMap(values['safety-v1']),
+        dividends: fvMap(values['dividends-v1']),
+        header: fvMap(values['header']),
+      ),
+    );
   }
 
   void _activateSubTab(String next) {
@@ -737,78 +826,6 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
     );
   }
 
-  String _currentInsightGeneratedAt() {
-    final v2 = fvMap(fvMap(values['changes'])['insight_v2']);
-    return fvText(fvMap(v2['generation_meta'])['generated_at'], missing: '');
-  }
-
-  Future<void> _refreshInsightV2() async {
-    if (_refreshingInsight) return;
-    _insightPollTimer?.cancel();
-    final baselineTs = _currentInsightGeneratedAt();
-    final requestedSymbol = widget.symbol;
-    final epoch = requestEpoch;
-    setState(() {
-      _refreshingInsight = true;
-      _insightRefreshError = null;
-      _insightPollCount = 0;
-    });
-    try {
-      await widget.api
-          .post(
-            '/api/v1/me/analysis/${Uri.encodeComponent(requestedSymbol)}/insight-v2/refresh',
-            {},
-          )
-          .timeout(const Duration(seconds: 15));
-      if (!mounted || epoch != requestEpoch || widget.symbol != requestedSymbol) {
-        return;
-      }
-      _insightPollTimer =
-          Timer.periodic(const Duration(seconds: 4), (timer) async {
-        if (!mounted ||
-            epoch != requestEpoch ||
-            widget.symbol != requestedSymbol) {
-          timer.cancel();
-          return;
-        }
-        _insightPollCount += 1;
-        await safe(
-          'changes',
-          '/api/v1/me/analysis/${Uri.encodeComponent(requestedSymbol)}/changes',
-        );
-        if (!mounted ||
-            epoch != requestEpoch ||
-            widget.symbol != requestedSymbol) {
-          timer.cancel();
-          return;
-        }
-        final updatedTs = _currentInsightGeneratedAt();
-        if (updatedTs.isNotEmpty && updatedTs != baselineTs) {
-          timer.cancel();
-          setState(() {
-            _refreshingInsight = false;
-            _insightRefreshError = null;
-          });
-        } else if (_insightPollCount >= 12) {
-          timer.cancel();
-          setState(() {
-            _refreshingInsight = false;
-            _insightRefreshError = 'AI 洞察仍在背景處理中，請稍後重新整理查看。';
-          });
-        }
-      });
-    } catch (e) {
-      if (!mounted || epoch != requestEpoch || widget.symbol != requestedSymbol) {
-        return;
-      }
-      final msg = e.toString().replaceFirst('Exception: ', '').trim();
-      setState(() {
-        _refreshingInsight = false;
-        _insightRefreshError = msg.isEmpty ? 'AI 洞察更新暫時無法送出，請稍後再試。' : msg;
-      });
-    }
-  }
-
   Future<void> _toggleWatchlist() async {
     if (_watchlistBusy) return;
     final symbol = widget.symbol;
@@ -936,7 +953,6 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
     required StockTechnicalSummary summary,
     required Map<String, dynamic> contextData,
     required Map<String, dynamic> detailV2,
-    required Map<String, dynamic> changesData,
   }) {
     final nextDiv = contextData['next_dividend'] is Map
         ? fvMap(contextData['next_dividend'])
@@ -964,8 +980,10 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
             .difference(DateTime(taipeiToday.year, taipeiToday.month, taipeiToday.day))
             .inDays;
 
-    final aiV2 = fvMap(changesData['insight_v2']);
-    final aiState = fvText(fvMap(aiV2['summary_30s'])['current_state'], missing: '');
+    final safetyData = fvMap(values['safety-v1']);
+    final safetyPassedBadge = safetyData['passed_count'] != null && !_nonEquity
+        ? '${fvInt(safetyData['passed_count'])}/${fvInt(safetyData['total_count']) == 0 ? 7 : fvInt(safetyData['total_count'])} ${fvText(safetyData['grade'], missing: '一般')}'
+        : null;
 
     final macd = summary.latestMacd;
     final macdOsc = macd?.osc;
@@ -1344,29 +1362,27 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
               ],
             ),
           ],
-          if (aiState.isNotEmpty) ...[
+          if (safetyPassedBadge != null) ...[
             const SizedBox(height: 8),
             InkWell(
-              onTap: () => openSection('fundamentals_ai'),
+              onTap: () => openSection('safety'),
               borderRadius: BorderRadius.circular(10),
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                 decoration: BoxDecoration(
                   color: fvCleanTileBg,
                   borderRadius: BorderRadius.circular(10),
                 ),
                 child: Row(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Icon(Icons.auto_awesome, color: fvTeal, size: 15),
+                    const Icon(Icons.verified_user_outlined, color: fvTeal, size: 15),
                     const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        'AI 速讀：$aiState',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(color: fvInk, fontSize: 12),
-                      ),
+                    Text(
+                      '安全評估：$safetyPassedBadge',
+                      style: const TextStyle(color: fvInk, fontSize: 12, fontWeight: FontWeight.w700),
                     ),
+                    const SizedBox(width: 4),
                     const Icon(Icons.chevron_right, color: fvMuted, size: 16),
                   ],
                 ),
@@ -1378,56 +1394,73 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
     );
   }
 
-  Widget _buildMainTabs(bool nonEquity) => Container(
-        margin: const EdgeInsets.only(bottom: 10),
-        padding: const EdgeInsets.all(4),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: fvCleanCardBorder),
-        ),
+  Widget _buildMainTabs(bool nonEquity) {
+    final tabs = nonEquity
+        ? const <String, String>{
+            'intraday': '走勢',
+            'kline': 'K線',
+            'dividend': '股利',
+            'profile': '基本資料',
+          }
+        : const <String, String>{
+            'intraday': '走勢',
+            'kline': 'K線',
+            'safety': '安全評估',
+            'chips_valuation': '籌碼估值',
+            'dividend': '股利',
+            'financials': '財報',
+            'profile': '基本資料',
+          };
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      decoration: const BoxDecoration(
+        color: Colors.white,
+        border: Border(bottom: BorderSide(color: fvCleanCardBorder)),
+      ),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
         child: Row(
           children: [
-            for (final entry in <String, String>{
-              'longterm': '長期走勢',
-              'intraday': '盤中',
-              'fundamentals_ai': nonEquity ? 'AI 洞察' : '基本與 AI',
-            }.entries)
-              Expanded(
-                child: InkWell(
-                  key: Key('stock-section-${entry.key}'),
-                  borderRadius: BorderRadius.circular(10),
-                  onTap: () => openSection(entry.key),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(vertical: 9),
-                    decoration: BoxDecoration(
-                      color: section == entry.key ? fvTeal : Colors.transparent,
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Center(
-                      child: Text(
-                        entry.value,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: section == entry.key ? Colors.white : fvInk,
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w800,
-                        ),
+            for (final entry in tabs.entries)
+              InkWell(
+                key: Key('stock-section-${entry.key}'),
+                onTap: () => openSection(entry.key),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                  decoration: BoxDecoration(
+                    border: Border(
+                      bottom: BorderSide(
+                        color: section == entry.key
+                            ? const Color(0xFFE65A1E)
+                            : Colors.transparent,
+                        width: 2.5,
                       ),
+                    ),
+                  ),
+                  child: Text(
+                    entry.value,
+                    maxLines: 1,
+                    style: TextStyle(
+                      color: section == entry.key
+                          ? const Color(0xFFE65A1E)
+                          : fvMuted,
+                      fontSize: 14,
+                      fontWeight: section == entry.key
+                          ? FontWeight.w800
+                          : FontWeight.w600,
                     ),
                   ),
                 ),
               ),
           ],
         ),
-      );
+      ),
+    );
+  }
 
-  Widget _buildLongtermTab({
+  Widget _buildKlineTab({
     required StockTechnicalSummary dailySummary,
     required Map<String, dynamic> contextData,
-    required Map<String, dynamic> detailV2,
-    required Map<String, dynamic> changesData,
   }) {
     final activeBars = _barsForPeriod(pricePeriod);
     final loadingPeriod =
@@ -1441,10 +1474,6 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
     final prevDiv = contextData['previous_dividend'] is Map
         ? fvMap(contextData['previous_dividend'])
         : null;
-    final aiV2 = fvMap(changesData['insight_v2']);
-    final aiSummary = fvMap(aiV2['summary_30s']);
-    final conf = fvMap(detailV2['investor_conferences_v1']);
-    final confEvents = fvRows(conf['events']);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1495,62 +1524,133 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
             previousDividend: prevDiv,
           ),
         ],
-        if (aiSummary.isNotEmpty || confEvents.isNotEmpty)
-          Container(
-            margin: const EdgeInsets.only(bottom: 10),
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: fvCleanCardBorder),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 4,
-                  alignment: WrapAlignment.spaceBetween,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    const Text(
-                      '重點事件與 AI 速讀',
-                      style: TextStyle(color: fvInk, fontSize: 15, fontWeight: FontWeight.w800),
-                    ),
-                    TextButton(
-                      onPressed: () => openSection('fundamentals_ai'),
-                      child: Text(_nonEquity ? '查看 AI 洞察' : '查看基本與 AI'),
-                    ),
-                  ],
-                ),
-                if (aiSummary.isNotEmpty) ...[
-                  Text(
-                    '現況：${fvText(aiSummary['current_state'])}',
-                    style: const TextStyle(color: fvInk, fontSize: 13, fontWeight: FontWeight.w700),
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
-                    '變化：${fvText(aiSummary['key_delta'])}',
-                    style: const TextStyle(color: fvMuted, fontSize: 12.5),
-                  ),
-                ],
-                if (confEvents.isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  for (final raw in confEvents.reversed.take(2))
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 4),
-                      child: Text(
-                        '• ${fvText(fvMap(raw)['conference_date'])} ${fvText(fvMap(raw)['subject'])}',
-                        style: const TextStyle(color: fvInk, fontSize: 12.5),
-                      ),
-                    ),
-                ],
-              ],
-            ),
-          ),
       ],
     );
   }
+
+  Widget _buildChipsValuationTab(Map<String, dynamic> detailV2) => Column(
+        key: const Key('stock-chips-valuation-tab-view'),
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            margin: const EdgeInsets.only(bottom: 10),
+            padding: const EdgeInsets.all(3),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF1F4F7),
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: Row(
+              children: [
+                for (final entry in const {'chips': '籌碼', 'valuation': '估值'}.entries)
+                  Expanded(
+                    child: InkWell(
+                      key: Key('chipsval-${entry.key}'),
+                      borderRadius: BorderRadius.circular(18),
+                      onTap: () => setState(() {
+                        chipsValMode = entry.key;
+                        _activateSubTab(entry.key);
+                      }),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        decoration: BoxDecoration(
+                          color: chipsValMode == entry.key
+                              ? const Color(0xFFE65A1E)
+                              : Colors.transparent,
+                          borderRadius: BorderRadius.circular(18),
+                        ),
+                        child: Center(
+                          child: Text(
+                            entry.value,
+                            style: TextStyle(
+                              color: chipsValMode == entry.key ? Colors.white : fvInk,
+                              fontWeight: FontWeight.w800,
+                              fontSize: 13.5,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          Wrap(
+            spacing: 7,
+            runSpacing: 7,
+            children: [
+              for (final entry in (chipsValMode == 'chips'
+                      ? const {
+                          'foreign': '外資',
+                          'investment_trust': '投信',
+                          'dealer': '自營商',
+                          'margin_balance': '融資餘額',
+                          'margin_short_balance': '融券餘額',
+                          'sbl_short_balance': '借券賣出',
+                          'day_trade_shares': '當沖量',
+                        }
+                      : const {
+                          'pe_river': '本益比河流圖',
+                          'pe': '本益比',
+                          'pb': '股價淨值比',
+                          'yield': '殖利率',
+                        })
+                  .entries)
+                ChoiceChip(
+                  key: Key(
+                    'visual-tab-${entry.key == 'pe_river' ? 'pe-river' : entry.key}',
+                  ),
+                  label: Text(entry.value),
+                  selected: selectedVisual == entry.key,
+                  onSelected: (_) => entry.key == 'pe_river'
+                      ? openPeRiver()
+                      : openVisual(entry.key),
+                ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          _buildVisualSeriesSection(),
+          if (chipsValMode == 'chips' && fvMap(detailV2['tdcc_chips_v1']).isNotEmpty)
+            FvTdccChipsCard(tdcc: fvMap(detailV2['tdcc_chips_v1'])),
+          if (chipsValMode == 'valuation' && fvMap(detailV2['peer_pe']).isNotEmpty)
+            FvPeerPeCard(peerPe: fvMap(detailV2['peer_pe'])),
+        ],
+      );
+
+  Widget _buildFinancialsTab(Map<String, dynamic> detailV2) => Column(
+        key: const Key('stock-financials-tab-view'),
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              for (final entry in const {'revenue': '營收', 'eps': '盈餘'}.entries)
+                Padding(
+                  padding: const EdgeInsets.only(left: 6, bottom: 8),
+                  child: ChoiceChip(
+                    key: Key('visual-tab-${entry.key}'),
+                    label: Text(entry.value),
+                    selected: finMode == entry.key,
+                    selectedColor: const Color(0xFFE65A1E),
+                    labelStyle: TextStyle(
+                      color: finMode == entry.key ? Colors.white : fvInk,
+                      fontWeight: FontWeight.w700,
+                    ),
+                    onSelected: (_) {
+                      setState(() {
+                        finMode = entry.key;
+                        selectedVisual = entry.key;
+                      });
+                      unawaited(openVisual(entry.key, setVisual: false));
+                    },
+                  ),
+                ),
+            ],
+          ),
+          _buildVisualSeriesSection(),
+          if (fvMap(detailV2['financial_ratios_v1']).isNotEmpty)
+            FvFinancialRatiosCard(ratios: fvMap(detailV2['financial_ratios_v1'])),
+        ],
+      );
 
   Widget _buildIntradayTab() {
     if (!_canViewIntraday || _intradayBlocked) {
@@ -1873,181 +1973,18 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
     );
   }
 
-  Widget _buildFundamentalsAiTab({
-    required bool nonEquity,
-    required Map<String, dynamic> detailV2,
-    required Map<String, dynamic> evidence,
-    required double? latestCloseNum,
-  }) =>
-      Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          FinalChangeCard(
-            fvMap(values['changes']),
-            onRefreshInsight: _refreshInsightV2,
-            refreshingInsight: _refreshingInsight,
-            refreshError: _insightRefreshError,
-          ),
-          if (errors.contains('changes'))
-            TextButton(
-              onPressed: () => safe(
-                'changes',
-                '/api/v1/me/analysis/${Uri.encodeComponent(widget.symbol)}/changes',
-              ),
-              child: const Text('異動資料暫未更新，重試'),
-            ),
-          if (nonEquity)
-            const Padding(
-              padding: EdgeInsets.only(top: 6),
-              child: Text(
-                '非普通股僅保留價格、技術走勢、本人持股與 AI 摘要；不開放公司財報、法人及估值圖表。',
-                style: TextStyle(color: fvMuted, fontSize: 12),
-              ),
-            )
-          else ...[
-            const SizedBox(height: 6),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  for (final entry in const {
-                    'revenue_eps': '營收/EPS',
-                    'valuation': '估值',
-                    'chips': '籌碼',
-                    'company': '公司與法說',
-                    'report': '深度報告',
-                  }.entries)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 7),
-                      child: ChoiceChip(
-                        key: Key('subtab-${entry.key}'),
-                        label: Text(entry.value),
-                        selected: subTab == entry.key,
-                        onSelected: (_) => setState(() => _activateSubTab(entry.key)),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 10),
-            if (const {'revenue_eps', 'valuation', 'chips'}.contains(subTab)) ...[
-              Wrap(
-                spacing: 7,
-                runSpacing: 7,
-                children: [
-                  for (final entry in (switch (subTab) {
-                    'revenue_eps' => const {'revenue': '月營收', 'eps': 'EPS'},
-                    'valuation' => const {
-                        'pe': '本益比',
-                        'pb': '股價淨值比',
-                        'yield': '殖利率',
-                        'pe_river': '本益比河流圖',
-                      },
-                    _ => const {
-                        'foreign': '外資',
-                        'investment_trust': '投信',
-                        'dealer': '自營商',
-                        'margin_balance': '融資餘額',
-                        'margin_short_balance': '融券餘額',
-                        'sbl_short_balance': '借券賣出',
-                        'day_trade_shares': '當沖量',
-                      },
-                  })
-                      .entries)
-                    ChoiceChip(
-                      key: Key(
-                        'visual-tab-${entry.key == 'pe_river' ? 'pe-river' : entry.key}',
-                      ),
-                      label: Text(entry.value),
-                      selected: selectedVisual == entry.key,
-                      onSelected: (_) => entry.key == 'pe_river'
-                          ? openPeRiver()
-                          : openVisual(entry.key),
-                    ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              _buildVisualSeriesSection(),
-            ],
-            if (subTab == 'revenue_eps' &&
-                fvMap(detailV2['financial_ratios_v1']).isNotEmpty)
-              FvFinancialRatiosCard(ratios: fvMap(detailV2['financial_ratios_v1'])),
-            if (subTab == 'valuation' && fvMap(detailV2['peer_pe']).isNotEmpty)
-              FvPeerPeCard(peerPe: fvMap(detailV2['peer_pe'])),
-            if (subTab == 'chips' && fvMap(detailV2['tdcc_chips_v1']).isNotEmpty)
-              FvTdccChipsCard(tdcc: fvMap(detailV2['tdcc_chips_v1'])),
-            if (subTab == 'company') ...[
-              if (fvMap(detailV2['company_profile']).isNotEmpty)
-                FvCompanyProfileCard(
-                  profile: fvMap(detailV2['company_profile']),
-                  latestClose: latestCloseNum,
-                ),
-              if (fvMap(detailV2['investor_conferences_v1']).isNotEmpty)
-                FvInvestorConferenceCard(
-                  conferences: fvMap(detailV2['investor_conferences_v1']),
-                ),
-              if (fvMap(detailV2['company_profile']).isEmpty &&
-                  fvMap(detailV2['investor_conferences_v1']).isEmpty)
-                fvBoundedState('公司基本資料與法說會公告尚未同步'),
-            ],
-            if (subTab == 'report') ...[
-              ExpansionTile(
-                tilePadding: const EdgeInsets.symmetric(horizontal: 4),
-                title: const Text(
-                  '證據與來源',
-                  style: TextStyle(color: fvInk, fontWeight: FontWeight.w800),
-                ),
-                children: [
-                  if (evidence.isEmpty)
-                    fvBoundedState('證據與來源尚未就緒')
-                  else
-                    fvPanel(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          for (final entry in evidence.entries)
-                            Padding(
-                              padding: const EdgeInsets.only(bottom: 6),
-                              child: Text(
-                                '${entry.key}：${fvText(entry.value)}',
-                                style: const TextStyle(color: fvMuted, fontSize: 12),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                ],
-              ),
-              fvSectionTitle(context, '分析與報告'),
-              FinalAnalysisPanel(
-                widget.api,
-                widget.symbol,
-                key: ValueKey('model-research-${widget.symbol}'),
-              ),
-            ],
-          ],
-        ],
-      );
-
   @override
   Widget build(BuildContext context) {
-    final report = fvMap(values['health']);
-    final reportData = fvMap(report['data']);
-    final health = reportData.isNotEmpty ? reportData : report;
     final header = fvMap(values['header']);
     final nonEquity = _nonEquity;
     final name = fvText(
-      header['stock_name'] ?? health['stock_name'] ?? health['name'],
+      header['stock_name'],
       missing: widget.symbol,
     );
     final position =
         positions.isEmpty ? <String, dynamic>{} : fvMap(positions.first);
-    final evidence = fvMap(
-      report['provenance'] ?? health['provenance'] ?? health['sources'],
-    );
     final detailV2 = fvMap(values['detail-v2']);
     final contextData = fvMap(values['context']);
-    final changesData = fvMap(values['changes']);
     final dailySummary = computeStockTechnicalSummary(_dailyBars);
     final latestCloseNum = fvNumber(header['close']);
 
@@ -2072,6 +2009,12 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
           ),
           actions: [
             IconButton(
+              key: const Key('stock-ai-assistant-button'),
+              tooltip: '開啟 AI 助理',
+              onPressed: () => _openAiAssistant(name),
+              icon: const Icon(Icons.smart_toy_outlined, color: Color(0xFFE65A1E)),
+            ),
+            IconButton(
               tooltip: _isWatched ? '從自選清單移除' : '加入自選清單',
               onPressed: _watchlistBusy ? null : _toggleWatchlist,
               icon: Icon(
@@ -2086,13 +2029,13 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
             width: 960,
             child: RefreshIndicator(
               onRefresh: () async {
-                await loadPrimary();
+                await loadPrimary(force: true);
                 if (!mounted) return;
-                if (section == 'longterm' && pricePeriod != 'day') {
+                if (section == 'kline' && pricePeriod != 'day') {
                   await loadPriceSeries(pricePeriod, force: true);
                 } else if (section == 'intraday' && _canViewIntraday) {
                   _refreshIntradayPoints();
-                } else if (section == 'fundamentals_ai' &&
+                } else if ((section == 'chips_valuation' || section == 'financials') &&
                     !nonEquity &&
                     selectedVisual != null) {
                   final metric =
@@ -2113,24 +2056,30 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
                     summary: dailySummary,
                     contextData: contextData,
                     detailV2: detailV2,
-                    changesData: changesData,
                   ),
                   _buildMainTabs(nonEquity),
-                  if (section == 'longterm')
-                    _buildLongtermTab(
+                  if (section == 'intraday')
+                    _buildIntradayTab()
+                  else if (section == 'safety' && !nonEquity)
+                    FvSafetyAssessmentTab(safety: fvMap(values['safety-v1']))
+                  else if (section == 'chips_valuation' && !nonEquity)
+                    _buildChipsValuationTab(detailV2)
+                  else if (section == 'dividend')
+                    FvDividendTab(dividends: fvMap(values['dividends-v1']))
+                  else if (section == 'financials' && !nonEquity)
+                    _buildFinancialsTab(detailV2)
+                  else if (section == 'profile')
+                    FvCompanyProfileTable(
+                      profile: fvMap(detailV2['company_profile']),
+                      financialRatios: fvMap(detailV2['financial_ratios_v1']),
+                      conferences: fvMap(detailV2['investor_conferences_v1']),
+                      safety: fvMap(values['safety-v1']),
+                      latestClose: latestCloseNum,
+                    )
+                  else
+                    _buildKlineTab(
                       dailySummary: dailySummary,
                       contextData: contextData,
-                      detailV2: detailV2,
-                      changesData: changesData,
-                    )
-                  else if (section == 'intraday')
-                    _buildIntradayTab()
-                  else
-                    _buildFundamentalsAiTab(
-                      nonEquity: nonEquity,
-                      detailV2: detailV2,
-                      evidence: evidence,
-                      latestCloseNum: latestCloseNum,
                     ),
                   const SizedBox(height: 10),
                   OutlinedButton(

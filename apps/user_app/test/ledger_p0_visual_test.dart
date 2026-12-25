@@ -632,14 +632,13 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: FinalStockDetailPage(
       api: api, symbol: '00719B')));
     await tester.pumpAndSettle();
-    expect(find.byKey(const Key('stock-section-longterm')), findsOneWidget);
     expect(find.byKey(const Key('stock-section-intraday')), findsOneWidget);
-    expect(find.byKey(const Key('stock-section-fundamentals_ai')), findsOneWidget);
-    await tester.tap(find.byKey(const Key('stock-section-fundamentals_ai')));
-    await tester.pumpAndSettle();
-    expect(find.byKey(const Key('subtab-revenue_eps')), findsNothing);
-    expect(find.byKey(const Key('subtab-valuation')), findsNothing);
-    expect(find.byKey(const Key('subtab-chips')), findsNothing);
+    expect(find.byKey(const Key('stock-section-kline')), findsOneWidget);
+    expect(find.byKey(const Key('stock-section-dividend')), findsOneWidget);
+    expect(find.byKey(const Key('stock-section-profile')), findsOneWidget);
+    expect(find.byKey(const Key('stock-section-safety')), findsNothing);
+    expect(find.byKey(const Key('stock-section-chips_valuation')), findsNothing);
+    expect(find.byKey(const Key('stock-section-financials')), findsNothing);
     expect(find.byKey(const Key('visual-tab-pe')), findsNothing);
     expect(find.byKey(const Key('visual-tab-foreign')), findsNothing);
     expect(find.byKey(const Key('visual-tab-events')), findsNothing);

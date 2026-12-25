@@ -355,13 +355,20 @@ def test_ai_insight_v2_force_refresh_and_market_cycle_hook(monkeypatch: pytest.M
     assert r2["ai_synthesis_count"] == 1
     assert r2["cache_hit_count"] == 0
 
-    # Non-blocking market_cycle hook records tokens honestly and survives exceptions.
+    # Default is disabled (on-demand AI assistant replaces scheduled batch LLM).
     monkeypatch.setenv("SCREENING_DATE", "2026-11-28")
     monkeypatch.setenv("MART_STOCK_DETAIL_PUB_ENABLED", "false")
-    monkeypatch.setenv("MART_AI_INSIGHT_V2_ENABLED", "true")
+    monkeypatch.delenv("MART_AI_INSIGHT_V2_ENABLED", raising=False)
     monkeypatch.delenv("INSIGHT_V2_AS_OF_DATE", raising=False)
     monkeypatch.setattr("intelligence_mart.market_screening.run_daily", lambda: {"screening_count": 1})
     monkeypatch.setattr("intelligence_mart.runtime.run_queued_analysis", lambda: {"claimed": False, "status": "idle"})
+    mc_default_off = market_cycle.run()
+    assert mc_default_off["status"] == "succeeded"
+    assert mc_default_off["ai_insight_v2"] == {"status": "disabled"}
+    assert mc_default_off["llm_api_tokens"] == 0
+
+    # Non-blocking market_cycle hook records tokens honestly and survives exceptions when explicitly enabled.
+    monkeypatch.setenv("MART_AI_INSIGHT_V2_ENABLED", "true")
     monkeypatch.setattr(ai_insight_batch, "run_ai_insight_v2_batch", lambda: {"status": "succeeded", "total_tokens": 150})
     mc_ok = market_cycle.run()
     assert mc_ok["status"] == "succeeded"

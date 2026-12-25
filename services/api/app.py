@@ -20,7 +20,8 @@ from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 from fastapi import APIRouter, BackgroundTasks, Body, Depends, FastAPI, Header, HTTPException, Query, Request, Response, status
 from fastapi.encoders import jsonable_encoder
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
+from pydantic import BaseModel, Field
 
 from packages.observability import redact
 from packages.etf_catalog import EtfCatalogUnavailable, find_official_etf, looks_like_etf_code
@@ -54,6 +55,13 @@ from .quote_router import QuoteRouter, ROUTE_VERSION
 from .shioaji_quotes import ShioajiQuotes
 from .analysis import AnalysisService, CEOJobTrigger, InsightV2JobTrigger, CEORequestIn, CEOCapabilityIn, CEOProfileIn
 from .usage import UsageBatch, UsagePreference, UsageService, UsageBodyLimit
+
+
+class AiAssistantAskIn(BaseModel):
+    symbol: str = Field(..., min_length=1, max_length=20)
+    skill: str = Field("change", max_length=32)
+    question: str = Field("", max_length=300)
+    stream: bool = False
 
 
 
@@ -922,6 +930,101 @@ def create_app(repository: Any | None = None, store: Any | None = None,
         except RuntimeError as error:
             raise HTTPException(status_code=503, detail="public data unavailable") from error
 
+    @public_router.get("/stocks/{symbol}/overview")
+    def stock_overview(symbol: str):
+        """Aggregated public stock-detail bootstrap endpoint (header + detail-v2 + daily K + dividends + safety)."""
+        from packages.stock_safety_and_dividends import (
+            compute_dividend_fill_summary,
+            compute_safety_assessment,
+        )
+
+        # Validate symbol via existing stock_header logic so 404/422 behavior matches identically.
+        header = stock_header(symbol)
+        normalized = str(header.get("symbol") or symbol).strip().upper()
+
+        detail_v2: dict[str, Any] = {
+            "schema_version": "stock-detail-v2.v1",
+            "symbol": normalized,
+            "data_status": "unavailable",
+            "company_profile": None,
+            "peer_pe": None,
+            "attributes_v1": None,
+            "bull_bear_v1": None,
+            "tdcc_chips_v1": None,
+            "investor_conferences_v1": None,
+            "financial_ratios_v1": None,
+        }
+        getter = getattr(query_core, "stock_detail_v2", None)
+        if callable(getter):
+            try:
+                loaded_v2 = getter(normalized)
+                if isinstance(loaded_v2, dict):
+                    detail_v2 = loaded_v2
+            except (QueryValidationError, RuntimeError):
+                pass
+
+        price_day: dict[str, Any] = {
+            "schema_version": "price-series.v1",
+            "symbol": normalized,
+            "period": "day",
+            "data_status": "unavailable",
+            "bars": [],
+            "data_as_of": None,
+            "source_ids": [],
+            "missing_reason": "serving_unavailable",
+            "adjusted": False,
+            "ma_windows": [5, 20, 60, 240],
+            "calculation_version": "raw-ohlcv-aggregate-v1",
+        }
+        price_reader = getattr(query_core, "price_series", None)
+        if callable(price_reader):
+            try:
+                loaded_price = price_reader(normalized, "day", limit=300)
+                if isinstance(loaded_price, dict):
+                    price_day = loaded_price
+            except (QueryValidationError, RuntimeError):
+                pass
+
+        raw_dividends: dict[str, Any] = {}
+        div_reader = getattr(repository, "stock_dividends", None)
+        if callable(div_reader):
+            try:
+                loaded_div = div_reader(normalized)
+                if isinstance(loaded_div, dict):
+                    raw_dividends = loaded_div
+            except Exception:
+                raw_dividends = {}
+
+        div_history = raw_dividends.get("history")
+        if not isinstance(div_history, list):
+            div_history = []
+            for key in ("next_dividend", "previous_dividend"):
+                item = raw_dividends.get(key)
+                if isinstance(item, dict):
+                    div_history.append(item)
+
+        bars = price_day.get("bars") if isinstance(price_day.get("bars"), list) else []
+        dividends_v1 = compute_dividend_fill_summary(div_history, bars)
+        dividends_v1["next_dividend"] = raw_dividends.get("next_dividend")
+        dividends_v1["previous_dividend"] = raw_dividends.get("previous_dividend")
+
+        safety_v1 = compute_safety_assessment(
+            company_profile=detail_v2.get("company_profile") if isinstance(detail_v2, dict) else None,
+            financial_ratios=detail_v2.get("financial_ratios_v1") if isinstance(detail_v2, dict) else None,
+            dividend_summary=dividends_v1,
+            latest_close=header.get("close"),
+        )
+
+        return jsonable_encoder({
+            "schema_version": "stock-overview.v1",
+            "symbol": normalized,
+            "header": header,
+            "detail_v2": detail_v2,
+            "price_day": price_day,
+            "dividends_v1": dividends_v1,
+            "safety_v1": safety_v1,
+        })
+
     @public_router.get("/history/{symbol}", response_model=PublicDatasetOut)
     def public_history(symbol: str, limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0)):
         return public_dataset(symbol, "ohlcv", limit, offset)
@@ -1016,6 +1119,41 @@ def create_app(repository: Any | None = None, store: Any | None = None,
     def stock_insight_v2_refresh(symbol: str, current: AuthenticatedUser = Depends(user)):
         return jsonable_encoder(analysis_service.refresh_insight_v2(
             current.user_id, public.require_enabled_symbol(symbol)))
+
+    from packages.ai_assistant_service import (
+        AssistantReplyCache,
+        DailyUserQuota,
+        QuotaExceededError,
+        ask_stock_assistant,
+        stream_assistant_sse,
+    )
+    assistant_cache = AssistantReplyCache()
+    assistant_quota = DailyUserQuota()
+
+    @private.post("/ai-assistant/ask")
+    def ai_assistant_ask(
+        value: AiAssistantAskIn,
+        current: AuthenticatedUser = Depends(user),
+    ):
+        overview = stock_overview(value.symbol)
+        try:
+            result = ask_stock_assistant(
+                user_id=str(current.user_id),
+                overview=overview,
+                skill=value.skill,
+                question=value.question,
+                cache=assistant_cache,
+                quota=assistant_quota,
+            )
+        except QuotaExceededError as error:
+            raise HTTPException(status_code=429, detail=str(error)) from error
+        if value.stream:
+            return StreamingResponse(
+                stream_assistant_sse(result),
+                media_type="text/event-stream",
+                headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+            )
+        return jsonable_encoder(result)
 
     @private.get('/today-changes')
     def today_changes(session: str = Query('postmarket', pattern='^(premarket|postmarket)$'),

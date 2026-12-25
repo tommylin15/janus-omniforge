@@ -548,9 +548,9 @@ class PostgresWorkspaceRepository:
             return dict(row) if row is not None else None
 
     def stock_dividends(self, symbol: str, *, today: date | None = None) -> dict[str, Any]:
-        """Return merged next and previous official corporate actions for a symbol."""
+        """Return merged next/previous and recent official corporate actions for a symbol."""
         cutoff = today or datetime.now(ZoneInfo("Asia/Taipei")).date()
-        empty = {"next_dividend": None, "previous_dividend": None}
+        empty = {"next_dividend": None, "previous_dividend": None, "history": []}
         with self._connection() as connection:
             reg = connection.execute(
                 "SELECT to_regclass('control.corporate_actions') AS rel"
@@ -562,7 +562,7 @@ class PostgresWorkspaceRepository:
                 "SELECT ex_date, payment_date, action_type, cash_dividend_per_share, "
                 "stock_dividend_ratio, source_name "
                 "FROM control.corporate_actions WHERE symbol=%s "
-                "ORDER BY ex_date DESC LIMIT 20",
+                "ORDER BY ex_date DESC LIMIT 40",
                 (symbol,),
             ).fetchall()
         if not rows:
@@ -612,9 +612,11 @@ class PostgresWorkspaceRepository:
 
         upcoming = sorted(d for d in merged if d >= cutoff)
         past = sorted((d for d in merged if d < cutoff), reverse=True)
+        history = [serialize(merged[d]) for d in sorted(merged.keys(), reverse=True)[:15]]
         return {
             "next_dividend": serialize(merged[upcoming[0]], include_days=True) if upcoming else None,
             "previous_dividend": serialize(merged[past[0]]) if past else None,
+            "history": history,
         }
 
     def watchlist(self, user_id: UUID) -> list[dict[str, Any]]:

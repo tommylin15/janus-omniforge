@@ -194,24 +194,21 @@ void main() {
     await tester.tap(find.byKey(const Key('stock-period-week')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('fv-clean-kline-chart')), findsOneWidget);
-    await stockSection(tester, 'fundamentals_ai');
+    await stockSection(tester, 'financials');
     await tester.scrollUntilVisible(
         find.byKey(const Key('revenue-cumulative')), 180,
         scrollable: stockScroll);
     await tester.tap(find.byKey(const Key('revenue-cumulative')));
     await tester.pumpAndSettle();
     expect(find.textContaining('缺月不補值'), findsOneWidget);
-    await tester.ensureVisible(find.byKey(const Key('subtab-valuation')));
-    await tester.tap(find.byKey(const Key('subtab-valuation')));
+    await stockSection(tester, 'chips_valuation');
+    await tester.ensureVisible(find.byKey(const Key('chipsval-valuation')));
+    await tester.tap(find.byKey(const Key('chipsval-valuation')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('visual-tab-revenue')), findsNothing);
-    await tester.ensureVisible(find.byKey(const Key('subtab-revenue_eps')));
-    await tester.tap(find.byKey(const Key('subtab-revenue_eps')));
-    await tester.pumpAndSettle();
+    await stockSection(tester, 'financials');
     expect(api.reads.where((p) => p.contains('metric=revenue')).length, 1);
-    await tester.ensureVisible(find.byKey(const Key('subtab-report')));
-    await tester.tap(find.byKey(const Key('subtab-report')));
-    await tester.pumpAndSettle();
+    await stockSection(tester, 'profile');
     expect(find.byKey(const Key('model-timeline-risk')), findsNothing);
     expect(api.reads.where((p) => p.contains('model-timeline')), isEmpty);
     expect(

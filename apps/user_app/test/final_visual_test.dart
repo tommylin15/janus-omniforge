@@ -1402,9 +1402,9 @@ void main() {
     });
     await tester.pumpWidget(MaterialApp(home: FinalStockDetailPage(api: api, symbol: '2330')));
     await tester.pumpAndSettle();
-    await stockSection(tester, 'fundamentals_ai');
-    await tester.ensureVisible(find.byKey(const Key('subtab-valuation')));
-    await tester.tap(find.byKey(const Key('subtab-valuation')));
+    await stockSection(tester, 'chips_valuation');
+    await tester.ensureVisible(find.byKey(const Key('chipsval-valuation')));
+    await tester.tap(find.byKey(const Key('chipsval-valuation')));
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(find.byKey(const Key('visual-tab-pe')),
       250, scrollable: stockScroll);
@@ -1434,10 +1434,7 @@ void main() {
     await tester.pumpWidget(MaterialApp(
       home: FinalStockDetailPage(api: api, symbol: '2330')));
     await tester.pumpAndSettle();
-    await stockSection(tester, 'fundamentals_ai');
-    await tester.scrollUntilVisible(find.byKey(const Key('visual-tab-eps')),
-      250, scrollable: stockScroll);
-    // Locate the tab itself; the facts card changes the initial scroll offset.
+    await stockSection(tester, 'financials');
     await tester.ensureVisible(find.byKey(const Key('visual-tab-eps')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('visual-tab-eps')));
@@ -1456,10 +1453,7 @@ void main() {
     final api = FinalFakeApi({});
     await tester.pumpWidget(MaterialApp(home: FinalStockDetailPage(api: api, symbol: '2330')));
     await tester.pumpAndSettle();
-    await stockSection(tester, 'fundamentals_ai');
-    await tester.ensureVisible(find.byKey(const Key('subtab-report')));
-    await tester.tap(find.byKey(const Key('subtab-report')));
-    await tester.pumpAndSettle();
+    await stockSection(tester, 'profile');
     expect(find.text('筆記與待追蹤'), findsNothing);
     expect(find.text('公司公告，看懂發生什麼事'), findsNothing);
     expect(api.reads.where((p) => p.contains('/notes?') || p.contains('/events/')), isEmpty);
@@ -1484,11 +1478,12 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: FinalStockDetailPage(api: api, symbol: '2330')));
     await tester.pumpAndSettle();
     expect(api.reads.where((x) => x.contains('visual-series')), isEmpty);
-    await stockSection(tester, 'fundamentals_ai');
+    await stockSection(tester, 'financials');
     expect(api.reads.where((x) => x.contains('metric=revenue')).length, 1);
     expect(find.textContaining('歷史資料不足'), findsOneWidget);
-    await tester.ensureVisible(find.byKey(const Key('subtab-valuation')));
-    await tester.tap(find.byKey(const Key('subtab-valuation')));
+    await stockSection(tester, 'chips_valuation');
+    await tester.ensureVisible(find.byKey(const Key('chipsval-valuation')));
+    await tester.tap(find.byKey(const Key('chipsval-valuation')));
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(find.byKey(const Key('visual-tab-pe')),
       250, scrollable: stockScroll);
@@ -1497,12 +1492,11 @@ void main() {
     expect(find.byKey(const Key('fv-visual-series-chart')), findsOneWidget);
     expect(find.text('來源：twse'), findsOneWidget);
     expect(api.reads.where((x) => x.contains('metric=pe')).length, 1);
-    await tester.ensureVisible(find.byKey(const Key('subtab-revenue_eps')));
-    await tester.tap(find.byKey(const Key('subtab-revenue_eps')));
-    await tester.pumpAndSettle();
+    await stockSection(tester, 'financials');
     expect(api.reads.where((x) => x.contains('metric=revenue')).length, 1);
-    await tester.ensureVisible(find.byKey(const Key('subtab-valuation')));
-    await tester.tap(find.byKey(const Key('subtab-valuation')));
+    await stockSection(tester, 'chips_valuation');
+    await tester.ensureVisible(find.byKey(const Key('chipsval-valuation')));
+    await tester.tap(find.byKey(const Key('chipsval-valuation')));
     await tester.pumpAndSettle();
     expect(api.reads.where((x) => x.contains('metric=pe')).length, 1);
     expect(tester.takeException(), isNull);
@@ -1685,25 +1679,12 @@ void main() {
 
     expect(find.byKey(const Key('fv-health-bars')), findsNothing);
 
-    await stockSection(tester, 'fundamentals_ai');
-    await tester.ensureVisible(find.byKey(const Key('subtab-report')));
-    await tester.tap(find.byKey(const Key('subtab-report')));
-    await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(
-      find.text('分析與報告'),
-      250,
-      scrollable: stockScroll,
-    );
-    await tester.ensureVisible(find.text('分析與報告'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('分析與報告'));
-    await tester.pumpAndSettle();
-
+    await stockSection(tester, 'profile');
+    expect(find.byKey(const Key('stock-profile-table-view')), findsOneWidget);
     expect(
       api.reads.where((path) => path == '/api/v1/public/kline/2330').length,
       1,
     );
-    expect(find.text('分析與報告'), findsOneWidget);
     expect(find.text('K 線／OHLCV'), findsNothing);
     expect(tester.takeException(), isNull);
   });
