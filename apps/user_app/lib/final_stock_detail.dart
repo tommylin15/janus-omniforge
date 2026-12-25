@@ -127,6 +127,7 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
   Timer? quoteTimer;
   bool foreground = true;
   bool loading = true;
+  bool holdingsLoading = false;
   bool klineLoading = false;
   bool klineRequested = false;
   int klineGeneration = 0;
@@ -441,22 +442,28 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
         setState(() => loading = false);
       }
     }
-    stopwatch.stop();
-    FinalPerf.recordCore('stock-detail', stopwatch.elapsed);
-    if (mounted && generation == primaryGeneration) {
-      setState(() => loading = false);
-    }
   }
 
   Future<void> loadHoldings() async {
     final epoch = requestEpoch;
-    final snapshot = await safe('quotes', '/api/v1/me/portfolio/snapshot');
-    if (!mounted || epoch != requestEpoch) return;
-    if (snapshot is Map && snapshot['positions'] is List) return;
-    await Future.wait([
-      safe('quotes', '/api/v1/me/portfolio/quotes'),
-      safe('positions', '/api/v1/me/journal/positions'),
-    ]);
+    if (mounted) {
+      setState(() => holdingsLoading = true);
+    } else {
+      holdingsLoading = true;
+    }
+    try {
+      final snapshot = await safe('quotes', '/api/v1/me/portfolio/snapshot');
+      if (!mounted || epoch != requestEpoch) return;
+      if (snapshot is Map && snapshot['positions'] is List) return;
+      await Future.wait([
+        safe('quotes', '/api/v1/me/portfolio/quotes'),
+        safe('positions', '/api/v1/me/journal/positions'),
+      ]);
+    } finally {
+      if (mounted && epoch == requestEpoch) {
+        setState(() => holdingsLoading = false);
+      }
+    }
   }
 
   Future<void> loadKline({bool force = false}) async {
@@ -1257,7 +1264,7 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
               values['positions'] is! List) ...[
             const Divider(height: 18, color: fvCleanCardBorder),
             Text(
-              loading ? '持股資料載入中' : '持股資料尚未取得',
+              (loading || holdingsLoading) ? '持股資料載入中' : '持股資料尚未取得',
               style: const TextStyle(color: fvMuted, fontSize: 12),
             ),
           ] else if (position.isNotEmpty) ...[
