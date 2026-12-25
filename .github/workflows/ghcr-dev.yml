@@ -658,13 +658,26 @@ jobs:
                   "stock_date":stock.get("trade_date"),
                   "stock_source":stock.get("price_source"),
                   "stock_state":stock.get("quote_state"),
+                  "stock_session":stock.get("session"),
                   "stock_attempts":attempts,
               }
+          holiday_closed = (
+              regular
+              and result["candidate"]["stock_session"] == "closed"
+              and result["active"]["stock_session"] == "closed"
+          )
+          session_label = "holiday_closed" if holiday_closed else ("regular" if regular else "off_session")
           print(json.dumps({"scope":"anonymous_public_quotes_only",
-                            "session":"regular" if regular else "off_session",
+                            "session":session_label,
                             "as_of":day,"results":result},ensure_ascii=False,sort_keys=True))
           cand = result["candidate"]
-          if regular:
+          act = result["active"]
+          if holiday_closed:
+              assert cand["home_http"] == 200, "candidate_market_home_unavailable"
+              assert cand["stock_http"] == 200, "candidate_stock_header_unavailable"
+              assert cand["stock_date"] == act["stock_date"], "candidate_holiday_stock_date_mismatch"
+              assert cand["taiex_as_of"] == act["taiex_as_of"], "candidate_holiday_taiex_date_mismatch"
+          elif regular:
               assert cand["home_http"] == 200, "candidate_market_home_unavailable"
               assert cand["taiex_as_of"] == day, "candidate_index_not_today"
               assert cand["taiex_source"] in {"shioaji", "twse_mis"}, "candidate_index_source_not_live"

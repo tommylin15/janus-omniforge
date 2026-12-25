@@ -3,8 +3,8 @@
   "sha": "ff18b5b9107cf15fa2815cff76e920f1bcb1ca6f",
   "scope": "read-only",
   "no_gcp_mutation": true,
-  "purpose": "2026-12-25 7-tab stock detail redesign, /overview aggregation, on-demand AI assistant & disable batch AI (ff18b5b9): Release #51698997094 & 0% Candidate #51699862179 PASS; verify OAuth, personal strategy, Owner/Admin/MCP & public quote boundaries.",
-  "request_attempt": 93,
+  "purpose": "2026-12-25 7-tab stock detail redesign, /overview aggregation, on-demand AI assistant & disable batch AI (ff18b5b9): holiday-aware quote parity check; Release #51698997094 & 0% Candidate #51699862179 PASS.",
+  "request_attempt": 94,
   "personal_strategy_access_check": true,
   "market_index_quote_check": true
 }
