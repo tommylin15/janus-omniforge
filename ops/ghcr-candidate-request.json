@@ -1,12 +1,12 @@
 {
   "intent": "dev-api-zero-traffic",
-  "sha": "8aa883a1ea2db1d2a7f08773b2f600b1df8637b7",
+  "sha": "e2e1d7cec9450940abfa8fab7c2903c80c26f04b",
   "digest": "",
-  "release_run": "51717719743",
+  "release_run": "51722773118",
   "promotion": false,
   "scope": "janus-api-only",
   "allow_service_traffic_promotion": false,
   "allow_job_image_update": false,
-  "purpose": "2026-12-25 pin compact header + summary tab + unified dividend tab + ETF 3-section profile (8aa883a1): Release #51717719743 PASS; deploy 0% candidate only.",
-  "request_attempt": 101
+  "purpose": "2026-12-25 default summary tab + 2-col dark watchlist card wall with signals + ETF profile pipeline (e2e1d7ce): Release #51722773118 PASS; deploy 0% candidate only.",
+  "request_attempt": 102
 }
