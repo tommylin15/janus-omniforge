@@ -589,16 +589,18 @@ class _FinalWatchlistPageState extends State<FinalWatchlistPage>
     };
   }
 
-  Widget _watchCardWall(List<dynamic> rows) => GridView.builder(
+  Widget _watchCardWall(List<dynamic> rows) {
+    final textScale = MediaQuery.textScalerOf(context).scale(1.0).clamp(1.0, 2.2);
+    return GridView.builder(
         key: const Key('watchlist-card-wall'),
         shrinkWrap: true,
         physics: const NeverScrollableScrollPhysics(),
         itemCount: rows.length,
-        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
           crossAxisCount: 2,
           crossAxisSpacing: 8,
           mainAxisSpacing: 8,
-          childAspectRatio: 1.26,
+          mainAxisExtent: 128.0 * textScale,
         ),
         itemBuilder: (context, index) {
           final row = fvMap(rows[index]);
@@ -660,28 +662,31 @@ class _FinalWatchlistPageState extends State<FinalWatchlistPage>
                         fontWeight: FontWeight.w700,
                       ),
                     ),
-                    FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(sig.icon, color: sig.iconColor, size: 28),
-                          const SizedBox(width: 6),
-                          Text(
-                            sig.label,
-                            style: TextStyle(
-                              color: sig.textColor,
-                              fontSize: 24,
-                              fontWeight: FontWeight.w900,
+                    Flexible(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(sig.icon, color: sig.iconColor, size: 28),
+                            const SizedBox(width: 6),
+                            Text(
+                              sig.label,
+                              style: TextStyle(
+                                color: sig.textColor,
+                                fontSize: 24,
+                                fontWeight: FontWeight.w900,
+                              ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.end,
                       children: [
                         Expanded(
+                          flex: 6,
                           child: FittedBox(
                             fit: BoxFit.scaleDown,
                             alignment: Alignment.centerLeft,
@@ -696,27 +701,34 @@ class _FinalWatchlistPageState extends State<FinalWatchlistPage>
                           ),
                         ),
                         const SizedBox(width: 4),
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.end,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              changeText,
-                              style: TextStyle(
-                                color: priceColor,
-                                fontSize: 10.5,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                            if (pctText.isNotEmpty)
-                              Text(
-                                pctText,
-                                style: TextStyle(
-                                  color: priceColor,
-                                  fontSize: 10,
+                        Expanded(
+                          flex: 5,
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: Alignment.centerRight,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.end,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  changeText,
+                                  style: TextStyle(
+                                    color: priceColor,
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w700,
+                                  ),
                                 ),
-                              ),
-                          ],
+                                if (pctText.isNotEmpty)
+                                  Text(
+                                    pctText,
+                                    style: TextStyle(
+                                      color: priceColor,
+                                      fontSize: 10,
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
                         ),
                       ],
                     ),
@@ -738,6 +750,7 @@ class _FinalWatchlistPageState extends State<FinalWatchlistPage>
           );
         },
       );
+  }
 
   Widget _watchRowCard(Map<String, dynamic> row) {
     final symbol = fvText(row['symbol']);
