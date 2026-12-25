@@ -557,6 +557,26 @@ def run_stock_detail_publications(*, connection: Any | None = None) -> dict[str,
             bb = compute_bull_bear_v1(bull_bear_facts.get(sym, {}), peer_pe.get(sym), as_of_date=as_of)
             records.append((sym, "bull_bear_v1", as_of, json.dumps(["twse", "tpex", "mops"]), "bull-bear-rules-v1", json.dumps(bb, ensure_ascii=False)))
 
+        etf_profiles_count = 0
+        try:
+            from packages.etf_profile import fetch_twse_etf_profiles
+
+            etf_map = fetch_twse_etf_profiles(as_of_date=as_of)
+            for sym, prof in etf_map.items():
+                if sym in symbols:
+                    records.append((
+                        sym,
+                        "etf_profile_v1",
+                        as_of,
+                        json.dumps(["twse_openapi_etf"]),
+                        "etf-profile-v1",
+                        json.dumps(prof, ensure_ascii=False),
+                    ))
+                    etf_profiles_count += 1
+        except Exception:
+            # Non-blocking: keep last-success ETF publication when upstream feed is unavailable.
+            etf_profiles_count = 0
+
         with connection.transaction(), connection.cursor() as cur:
             _upsert_publications(cur, records, chunk_size=200)
 
@@ -567,6 +587,7 @@ def run_stock_detail_publications(*, connection: Any | None = None) -> dict[str,
             "as_of_date": as_of,
             "symbols": len(symbols),
             "profiles_loaded": len(profiles),
+            "etf_profiles_loaded": etf_profiles_count,
             "rows_upserted": len(records),
         }
     finally:

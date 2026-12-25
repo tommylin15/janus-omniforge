@@ -66,6 +66,25 @@ class AiAssistantAskIn(BaseModel):
 
 
 
+def _watchlist_signal(change_percent: Any, price_status: Any) -> dict[str, str]:
+    """Pure descriptive momentum weather signal (never a buy/sell directive)."""
+    if str(price_status or "") == "missing" or change_percent is None:
+        return {"signal_label": "中立", "signal_tone": "neutral"}
+    try:
+        pct = float(change_percent) * 100.0
+    except (TypeError, ValueError):
+        return {"signal_label": "中立", "signal_tone": "neutral"}
+    if pct >= 4.0:
+        return {"signal_label": "強勢", "signal_tone": "strong_bull"}
+    if pct >= 1.2:
+        return {"signal_label": "偏多", "signal_tone": "bull"}
+    if pct <= -4.0:
+        return {"signal_label": "弱勢", "signal_tone": "strong_bear"}
+    if pct <= -1.2:
+        return {"signal_label": "偏弱", "signal_tone": "bear"}
+    return {"signal_label": "中立", "signal_tone": "neutral"}
+
+
 def _watchlist_price_change(row: dict[str, Any], quote: dict[str, Any] | None) -> dict[str, Any]:
     """Quote vs the correct persisted prior session, fail-closed on mismatched dates."""
     result = {"change": None, "change_percent": None, "previous_close": None,
@@ -2045,8 +2064,9 @@ def create_app(repository: Any | None = None, store: Any | None = None,
             # Supply already-authorized identity and dated official reference
             # metadata for shared visual-limit treatment, not invented quotes.
             identity = identities.get(str(row["symbol"])) or {}
+            signal = _watchlist_signal(movement.get("change_percent"), row.get("price_status"))
             result.append({
-                **row, **movement,
+                **row, **movement, **signal,
                 "instrument_kind": identity.get("instrument_kind"),
                 "currency": ("TWD" if str(identity.get("market") or "").upper()
                              in {"TWSE", "TPEX", "OTC", "TPEX_UNVERIFIED"}

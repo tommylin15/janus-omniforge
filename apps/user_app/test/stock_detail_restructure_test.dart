@@ -188,6 +188,7 @@ void main() {
         api.reads.where(
             (p) => p.contains('visual-series') || p.contains('model-timeline')),
         isEmpty);
+    await stockSection(tester, 'kline');
     await tester.scrollUntilVisible(
         find.byKey(const Key('stock-period-week')), 180,
         scrollable: stockScroll);

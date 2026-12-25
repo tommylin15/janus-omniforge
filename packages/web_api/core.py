@@ -640,6 +640,7 @@ class CoreQueryService:
             ("tdcc_chips_v1", "tdcc_chips_v1"),
             ("investor_conferences_v1", "investor_conferences_v1"),
             ("financial_ratios_v1", "financial_ratios_v1"),
+            ("etf_profile_v1", "etf_profile_v1"),
         )
         present = 1 if result["company_profile"] is not None else 0
         for out_key, pub_key in mapping:

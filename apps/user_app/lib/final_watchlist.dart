@@ -34,6 +34,7 @@ class _FinalWatchlistPageState extends State<FinalWatchlistPage>
   Timer? quoteTimer;
   bool foreground = true;
   bool managing = false;
+  bool cardWallMode = true; // 預設 2 欄暗色卡片牆（對照附圖）
   String poolFilter = 'ALL'; // 'ALL' | 'A' | 'B' | 'C' | 'HELD'
 
   bool get marketHours {
@@ -436,6 +437,21 @@ class _FinalWatchlistPageState extends State<FinalWatchlistPage>
                     icon: const Icon(Icons.add, size: 17),
                     label: const Text('新增', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
                   ),
+                  IconButton(
+                    key: const Key('watch-view-toggle'),
+                    tooltip: cardWallMode ? '切換為清單模式' : '切換為卡片牆模式',
+                    onPressed: managing ? null : () => setState(() => cardWallMode = !cardWallMode),
+                    style: IconButton.styleFrom(
+                      backgroundColor: Colors.white,
+                      side: const BorderSide(color: fvCleanCardBorder),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    icon: Icon(
+                      cardWallMode ? Icons.view_list_rounded : Icons.grid_view_rounded,
+                      color: fvInk,
+                      size: 18,
+                    ),
+                  ),
                   TextButton(
                     key: const Key('watch-manage-toggle'),
                     onPressed: () => setState(() => managing = !managing),
@@ -512,6 +528,215 @@ class _FinalWatchlistPageState extends State<FinalWatchlistPage>
               ),
             ),
         ],
+      );
+
+  ({String label, IconData icon, Color iconColor, Color textColor}) _resolveSignal(
+    Map<String, dynamic> row,
+  ) {
+    final serverTone = fvText(row['signal_tone'], missing: '');
+    final serverLabel = fvText(row['signal_label'], missing: '');
+    String tone = serverTone;
+    if (tone.isEmpty) {
+      final pctNum = fvNumber(row['change_percent']);
+      if (pctNum == null) {
+        tone = 'neutral';
+      } else {
+        final pct = pctNum * 100.0;
+        if (pct >= 4.0) {
+          tone = 'strong_bull';
+        } else if (pct >= 1.2) {
+          tone = 'bull';
+        } else if (pct <= -4.0) {
+          tone = 'strong_bear';
+        } else if (pct <= -1.2) {
+          tone = 'bear';
+        } else {
+          tone = 'neutral';
+        }
+      }
+    }
+    return switch (tone) {
+      'strong_bull' => (
+          label: serverLabel.isNotEmpty ? serverLabel : '強勢',
+          icon: Icons.wb_sunny_rounded,
+          iconColor: const Color(0xFFFF5A36),
+          textColor: const Color(0xFFFF5A36),
+        ),
+      'bull' => (
+          label: serverLabel.isNotEmpty ? serverLabel : '偏多',
+          icon: Icons.wb_cloudy_rounded,
+          iconColor: const Color(0xFFFF8A4C),
+          textColor: const Color(0xFFFF7A45),
+        ),
+      'strong_bear' => (
+          label: serverLabel.isNotEmpty ? serverLabel : '弱勢',
+          icon: Icons.thunderstorm_rounded,
+          iconColor: const Color(0xFF4CD964),
+          textColor: const Color(0xFF4CD964),
+        ),
+      'bear' => (
+          label: serverLabel.isNotEmpty ? serverLabel : '偏弱',
+          icon: Icons.grain_rounded,
+          iconColor: const Color(0xFF7BE089),
+          textColor: const Color(0xFF6CD97A),
+        ),
+      _ => (
+          label: serverLabel.isNotEmpty ? serverLabel : '中立',
+          icon: Icons.cloud_rounded,
+          iconColor: const Color(0xFFE0E0E4),
+          textColor: Colors.white,
+        ),
+    };
+  }
+
+  Widget _watchCardWall(List<dynamic> rows) => GridView.builder(
+        key: const Key('watchlist-card-wall'),
+        shrinkWrap: true,
+        physics: const NeverScrollableScrollPhysics(),
+        itemCount: rows.length,
+        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: 2,
+          crossAxisSpacing: 8,
+          mainAxisSpacing: 8,
+          childAspectRatio: 1.26,
+        ),
+        itemBuilder: (context, index) {
+          final row = fvMap(rows[index]);
+          final symbol = fvText(row['symbol']);
+          final name = fvText(row['stock_name'], missing: symbol);
+          final offUniverse = row['in_market'] == false;
+          final priceStatus = fvText(row['price_status'], missing: 'missing');
+          final stale = priceStatus == 'stale';
+          final hasChange =
+              (priceStatus == 'available' || priceStatus == 'persisted' || stale) &&
+                  row['change'] != null &&
+                  row['change_percent'] != null;
+          final changeVal = fvNumber(row['change']);
+          final isUp = changeVal != null && changeVal > 0;
+          final isDown = changeVal != null && changeVal < 0;
+          final priceColor = isUp
+              ? const Color(0xFFFF5A4E)
+              : isDown
+                  ? const Color(0xFF4CD964)
+                  : Colors.white;
+          final priceText = row['market_price'] == null
+              ? '—'
+              : legacy.accountingNumber(row['market_price'], decimals: 2);
+          final changeText = hasChange
+              ? '${isUp ? '▲' : isDown ? '▼' : ''} ${changeVal!.abs().toStringAsFixed(2)}'
+              : '—';
+          final pctText = hasChange ? '(${fvSignedPercent(row['change_percent'])})' : '';
+          final sig = _resolveSignal(row);
+
+          return Material(
+            key: ValueKey('watch-row-$symbol'),
+            color: const Color(0xFF202024),
+            borderRadius: BorderRadius.circular(12),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(12),
+              onTap: () => widget.onOpenStock?.call(symbol),
+              child: Container(
+                padding: const EdgeInsets.fromLTRB(10, 9, 10, 8),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: offUniverse
+                        ? const Color(0xFFF0C987)
+                        : const Color(0xFF323238),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      '$name $symbol',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(sig.icon, color: sig.iconColor, size: 28),
+                          const SizedBox(width: 6),
+                          Text(
+                            sig.label,
+                            style: TextStyle(
+                              color: sig.textColor,
+                              fontSize: 24,
+                              fontWeight: FontWeight.w900,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Expanded(
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: Alignment.centerLeft,
+                            child: Text(
+                              priceText,
+                              style: TextStyle(
+                                color: priceColor,
+                                fontSize: 18,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              changeText,
+                              style: TextStyle(
+                                color: priceColor,
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            if (pctText.isNotEmpty)
+                              Text(
+                                pctText,
+                                style: TextStyle(
+                                  color: priceColor,
+                                  fontSize: 10,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ],
+                    ),
+                    if (offUniverse)
+                      const Text(
+                        '已退出有效名冊 · 仍保留關注',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: Color(0xFFF0C987),
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
       );
 
   Widget _watchRowCard(Map<String, dynamic> row) {
@@ -878,7 +1103,7 @@ class _FinalWatchlistPageState extends State<FinalWatchlistPage>
                     ),
                   if (filtered.isEmpty)
                     fvBoundedState('此分類目前沒有關注股票')
-                  else
+                  else if (managing || !cardWallMode)
                     _tableHeader(),
                 ],
               );
@@ -907,6 +1132,24 @@ class _FinalWatchlistPageState extends State<FinalWatchlistPage>
                         child: _watchRowCard(row),
                       );
                     },
+                  ),
+                );
+              }
+
+              if (!managing && cardWallMode && filtered.isNotEmpty) {
+                return RefreshIndicator(
+                  onRefresh: () async {
+                    reload();
+                    await data;
+                  },
+                  child: ListView(
+                    key: const Key('final-watchlist-scroll'),
+                    padding: const EdgeInsets.fromLTRB(14, 10, 14, 28),
+                    children: [
+                      headerWidget,
+                      const SizedBox(height: 4),
+                      _watchCardWall(filtered),
+                    ],
                   ),
                 );
               }

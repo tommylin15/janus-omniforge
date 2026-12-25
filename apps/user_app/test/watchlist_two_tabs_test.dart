@@ -70,7 +70,7 @@ void main() {
     ));
     await tester.pumpAndSettle();
 
-    expect(find.byKey(const Key('watchlist-single-row-header')), findsOneWidget);
+    expect(find.byKey(const Key('watchlist-card-wall')), findsOneWidget);
     expect(find.byKey(const ValueKey('watch-row-2330')), findsOneWidget);
     expect(find.byKey(const ValueKey('watch-row-2327')), findsOneWidget);
     expect(find.byKey(const Key('watch-tab-live')), findsNothing);
@@ -79,6 +79,14 @@ void main() {
     expect(find.text('已退出有效名冊 · 仍保留關注'), findsOneWidget);
     expect(api.calls, ['/api/v1/me/watchlist']);
     expect(api.calls.where((p) => p.contains('intraday') || p.contains('kline')), isEmpty);
+
+    // Toggle to list mode and verify 4-column table header still works.
+    await tester.tap(find.byKey(const Key('watch-view-toggle')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('watchlist-single-row-header')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('watch-view-toggle')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('watchlist-card-wall')), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('watch-row-2330')));
     await tester.pumpAndSettle();

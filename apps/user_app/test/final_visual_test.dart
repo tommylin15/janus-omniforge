@@ -1514,8 +1514,6 @@ void main() {
     await tester.pumpWidget(MaterialApp(
       home: FinalStockDetailPage(api: api, symbol: '2330')));
     await tester.pump();
-    await tester.tap(find.byKey(const Key('stock-section-summary')));
-    await tester.pump();
     expect(find.text('持股資料載入中'), findsOneWidget);
     expect(find.text('目前無持股'), findsNothing);
     snapshot.complete({'positions': [{
@@ -1555,7 +1553,6 @@ void main() {
         find.text(legacy.uiLabel(status)),
         status == 'available' ? findsNothing : findsOneWidget,
       );
-      await stockSection(tester, 'summary');
       expect(find.text('資料日 —'), findsNothing);
       expect(find.text('估值日 — · 行情日 2026-10-16'), findsNothing);
       expect(find.text('報價估值 · 行情日 2026-10-16'), findsOneWidget);
@@ -1652,7 +1649,6 @@ void main() {
     expect(find.text('▲ +5.00 (+4.17%)'), findsOneWidget);
     final priceChange = tester.widget<Text>(find.byKey(const Key('stock-price-change')));
     expect(priceChange.style?.color, fvGain);
-    await stockSection(tester, 'summary');
     expect(find.textContaining('我的持股'), findsOneWidget);
     expect(find.textContaining('平均成本 100.00 · 現價 125.00'), findsOneWidget);
     expect(find.text('未實現損益 50 · 25%'), findsOneWidget);
@@ -1717,6 +1713,8 @@ void main() {
     );
     await tester.pump();
     expect(find.text('125.00'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('stock-section-kline')));
+    await tester.pump();
     await tester.scrollUntilVisible(find.text('價格圖載入中；其餘個股資訊可先查看'), 120,
       scrollable: stockScroll);
     expect(find.text('價格圖載入中；其餘個股資訊可先查看'), findsOneWidget);

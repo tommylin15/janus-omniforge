@@ -152,8 +152,6 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byKey(const Key('stock-clean-hero')), findsOneWidget);
-    await tester.tap(find.byKey(const Key('stock-section-summary')));
-    await tester.pumpAndSettle();
     expect(find.byKey(const Key('stock-tech-kpi-grid')), findsOneWidget);
     expect(find.byKey(const Key('stock-range-60d-bar')), findsOneWidget);
     expect(find.byKey(const Key('stock-next-dividend-line')), findsOneWidget);

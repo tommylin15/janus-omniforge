@@ -135,8 +135,8 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
   int requestEpoch = 0;
   final requestVersions = <String, int>{};
 
-  // 單層 7 分頁（2026-12-25 核定版）：intraday｜kline（預設）｜safety｜chips_valuation｜dividend｜financials｜profile
-  String section = 'kline';
+  // 單層 8 分頁（2026-12-25 核定版）：summary（預設）｜intraday｜kline｜safety｜chips_valuation｜dividend｜financials｜profile
+  String section = 'summary';
   // 籌碼估值與財報子切換
   String chipsValMode = 'chips'; // chips | valuation
   String finMode = 'revenue'; // revenue | eps
@@ -241,7 +241,7 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
       errors.clear();
       klineRequested = false;
       klineLoading = false;
-      section = 'kline';
+      section = 'summary';
       chipsValMode = 'chips';
       finMode = 'revenue';
       subTab = 'revenue_eps';
