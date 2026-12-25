@@ -1,10 +1,10 @@
 {
   "intent": "verify-ghcr-candidate-boundary",
-  "sha": "99774f50ea9b449b40224e93a68894099d9d5721",
+  "sha": "140be96733a4fc7e0a6e88f195fb178d5c3f989a",
   "scope": "read-only",
   "no_gcp_mutation": true,
-  "purpose": "2026-12-25 watchlist ETF tab + dark #202024 holding cards (99774f50): Release #51763926532 & 0% Candidate #51764748817 PASS; holiday-aware boundary check.",
-  "request_attempt": 98,
+  "purpose": "2026-12-25 unify intraday stock quote TTL and polling interval to 15s (140be967): Release #51769335739 & 0% Candidate #51770133791 PASS; holiday-aware boundary check.",
+  "request_attempt": 99,
   "personal_strategy_access_check": true,
   "market_index_quote_check": true
 }
