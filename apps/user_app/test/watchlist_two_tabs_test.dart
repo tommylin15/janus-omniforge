@@ -195,8 +195,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(ReorderableListView), findsOneWidget);
-    expect(find.byTooltip('調整觀察池與鎖定'), findsNWidgets(2));
-    expect(find.byTooltip('移除關注'), findsNWidgets(2));
+    expect(find.byTooltip('調整觀察池與鎖定'), findsNWidgets(3));
+    expect(find.byTooltip('移除關注'), findsNWidgets(3));
 
     await tester.tap(find.byKey(const Key('watch-filter-A')));
     await tester.pumpAndSettle();
