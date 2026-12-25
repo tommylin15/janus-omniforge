@@ -345,6 +345,14 @@ void main() {
     expect(find.text('關注'), findsOneWidget);
     expect(find.byKey(const Key('watch-add-button')), findsOneWidget);
     expect(find.text('我的關注 1/50'), findsOneWidget);
+    expect(find.byKey(const Key('watchlist-card-wall')), findsOneWidget);
+    expect(find.byKey(const ValueKey('watch-row-2330')), findsOneWidget);
+    expect(find.text('台積電 2330'), findsOneWidget);
+    expect(find.text('已退出有效名冊 · 仍保留關注'), findsOneWidget);
+    expect(find.byIcon(Icons.drag_handle), findsNothing);
+
+    await tester.tap(find.byKey(const Key('watch-view-toggle')));
+    await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('watch-row-2330')), findsOneWidget);
     expect(find.text('台積電'), findsOneWidget);
     expect(find.text('2330 · C池'), findsOneWidget);
