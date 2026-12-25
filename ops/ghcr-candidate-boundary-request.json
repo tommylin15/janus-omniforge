@@ -1,10 +1,10 @@
 {
   "intent": "verify-ghcr-candidate-boundary",
-  "sha": "c5a8baa2179215411a0cc819ebed8c255b5d1e81",
+  "sha": "ff18b5b9107cf15fa2815cff76e920f1bcb1ca6f",
   "scope": "read-only",
   "no_gcp_mutation": true,
-  "purpose": "2026-12-24 value-history PG pre-aggregation & lazy range fetch (c5a8baa2): Mig 085 #51524496575, Release #51524502299 & 0% Candidate #51525403479 PASS; verify OAuth, personal strategy, Owner/Admin/MCP & public quote boundaries.",
-  "request_attempt": 92,
+  "purpose": "2026-12-25 7-tab stock detail redesign, /overview aggregation, on-demand AI assistant & disable batch AI (ff18b5b9): Release #51698997094 & 0% Candidate #51699862179 PASS; verify OAuth, personal strategy, Owner/Admin/MCP & public quote boundaries.",
+  "request_attempt": 93,
   "personal_strategy_access_check": true,
   "market_index_quote_check": true
 }
