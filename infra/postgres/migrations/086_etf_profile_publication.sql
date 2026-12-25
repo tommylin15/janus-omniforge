@@ -5,6 +5,7 @@ BEGIN;
 -- PHASE: control-prepare
 SET ROLE janus_control;
 SET LOCAL lock_timeout = '5s';
+SET LOCAL statement_timeout = '180s';
 
 -- Extend stock_detail_publications.pub_kind to allow 'etf_profile_v1'
 -- for official ETF strategy / holdings / rebalance announcements.
@@ -21,7 +22,10 @@ ALTER TABLE control.stock_detail_publications
         'investor_conferences_v1',
         'financial_ratios_v1',
         'etf_profile_v1'
-    ));
+    )) NOT VALID;
+
+ALTER TABLE control.stock_detail_publications
+    VALIDATE CONSTRAINT stock_detail_publications_pub_kind_check;
 
 RESET ROLE;
 
