@@ -1,10 +1,10 @@
 {
   "intent": "verify-ghcr-candidate-boundary",
-  "sha": "09ef7fbd445de1f254be77e8465aa0019a8e2115",
+  "sha": "a604b9c3059ce823426d9f6b8e103f8744c0b980",
   "scope": "read-only",
   "no_gcp_mutation": true,
-  "purpose": "2026-12-26 fix(mart) enabled ETF query + commit before MoneyDJ HTTP fetches (09ef7fbd): Release #51927482273 & 0% Candidate #51928135819 PASS; auth boundary check.",
-  "request_attempt": 103,
+  "purpose": "2026-12-26 multi-channel alert-bot-bundle notifier + holdings.source API projection (a604b9c3): Release #51940446489 & 0% Candidate #51941398507 PASS; auth boundary check.",
+  "request_attempt": 104,
   "personal_strategy_access_check": true,
   "market_index_quote_check": true
 }
