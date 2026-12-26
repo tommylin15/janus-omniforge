@@ -1,5 +1,27 @@
 # Janus — 唯一 Active TODO
 
+## 2026-12-26｜全專案文件歸檔回寫、7 項資安強化修補、程式精簡與前後端操作效能最佳化（Dev API 100% `052e8b64`＋`asia-east1` Shioaji Proxy 上線與 Live HTTP 讀回 PASS）
+
+- [x] **文件全面回寫與舊檔歸檔**：
+  - Google Drive `janusChatGPT/` 將 30 項早期 2.0 建議書、舊 WBS／交接卡、已廢除四模型研究資產（`CoLab程式`、`GAS 程式`、`Risk 模型｜研究與重訓`、`模型研究`、`大漲分析`、`janus_step2a_runner`、`資料源` 與早期 `.docx`/`.xlsx` 草稿）全數移入 `歷史文件_2026-12-26/`，同步更新 `00_README_Janus_文件導航.md`、`AGENTS.md` 與 `JANUS_PROJECT_CONTROL.md`。
+  - GitHub `doc/` 將 16 份已廢除四模型與早期階段文件 `git mv` 移入 `doc/archive/document-cleanup-2026-12-26/`（附 `README.md` 清冊），新增 `doc/spec/stock-detail-redesign-and-ai-assistant.md`，同步更新 `doc/README.md`、`doc/status.md` 與 `doc/wbs.md`。
+- [x] **7 項資安強化與漏洞修補（`052e8b64`，新增回歸測試 `tests/test_security_hardening_20261226.py`）**：
+  1. **防跨用戶 AI 助理快取投毒（HIGH）**：`packages/ai_assistant_service.py` 僅在純預設 Skill（`question` 為空）讀寫全域快取，並對 `stock_name`／`industry_name` 消毒及以 `<USER_QUESTION>` 隔離提問邊界。
+  2. **防 `shioaji-quote-proxy /fetch` SSRF 重導向與 OOM（HIGH）**：`services/shioaji_quote_proxy/main.py` 停用自動重導向（`follow_redirects=False`），逐跳驗證 HTTPS／443／`ALLOWED_INTEL_HOSTS` 白名單，並改採串流上限 `2,000,000` 位元組讀取；已隨 push 自動部署至 `asia-east1`（[#51895423536](https://github.com/tommylin15/janus-omniforge/actions/runs/51895423536) PASS）。
+  3. **修補 7 支 GitHub Actions Workflow 命令注入（MEDIUM）**：`ai-insight-v2-dev.yml`、`etf-ohlcv-backfill-dev.yml`、`corporate-actions-backfill-dev.yml`、`stock-supplement.yml`、`serving-schema-migration-dev.yml`、`ghcr-dev.yml`（含 heredoc 寫入 `GITHUB_OUTPUT`）、`ops-dev-readback-l150-l189-l39.yml` 全數改以 `env:` 雙引號傳參。
+  4. **防偽造 `Authorization` 標頭繞過限流（MEDIUM）**：`services/api/app.py` 對 `private`/`admin`/`mcp` 雙重套用 Token 雜湊與 `peer` IP 上限。
+  5. **防 MCP OAuth 同意頁點擊劫持（MEDIUM）**：`services/api/mcp_oauth.py` 補齊 `frame-ancestors 'none'` 與 `X-Frame-Options: DENY`。
+  6. **強化 MCP OAuth 簽章與 Token 類型隔離（LOW）**：`_unsigned()` 先驗證 `hmac.compare_digest` 再解碼 JSON，並分離 `google` 與 `consent` token kind。
+  7. **基線安全標頭與關閉公開 `/openapi.json`（LOW）**：`services/api/app.py` 設 `openapi_url=None` 並於所有回應加入 `X-Content-Type-Options: nosniff` 與 `Referrer-Policy: strict-origin-when-cross-origin`。
+- [x] **程式精簡與前後端操作效能最佳化（`052e8b64`）**：
+  - 清理 `apps/user_app/lib/final_charts.dart` 中無任何生產或測試引用的死碼 `FvHealthBars`、`FvMonthlyPnlChart`、`_MonthlyPnlPoint`、`_MonthlyPnlPainter`（-218 行）。
+  - 後端：`services/api/repository.py` 新增執行緒安全 `LifoQueue` PostgreSQL 連線池（`max_pool_size=8`，消除單一請求 4～7 次新 TLS+PG 連線）與 `to_regclass('control.corporate_actions')` 快取；`services/api/auth.py` 新增 5 分鐘 `resolve_user` TTL 快取（免除每次認證請求寫入 `private.users`）；`services/api/public_runtime.py` 快取 `detail_v2` `to_regclass` 檢查；`services/api/app.py` 新增 `_SelectiveGZipMiddleware`（對 JSON／資產壓縮 >=500B 並繞過 `/api/v1/me/ai-assistant/ask` SSE 串流）、補齊 `canvaskit/` 與字型／WASM 靜態資源 `Cache-Control: public, max-age=86400`、消除 `stock_context` 重複自選查詢；`packages/web_api/core.py` 優化 `price_series` 查詢筆數與 O(N) 前綴和均線計算並將 `datetime.now(Taipei)` 移出迴圈；`packages/stock_safety_and_dividends.py` 改用 `bisect_left` 計算填息。
+  - 前端：`apps/user_app/lib/final_stock_detail.dart` 記憶化 `_dailyBars`、`_barsForPeriod` 與 `_dailySummary`（消除 `build()` 內重複解析 300 根 K 線與全量 RSI/KD/MACD 運算），並將 15 秒 `/api/v1/me/portfolio/quotes` 輪詢限縮至 `_isHeld` 標的。
+- [x] **CI、Full Release、Dev API 100% 切流與 Live HTTP 讀回全 PASS（來源 SHA `052e8b643f9bbfd8222b9b8b93ab5ae3c68cc41a`，回退基準 `140be967` / `janus-api-00771-tap`）**：
+  - Push CI：`Janus V2 selective CI` [#51895423550](https://github.com/tommylin15/janus-omniforge/actions/runs/51895423550)、`Flutter User App` [#51895423690](https://github.com/tommylin15/janus-omniforge/actions/runs/51895423690)、`PG Contracts` [#51895423557](https://github.com/tommylin15/janus-omniforge/actions/runs/51895423557)、`Deploy Shioaji Quote Proxy` [#51895423536](https://github.com/tommylin15/janus-omniforge/actions/runs/51895423536) 全 PASS。
+  - 發布鏈：Full Release [#51895761763](https://github.com/tommylin15/janus-omniforge/actions/runs/51895761763) PASS → 0% Candidate（`e6af793c`, attempt 106）[#51896466399](https://github.com/tommylin15/janus-omniforge/actions/runs/51896466399) PASS → Auth Boundary（`030890c7`, attempt 100）[#51896665218](https://github.com/tommylin15/janus-omniforge/actions/runs/51896665218) PASS → **Dev API-only 100% Promote（`c260e811`, attempt 72）[#51896863466](https://github.com/tommylin15/janus-omniforge/actions/runs/51896863466) PASS**（Revision `janus-api-00773-dug`，`ghcr.io/tommylin15/janus-api@sha256:af2f04a68036fc6bb1ed15eef7a576077c0686a5bb27d91504de17f6ce1084aa`）。
+  - 獨立 Live HTTP Readback（`https://janus-api-2oo7qbkd5q-uc.a.run.app`）：`/app/build-id.txt`=`200`（`052e8b643f9bbfd8222b9b8b93ab5ae3c68cc41a`）、`/health`=`200`、`/openapi.json`=`404`、匿名 `/api/v1/me/profile`=`401`、`/api/v1/public/stocks/2330/overview`=`200`（`content-encoding: gzip`、`x-content-type-options: nosniff`、`referrer-policy: strict-origin-when-cross-origin`）。
+
 ## 2026-12-26｜修復 `janus-batch-controller` 連環失敗（VM 備份 `/tmp` tmpfs 爆滿與保留策略 64 MiB 上限）與實機驗證 PASS
 
 - [x] **根因實證（唯讀診斷 `#51883917783`／`#51884514085` PASS，確認失敗早於 2026-12-25 13:00 Jobs Rollout）**：
