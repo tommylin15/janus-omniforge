@@ -1165,6 +1165,103 @@ jobs:
             --command="sudo python3 -c '${PY_CODE}'" | tail -n 1)
           echo "::notice title=ledger-retention-converge::${RESULT}"
 
+      - name: Probe MoneyDJ ETF Basic0007B via asia-east1 proxy (read-only)
+        if: inputs.mode == 'probe-moneydj-etf'
+        run: |
+          python3 - <<'PY'
+          from html.parser import HTMLParser
+          import json
+          import re
+          import subprocess
+          from urllib.request import Request, urlopen
+
+          PROXY = "https://shioaji-quote-proxy-131494961796.asia-east1.run.app"
+          tok = subprocess.check_output(
+              ["gcloud", "auth", "print-identity-token", f"--audiences={PROXY}"],
+              text=True,
+          ).strip()
+
+          class TableExtractor(HTMLParser):
+              def __init__(self):
+                  super().__init__()
+                  self.tables = []
+                  self._in_table = False
+                  self._in_row = False
+                  self._in_cell = False
+                  self._cur_table = []
+                  self._cur_row = []
+                  self._cur_cell = []
+              def handle_starttag(self, tag, attrs):
+                  t = tag.lower()
+                  if t == "table":
+                      self._in_table = True
+                      self._cur_table = []
+                  elif t == "tr" and self._in_table:
+                      self._in_row = True
+                      self._cur_row = []
+                  elif t in ("td", "th") and self._in_row:
+                      self._in_cell = True
+                      self._cur_cell = []
+              def handle_endtag(self, tag):
+                  t = tag.lower()
+                  if t in ("td", "th") and self._in_cell:
+                      self._in_cell = False
+                      self._cur_row.append(" ".join("".join(self._cur_cell).split()))
+                  elif t == "tr" and self._in_row:
+                      self._in_row = False
+                      if any(self._cur_row):
+                          self._cur_table.append(self._cur_row)
+                  elif t == "table" and self._in_table:
+                      self._in_table = False
+                      if self._cur_table:
+                          self.tables.append(self._cur_table)
+              def handle_data(self, data):
+                  if self._in_cell:
+                      self._cur_cell.append(data)
+
+          for sym in ("0050", "00878", "00679B"):
+              url = f"https://www.moneydj.com/ETF/X/Basic/Basic0007B.xdjhtm?etfid={sym}.TW"
+              req = Request(
+                  PROXY + "/fetch",
+                  data=json.dumps({"url": url, "timeout": 15.0}).encode("utf-8"),
+                  method="POST",
+                  headers={
+                      "Authorization": "Bearer " + tok,
+                      "Content-Type": "application/json",
+                      "Accept": "application/json",
+                  },
+              )
+              try:
+                  with urlopen(req, timeout=25) as resp:
+                      env = json.loads(resp.read(4_500_000).decode("utf-8"))
+                  body = env.get("body") or ""
+                  p = TableExtractor()
+                  p.feed(body)
+                  dates = sorted(set(re.findall(r"20\d{2}[/-]\d{1,2}[/-]\d{1,2}", body)))[:5]
+                  table_summaries = []
+                  for idx, tbl in enumerate(p.tables):
+                      if len(tbl) >= 3:
+                          table_summaries.append({
+                              "idx": idx,
+                              "rows": len(tbl),
+                              "head": tbl[:2],
+                              "sample": tbl[2:6],
+                          })
+                  out = {
+                      "symbol": sym,
+                      "status": env.get("status"),
+                      "http_status": env.get("http_status"),
+                      "body_len": len(body),
+                      "dates": dates,
+                      "tables_count": len(p.tables),
+                      "tables": table_summaries[:4],
+                  }
+              except Exception as exc:
+                  out = {"symbol": sym, "error": f"{type(exc).__name__}: {exc}"}
+              text = json.dumps(out, ensure_ascii=False, separators=(",", ":"))
+              print(f"::notice title=probe-moneydj-{sym}::{text[:3200]}")
+          PY
+
       - name: Upload ops readback artifact
         if: always()
         uses: actions/upload-artifact@v4
