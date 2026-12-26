@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: diagnose-l189-l39, probe-tpex-etf, jobs-baseline, controlled-etf-sync, probe-daily-failure, probe-daily-details, verify-daily-fix, probe-stock-detail-v2, probe-stage05, populate-stock-detail-v2, probe-ai-reports, activate-and-verify-ai-reports, activate-f2-f3, diag-ceo-drift-and-f3, probe-controller-errors, or full-readback
+        description: diagnose-l189-l39, probe-tpex-etf, jobs-baseline, controlled-etf-sync, probe-daily-failure, probe-daily-details, verify-daily-fix, probe-stock-detail-v2, probe-stage05, populate-stock-detail-v2, probe-ai-reports, activate-and-verify-ai-reports, activate-f2-f3, diag-ceo-drift-and-f3, probe-controller-errors, probe-controller-errors-detail, or full-readback
         required: false
         default: 'diagnose-l189-l39'
         type: string
@@ -846,6 +846,75 @@ jobs:
           emit_chunks("ctrl-db", data.get("db", {"missing": True}))
           PY
 
+      - name: Prepare SSH key for read-only VM backup diagnostic
+        if: inputs.mode == 'probe-controller-errors-detail'
+        run: |
+          set -Eeuo pipefail
+          mkdir -p "$HOME/.ssh"
+          test -f "$HOME/.ssh/google_compute_engine" || ssh-keygen -q -t rsa -b 3072 -N '' -f "$HOME/.ssh/google_compute_engine"
+
+      - name: Run read-only controller detail probe
+        if: inputs.mode == 'probe-controller-errors-detail'
+        run: |
+          python3 scripts/gcp/ops_diagnose_l189_l39.py --mode probe-controller-errors-detail --output /tmp/probe-controller-errors-detail.json
+
+      - name: Emit controller detail DB notices
+        if: always() && inputs.mode == 'probe-controller-errors-detail'
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          p = Path("/tmp/probe-controller-errors-detail.json")
+          data = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {"missing": True}
+          text = json.dumps(data.get("db", {"missing": True}), ensure_ascii=True, separators=(",", ":"))
+          size = 2600
+          parts = [text[i:i+size] for i in range(0, max(1, len(text)), size)]
+          total = min(len(parts), 9)
+          for idx, part in enumerate(parts[:9], 1):
+              print(f"::notice title=ctrl-db-{idx}of{total}::{part}")
+          if len(parts) > 9:
+              print(f"::warning title=ctrl-db-truncated::needed_{len(parts)}_chunks_len_{len(text)}")
+          PY
+
+      - name: Emit controller detail VM and GCS notices
+        if: always() && inputs.mode == 'probe-controller-errors-detail'
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          p = Path("/tmp/probe-controller-errors-detail.json")
+          data = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {"missing": True}
+          text = json.dumps(data.get("vm_gcs", {"missing": True}), ensure_ascii=True, separators=(",", ":"))
+          size = 2600
+          parts = [text[i:i+size] for i in range(0, max(1, len(text)), size)]
+          total = min(len(parts), 9)
+          for idx, part in enumerate(parts[:9], 1):
+              print(f"::notice title=ctrl-vm-{idx}of{total}::{part}")
+          if len(parts) > 9:
+              print(f"::warning title=ctrl-vm-truncated::needed_{len(parts)}_chunks_len_{len(text)}")
+          PY
+
+      - name: Emit controller detail compaction notices
+        if: always() && inputs.mode == 'probe-controller-errors-detail'
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          p = Path("/tmp/probe-controller-errors-detail.json")
+          data = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {"missing": True}
+          text = json.dumps(data.get("compaction", {"missing": True}), ensure_ascii=True, separators=(",", ":"))
+          size = 2600
+          parts = [text[i:i+size] for i in range(0, max(1, len(text)), size)]
+          total = min(len(parts), 9)
+          for idx, part in enumerate(parts[:9], 1):
+              print(f"::notice title=ctrl-comp-{idx}of{total}::{part}")
+          if len(parts) > 9:
+              print(f"::warning title=ctrl-comp-truncated::needed_{len(parts)}_chunks_len_{len(text)}")
+          PY
+
       - name: Upload ops readback artifact
         if: always()
         uses: actions/upload-artifact@v4
@@ -864,6 +933,7 @@ jobs:
             /tmp/populate-stock-detail-v2.json
             /tmp/probe-ai-reports.json
             /tmp/probe-controller-errors.json
+            /tmp/probe-controller-errors-detail.json
             /tmp/ops-readback.json
           if-no-files-found: ignore
           retention-days: 7

@@ -5073,7 +5073,172 @@ def _collect_controller_errors_gcp() -> dict[str, Any]:
     return out
 
 
-def _read_execution_logs(job_name: str, exe_name: str) -> list[dict[str, Any]]:
+CONTROLLER_DETAIL_DB_SCRIPT = r"""
+import json
+
+out = {}
+
+def _q(name, fn):
+    try:
+        out[name] = fn()
+    except Exception as exc:
+        out[name] = {"error": f"{type(exc).__name__}:{str(exc)[:180]}"}
+
+control = None
+try:
+    from ingestion_core.__main__ import _control_plane
+    control = _control_plane()
+
+    def _run_ro(fn):
+        with control._tx() as cur:
+            cur.execute("SET TRANSACTION READ ONLY")
+            cur.execute("SET LOCAL statement_timeout = '15000ms'")
+            return fn(cur)
+
+    def _status_counts(cur):
+        cur.execute("SELECT state->>'status', count(*) FROM control.batch_occurrences GROUP BY 1 ORDER BY 2 DESC")
+        return [{"s": r[0], "n": int(r[1])} for r in cur.fetchall()]
+
+    def _ledger_backups(cur):
+        cur.execute(
+            "SELECT backup_date::text, status, retention_status, size_bytes, error_code, "
+            "requested_at::text, started_at::text, completed_at::text, retention_receipt "
+            "FROM control.ledger_backup_requests "
+            "ORDER BY backup_date DESC LIMIT 14"
+        )
+        rows = []
+        for r in cur.fetchall():
+            rr = r[8]
+            rr_str = json.dumps(rr, ensure_ascii=True, separators=(",", ":"))[:250] if rr is not None else None
+            rows.append({
+                "d": r[0],
+                "s": r[1],
+                "rs": r[2],
+                "sz": int(r[3]) if r[3] is not None else None,
+                "err": r[4],
+                "req": str(r[5])[:19] if r[5] else None,
+                "st": str(r[6])[:19] if r[6] else None,
+                "cmp": str(r[7])[:19] if r[7] else None,
+                "rr": rr_str,
+            })
+        return rows
+
+    def _recent_occurrences(cur):
+        cur.execute(
+            "SELECT occurrence_id, scheduled_at::text, updated_at::text, "
+            "state->>'batch', state->>'status', "
+            "left(COALESCE(state->>'reason', state->>'error', ''), 100), "
+            "state->>'execution', state->>'backup_date', state->>'backup_status', "
+            "state->>'duration_seconds' "
+            "FROM control.batch_occurrences "
+            "WHERE scheduled_at >= '2026-12-19T00:00:00Z'::timestamptz "
+            "   OR state->>'status' IN ('pending','dispatching','running','ambiguous','failed') "
+            "ORDER BY scheduled_at DESC, occurrence_id LIMIT 35"
+        )
+        return [
+            {
+                "id": str(r[0]),
+                "sched": str(r[1])[:19] if r[1] else None,
+                "upd": str(r[2])[:19] if r[2] else None,
+                "b": r[3],
+                "s": r[4],
+                "r": r[5] or None,
+                "ex": str(r[6]).rsplit("/", 1)[-1] if r[6] else None,
+                "bd": r[7],
+                "bs": r[8],
+                "dur": r[9],
+            }
+            for r in cur.fetchall()
+        ]
+
+    def _recent_outbox(cur):
+        cur.execute(
+            "SELECT created_at::text, payload->>'occurrence_id', payload->>'batch', "
+            "payload->>'action', payload->>'status', "
+            "left(COALESCE(payload->>'reason', ''), 100), "
+            "payload->>'controller_execution' "
+            "FROM control.batch_event_outbox "
+            "WHERE created_at >= '2026-12-24T00:00:00Z'::timestamptz "
+            "  AND COALESCE(payload->>'action', '') <> 'tick' "
+            "ORDER BY created_at DESC LIMIT 25"
+        )
+        return [
+            {
+                "at": str(r[0])[:19] if r[0] else None,
+                "id": r[1],
+                "b": r[2],
+                "a": r[3],
+                "s": r[4],
+                "r": r[5] or None,
+                "ce": str(r[6]).rsplit("/", 1)[-1] if r[6] else None,
+            }
+            for r in cur.fetchall()
+        ]
+
+    def _db_sizes(cur):
+        cur.execute("SELECT pg_database_size('janus_control')")
+        db_bytes = int(cur.fetchone()[0])
+        cur.execute(
+            "SELECT n.nspname || '.' || c.relname, pg_total_relation_size(c.oid), c.reltuples::bigint "
+            "FROM pg_class c "
+            "JOIN pg_namespace n ON n.oid = c.relnamespace "
+            "WHERE c.relkind IN ('r', 'p') "
+            "  AND n.nspname IN ('control', 'private', 'publication', 'public') "
+            "ORDER BY pg_total_relation_size(c.oid) DESC LIMIT 15"
+        )
+        tables = [
+            {"t": str(r[0]), "b": int(r[1]), "rows": int(r[2])}
+            for r in cur.fetchall()
+        ]
+        return {"janus_control_bytes": db_bytes, "top_tables": tables}
+
+    def _batch_control_settings(cur):
+        cur.execute(
+            "SELECT setting_key, version, updated_at::text, updated_by, value_json "
+            "FROM control.admin_settings "
+            "WHERE setting_key = 'batch_schedule_epoch' "
+            "   OR setting_key LIKE 'batch_control:%%' "
+            "ORDER BY setting_key"
+        )
+        return [
+            {
+                "k": r[0],
+                "v": int(r[1]) if r[1] is not None else None,
+                "u": str(r[2])[:19] if r[2] else None,
+                "by": r[3],
+                "val": r[4],
+            }
+            for r in cur.fetchall()
+        ]
+
+    def _private_recalc_counts(cur):
+        cur.execute(
+            "SELECT status, count(*) FROM private.recalculation_requests "
+            "GROUP BY status ORDER BY status"
+        )
+        return [{"s": r[0], "n": int(r[1])} for r in cur.fetchall()]
+
+    for name, fn in (
+        ("status_counts", _status_counts),
+        ("ledger_backups", _ledger_backups),
+        ("recent_occurrences", _recent_occurrences),
+        ("recent_outbox", _recent_outbox),
+        ("db_sizes", _db_sizes),
+        ("batch_control_settings", _batch_control_settings),
+        ("private_recalc_counts", _private_recalc_counts),
+    ):
+        _q(name, lambda f=fn: _run_ro(f))
+except Exception as exc:
+    out["db_connect_error"] = f"{type(exc).__name__}:{str(exc)[:180]}"
+finally:
+    if control is not None:
+        control.close()
+
+print("OPS_CTRL_DETAIL_DB=" + json.dumps(out, sort_keys=True, ensure_ascii=True, separators=(",", ":")), flush=True)
+"""
+
+
+def _read_execution_logs(job_name: str, exe_name: str, *, freshness: str = "7d") -> list[dict[str, Any]]:
     query = (
         'resource.type="cloud_run_job" '
         f'AND resource.labels.job_name="{job_name}" '
@@ -5086,7 +5251,7 @@ def _read_execution_logs(job_name: str, exe_name: str) -> list[dict[str, Any]]:
             "read",
             query,
             f"--project={rollout.PROJECT}",
-            "--freshness=7d",
+            f"--freshness={freshness}",
             "--limit=80",
             "--format=json",
         ],
@@ -5111,6 +5276,180 @@ def _read_execution_logs(job_name: str, exe_name: str) -> list[dict[str, Any]]:
         elif isinstance(tp, str) and tp.strip():
             lines.append({"ts": ts, "sev": sev, "text": _redact_log_text(tp.strip())[:350]})
     return lines[-25:]
+
+
+def _collect_vm_and_gcs_backup_diag() -> dict[str, Any]:
+    out: dict[str, Any] = {"gcs_backups": {}, "vm_diag": {}}
+    prefix = f"gs://{rollout.PROJECT}-dev-private/pilot-ledger-backups/"
+    try:
+        proc = subprocess.run(
+            [
+                "gcloud",
+                "storage",
+                "ls",
+                "-l",
+                prefix + "daily/",
+                prefix + "weekly/",
+                prefix + "monthly/",
+                f"--project={rollout.PROJECT}",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=45,
+            check=False,
+        )
+        if proc.returncode == 0:
+            items: list[dict[str, Any]] = []
+            for raw_line in (proc.stdout or "").splitlines():
+                parts = raw_line.strip().split()
+                if len(parts) >= 3 and parts[0].isdigit() and parts[2].startswith(prefix):
+                    items.append({
+                        "obj": parts[2][len(prefix):],
+                        "b": int(parts[0]),
+                        "ts": parts[1][:19],
+                    })
+            items.sort(key=lambda x: (x["ts"], x["obj"]), reverse=True)
+            out["gcs_backups"] = {"total_seen": len(items), "latest": items[:30]}
+        else:
+            out["gcs_backups"] = {
+                "error": f"gcloud_exit_{proc.returncode}",
+                "stderr": _redact_log_text(proc.stderr or "")[:300],
+            }
+    except Exception as exc:
+        out["gcs_backups"] = {"error": f"{type(exc).__name__}:{str(exc)[:180]}"}
+
+    remote_cmd = (
+        "echo '===DF==='; df -h / /tmp /var /var/lib/janus 2>/dev/null || df -h; "
+        "echo '===MEM==='; free -m; "
+        "echo '===OOM==='; sudo dmesg -T 2>/dev/null | grep -iE 'oom|out of memory|killed process' | tail -n 15 || true; "
+        "echo '===FILES==='; sudo ls -lh /var/lib/janus/ 2>/dev/null || true; ls -ldh /tmp/janus-* 2>/dev/null || true; "
+        "echo '===HASHES==='; sudo sha256sum /var/lib/janus/ledger-durability /var/lib/janus/ledger-backup-executor.py /var/lib/janus/private_ledger_backup_retention.py 2>/dev/null || true; "
+        "echo '===UNITS==='; sudo systemctl show janus-ledger-backup-executor.timer janus-ledger-backup-executor.service janus-ledger-backup.timer --no-pager -p Id -p ActiveState -p UnitFileState -p Result -p ExecMainStatus -p ExecMainExitTimestamp -p LastTriggerUSec || true; "
+        "echo '===RETENTION_RECEIPT==='; sudo head -c 1000 /var/lib/janus/private-ledger-backup-retention-receipt.json 2>/dev/null || true; "
+        "echo ''; echo '===JOURNAL==='; sudo journalctl -u janus-ledger-backup-executor.service --since '2026-12-23 00:00:00' --no-pager -n 80 2>/dev/null | tail -n 60 || true"
+    )
+    try:
+        proc = subprocess.run(
+            [
+                "gcloud",
+                "compute",
+                "ssh",
+                "janus-postgres-dev",
+                f"--project={rollout.PROJECT}",
+                "--zone=us-central1-a",
+                "--tunnel-through-iap",
+                "--quiet",
+                f"--command={remote_cmd}",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        if proc.returncode != 0:
+            out["vm_diag"] = {
+                "exit_code": proc.returncode,
+                "stderr": _redact_log_text(proc.stderr or "")[:500],
+                "stdout": _redact_log_text(proc.stdout or "")[:500],
+            }
+        else:
+            sections: dict[str, str] = {}
+            cur_name: str | None = None
+            buf: list[str] = []
+            for line in (proc.stdout or "").splitlines():
+                m = re.fullmatch(r"===([A-Z_]+)===", line.strip())
+                if m:
+                    if cur_name is not None:
+                        text = _redact_log_text("\n".join(buf).strip())
+                        sections[cur_name] = text[-2500:] if cur_name == "JOURNAL" else text[:800]
+                    cur_name = m.group(1)
+                    buf = []
+                elif cur_name is not None:
+                    buf.append(line)
+            if cur_name is not None:
+                text = _redact_log_text("\n".join(buf).strip())
+                sections[cur_name] = text[-2500:] if cur_name == "JOURNAL" else text[:800]
+            out["vm_diag"] = sections
+    except Exception as exc:
+        out["vm_diag"] = {"error": f"{type(exc).__name__}:{str(exc)[:180]}"}
+
+    return out
+
+
+def _collect_compaction_failure_logs(db_result: dict[str, Any]) -> dict[str, Any]:
+    out: dict[str, Any] = {"matched_occurrences": [], "execution_logs": {}, "keyword_logs": []}
+    occs = db_result.get("recent_occurrences") if isinstance(db_result, dict) else None
+    exe_names: list[str] = []
+    if isinstance(occs, list):
+        for row in occs:
+            if not isinstance(row, dict):
+                continue
+            oid = str(row.get("id") or "")
+            if oid == "iceberg-compaction/2026-12-19/22" or (
+                row.get("b") == "iceberg-compaction" and row.get("s") == "failed"
+            ):
+                out["matched_occurrences"].append(row)
+                ex = row.get("ex")
+                if isinstance(ex, str) and ex and ex not in exe_names:
+                    exe_names.append(ex)
+
+    need_fallback = not exe_names
+    for ex in exe_names[:2]:
+        try:
+            lines = _read_execution_logs("janus-ingestion-core", ex, freshness="14d")
+            out["execution_logs"][ex] = lines
+            if not lines or (len(lines) == 1 and "error" in lines[0]):
+                need_fallback = True
+        except Exception as exc:
+            out["execution_logs"][ex] = {"error": f"{type(exc).__name__}:{str(exc)[:180]}"}
+            need_fallback = True
+
+    if need_fallback:
+        try:
+            query = (
+                'resource.type="cloud_run_job" '
+                'AND resource.labels.job_name="janus-ingestion-core" '
+                'AND (textPayload:"compact" OR textPayload:"ICEBERG_MAINTENANCE")'
+            )
+            proc = subprocess.run(
+                [
+                    "gcloud",
+                    "logging",
+                    "read",
+                    query,
+                    f"--project={rollout.PROJECT}",
+                    "--freshness=14d",
+                    "--limit=30",
+                    "--format=json",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=60,
+                check=False,
+            )
+            if proc.returncode == 0:
+                entries = json.loads(proc.stdout or "[]")
+                entries.sort(key=lambda item: str(item.get("timestamp") or ""))
+                compact_lines = []
+                for entry in entries[-25:]:
+                    ts = str(entry.get("timestamp") or "")[:23]
+                    sev = entry.get("severity")
+                    ex_lbl = (entry.get("labels") or {}).get("run.googleapis.com/execution_name")
+                    jp = entry.get("jsonPayload")
+                    tp = entry.get("textPayload")
+                    item: dict[str, Any] = {"ts": ts, "sev": sev, "ex": ex_lbl}
+                    if isinstance(jp, dict):
+                        item["json"] = _redact_log_text(json.dumps(jp, ensure_ascii=True, separators=(",", ":")))[:300]
+                    elif isinstance(tp, str) and tp.strip():
+                        item["text"] = _redact_log_text(tp.strip())[:300]
+                    compact_lines.append(item)
+                out["keyword_logs"] = compact_lines
+            else:
+                out["keyword_logs"] = [{"error": f"gcloud_exit_{proc.returncode}"}]
+        except Exception as exc:
+            out["keyword_logs"] = [{"error": f"{type(exc).__name__}:{str(exc)[:180]}"}]
+
+    return out
 
 
 def _collect_controller_error_logs(executions_map: dict[str, Any]) -> dict[str, Any]:
@@ -5194,11 +5533,37 @@ def main() -> None:
             "activate-f2-f3",
             "diag-ceo-drift-and-f3",
             "probe-controller-errors",
+            "probe-controller-errors-detail",
         ),
         default="full",
     )
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
+
+    if args.mode == "probe-controller-errors-detail":
+        result: dict[str, Any] = {"db": {}, "vm_gcs": {}, "compaction": {}}
+        try:
+            try:
+                result["db"] = _run_ephemeral_diag(
+                    job_name="janus-ingestion-core",
+                    script=CONTROLLER_DETAIL_DB_SCRIPT,
+                    marker="OPS_CTRL_DETAIL_DB=",
+                    timeout_seconds="120s",
+                )
+            except Exception as exc:
+                result["db"] = {"error": f"{type(exc).__name__}:{str(exc)[:180]}"}
+            try:
+                result["vm_gcs"] = _collect_vm_and_gcs_backup_diag()
+            except Exception as exc:
+                result["vm_gcs"] = {"error": f"{type(exc).__name__}:{str(exc)[:180]}"}
+            try:
+                result["compaction"] = _collect_compaction_failure_logs(result["db"])
+            except Exception as exc:
+                result["compaction"] = {"error": f"{type(exc).__name__}:{str(exc)[:180]}"}
+        finally:
+            args.output.parent.mkdir(parents=True, exist_ok=True)
+            args.output.write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        return
 
     if args.mode == "probe-controller-errors":
         result: dict[str, Any] = {"gcp": {}, "logs": {}, "db": {}}
