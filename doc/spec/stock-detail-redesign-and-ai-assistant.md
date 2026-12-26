@@ -1,6 +1,6 @@
 # Janus / OmniForge｜個股介面改版與隨選 AI 助理規格書
 
-> **日期**：2026-12-25（Asia/Taipei）｜**狀態**：`INTRADAY_15S_QUOTE_REFRESH_DEPLOYED_DEV_API_100`（`140be967`；Jobs 維持 `e2e1d7ce`）  
+> **日期**：2026-12-26（Asia/Taipei）｜**狀態**：`DEPLOYED_DEV_API_AND_JOBS_100`（Dev API＋四支盤後 Jobs 統一 `8b66cf14`；Shioaji Proxy `052e8b64`；CEO 批次已退場）  
 > **核定依據**：使用者於 2026-12-25 審閱 3 張 Android 手機介面視覺稿與 4 個精選 AI Skill 模組後，明確拍板啟動階段 1。  
 > **主力裝置**：Android（階段 3 以既有 `apps/user_app` Flutter 程式碼直接打包原生 APK）。
 

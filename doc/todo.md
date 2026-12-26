@@ -1,6 +1,6 @@
 # Janus — 唯一 Active TODO
 
-## 2026-12-26｜批次瘦身、CEO 批次退場、96 支舊 Workflow／103 筆 `ops/` 歸檔清理、GCS 多餘物件清理（釋放 304.4 MB）與 Dev API＋四支 Jobs 統一上線 `8b66cf14` PASS
+## 2026-12-26｜批次瘦身、CEO 批次退場、96 支舊 Workflow／103 筆 `ops/` 歸檔清理、GCS 全 6 桶瘦身（共釋放 3,465.93 MB 至 1.85 GB）與 Dev API＋四支 Jobs 統一上線 `8b66cf14` PASS
 
 - [x] **每晚 22:30 盤後批次瘦身（對現有 User App 功能與資訊 100% 無損）**：
   - `jobs/intelligence-mart/intelligence_mart/market_screening.py` 與 `product_runtime.py`：移除每晚 ~1,900 檔已廢除的 `seq08_quant_rank` 計算與 `MART_RISK_SHADOW_ENABLED` 殘留。
@@ -18,6 +18,9 @@
   - `dev-stage`（舊 `seed_data/`）：刪除 `3` 檔（`14.76 MB`）。
   - `cloudbuild-regional`（舊 `source/`）：刪除 `2` 檔（`0.12 MB`）。
   - `dev-core/acceptance/` 6 個 0 MB 舊檔受 Core 不可變保護維持未刪（`errs=6`）。
+- [x] **帳本備份保留一次性收斂至最終穩態 `7 daily + 4 weekly + 6 monthly` PASS（`#51919966275` ＋ `#51920271938`）**：
+  - 首輪 `#51919966275`（`47/9/4` → `44/8/4`，釋放 `313.71 MB`）→ 一次性 14 輪安全收斂 `#51920271938`（`44/8/4` → **`7/4/4`**，釋放 `2,847.82 MB`，逐輪 `DRY_RUN_PASS` → `APPLY_PASS` 與 generation／bytes 讀回驗證全過）。
+  - `pilot-ledger-backups/` 由 `4,305.33 MB` 降至 **`1,143.80 MB`（~1.12 GB）**；今日 6 桶 GCS 累計釋放 **`3,465.93 MB`（~3.38 GB）**，總容量由 `5.23 GB` 縮減 64.7% 至 **`~1.85 GB`**。
 
 ## 2026-12-26｜全專案文件歸檔回寫、7 項資安強化修補、程式精簡與前後端操作效能最佳化（Dev API 100% `052e8b64`＋`asia-east1` Shioaji Proxy 上線與 Live HTTP 讀回 PASS）
 
