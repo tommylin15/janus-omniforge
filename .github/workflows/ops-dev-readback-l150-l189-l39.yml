@@ -1133,6 +1133,38 @@ jobs:
             --command="sudo python3 -c '${PY_CODE}'" | tail -n 1)
           echo "::notice title=ledger-retention-once::${RESULT}"
 
+      - name: Converge ledger backup retention to steady state (7 daily + 4 weekly + 6 monthly)
+        if: inputs.mode == 'converge-ledger-retention'
+        run: |
+          set -Eeuo pipefail
+          mkdir -p "$HOME/.ssh"
+          test -f "$HOME/.ssh/google_compute_engine" || ssh-keygen -q -t rsa -b 3072 -N '' -f "$HOME/.ssh/google_compute_engine"
+          PY_CODE='import json,os,sys,urllib.request; from pathlib import Path; sys.path.insert(0,"/var/lib/janus"); import private_ledger_backup_retention as r; req=json.loads(Path("/var/lib/janus/private-ledger-backup-retention-request.json").read_text()); r.OUT=Path("/var/lib/janus/private-ledger-backup-retention-receipt.json"); os.environ["JANUS_BACKUP_RETENTION_SCHEDULED_APPLY"]="true"; tok=json.loads(urllib.request.urlopen(urllib.request.Request("http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token",headers={"Metadata-Flavor":"Google"}),timeout=10).read())["access_token"]; start_counts=None; end_counts=None; end_bytes=None; tot_del={"daily":0,"weekly":0,"monthly":0}; tot_bytes=0; rounds=0;
+          for _ in range(18):
+              dry=r.run(mode="dry-run",request=req,token=tok)
+              assert dry.get("status")=="DRY_RUN_PASS", dry.get("status")
+              if start_counts is None:
+                  start_counts=dry.get("count_before")
+              app=r.run(mode="apply",request=req,token=tok)
+              assert app.get("status")=="APPLY_PASS", app.get("status")
+              rounds+=1
+              dels=app.get("actual_deletes") or {}
+              dbytes=app.get("actual_deleted_bytes") or {}
+              for k in ("daily","weekly","monthly"):
+                  tot_del[k]+=int(dels.get(k,0))
+                  tot_bytes+=int(dbytes.get(k,0))
+              end_counts=app.get("count_after")
+              end_bytes=app.get("bytes_after")
+              if sum(int(dels.get(k,0)) for k in ("daily","weekly","monthly"))==0:
+                  break
+          print(json.dumps({"rounds":rounds,"count_before":start_counts,"count_after":end_counts,"total_deleted":tot_del,"deleted_mb":round(tot_bytes/(1024*1024),2),"after_mb":round(sum(int(v) for v in (end_bytes or {}).values())/(1024*1024),2)},separators=(",",":")))'
+          RESULT=$(gcloud compute ssh janus-postgres-dev \
+            --project=gen-lang-client-0593591102 \
+            --zone=us-central1-a \
+            --tunnel-through-iap \
+            --command="sudo python3 -c '${PY_CODE}'" | tail -n 1)
+          echo "::notice title=ledger-retention-converge::${RESULT}"
+
       - name: Upload ops readback artifact
         if: always()
         uses: actions/upload-artifact@v4
