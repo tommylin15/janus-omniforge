@@ -29,8 +29,8 @@ PATTERN = {
     "daily": re.compile(r"^pilot-ledger-backups/daily/(\d{4}-\d{2}-\d{2})\.dump$"),
     "monthly": re.compile(r"^pilot-ledger-backups/monthly/(\d{4}-\d{2})\.dump$"),
 }
-MAX_OBJECT_BYTES = 67_108_864
-MAX_OBJECTS = {"daily": 60, "weekly": 16, "monthly": 24}
+MAX_OBJECT_BYTES = 536_870_912
+MAX_OBJECTS = {"daily": 120, "weekly": 24, "monthly": 36}
 OUT = Path("private-ledger-backup-retention-receipt.json")
 REQ = Path("ops/private-ledger-backup-retention-request.json")
 

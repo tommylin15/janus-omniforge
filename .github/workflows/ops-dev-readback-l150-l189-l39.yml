@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: diagnose-l189-l39, probe-tpex-etf, jobs-baseline, controlled-etf-sync, probe-daily-failure, probe-daily-details, verify-daily-fix, probe-stock-detail-v2, probe-stage05, populate-stock-detail-v2, probe-ai-reports, activate-and-verify-ai-reports, activate-f2-f3, diag-ceo-drift-and-f3, probe-controller-errors, probe-controller-errors-detail, or full-readback
+        description: diagnose-l189-l39, probe-tpex-etf, jobs-baseline, controlled-etf-sync, probe-daily-failure, probe-daily-details, verify-daily-fix, probe-stock-detail-v2, probe-stage05, populate-stock-detail-v2, probe-ai-reports, activate-and-verify-ai-reports, activate-f2-f3, diag-ceo-drift-and-f3, probe-controller-errors, probe-controller-errors-detail, repair-and-verify-ledger-backup, or full-readback
         required: false
         default: 'diagnose-l189-l39'
         type: string
@@ -915,6 +915,75 @@ jobs:
               print(f"::warning title=ctrl-comp-truncated::needed_{len(parts)}_chunks_len_{len(text)}")
           PY
 
+      - name: Prepare SSH key for repair and verify ledger backup
+        if: inputs.mode == 'repair-and-verify-ledger-backup'
+        run: |
+          set -Eeuo pipefail
+          mkdir -p "$HOME/.ssh"
+          test -f "$HOME/.ssh/google_compute_engine" || ssh-keygen -q -t rsa -b 3072 -N '' -f "$HOME/.ssh/google_compute_engine"
+
+      - name: Run repair and verify ledger backup
+        if: inputs.mode == 'repair-and-verify-ledger-backup'
+        run: |
+          python3 scripts/gcp/ops_diagnose_l189_l39.py --mode repair-and-verify-ledger-backup --output /tmp/repair-ledger-backup.json
+
+      - name: Emit repair VM notices
+        if: always() && inputs.mode == 'repair-and-verify-ledger-backup'
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          p = Path("/tmp/repair-ledger-backup.json")
+          data = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {"missing": True}
+          text = json.dumps(data.get("vm", {"missing": True}), ensure_ascii=True, separators=(",", ":"))
+          size = 2600
+          parts = [text[i:i+size] for i in range(0, max(1, len(text)), size)]
+          total = min(len(parts), 9)
+          for idx, part in enumerate(parts[:9], 1):
+              print(f"::notice title=rep-vm-{idx}of{total}::{part}")
+          if len(parts) > 9:
+              print(f"::warning title=rep-vm-truncated::needed_{len(parts)}_chunks_len_{len(text)}")
+          PY
+
+      - name: Emit repair controller notices
+        if: always() && inputs.mode == 'repair-and-verify-ledger-backup'
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          p = Path("/tmp/repair-ledger-backup.json")
+          data = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {"missing": True}
+          text = json.dumps(data.get("ctrl", {"missing": True}), ensure_ascii=True, separators=(",", ":"))
+          size = 2600
+          parts = [text[i:i+size] for i in range(0, max(1, len(text)), size)]
+          total = min(len(parts), 9)
+          for idx, part in enumerate(parts[:9], 1):
+              print(f"::notice title=rep-ctrl-{idx}of{total}::{part}")
+          if len(parts) > 9:
+              print(f"::warning title=rep-ctrl-truncated::needed_{len(parts)}_chunks_len_{len(text)}")
+          PY
+
+      - name: Emit repair compaction notices
+        if: always() && inputs.mode == 'repair-and-verify-ledger-backup'
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          p = Path("/tmp/repair-ledger-backup.json")
+          data = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {"missing": True}
+          text = json.dumps(data.get("comp", {"missing": True}), ensure_ascii=True, separators=(",", ":"))
+          size = 2600
+          parts = [text[i:i+size] for i in range(0, max(1, len(text)), size)]
+          total = min(len(parts), 9)
+          for idx, part in enumerate(parts[:9], 1):
+              print(f"::notice title=rep-comp-{idx}of{total}::{part}")
+          if len(parts) > 9:
+              print(f"::warning title=rep-comp-truncated::needed_{len(parts)}_chunks_len_{len(text)}")
+          PY
+
       - name: Upload ops readback artifact
         if: always()
         uses: actions/upload-artifact@v4
@@ -934,6 +1003,7 @@ jobs:
             /tmp/probe-ai-reports.json
             /tmp/probe-controller-errors.json
             /tmp/probe-controller-errors-detail.json
+            /tmp/repair-ledger-backup.json
             /tmp/ops-readback.json
           if-no-files-found: ignore
           retention-days: 7

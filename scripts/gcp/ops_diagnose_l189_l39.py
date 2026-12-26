@@ -14,6 +14,8 @@ Zero DB writes, zero LLM calls, zero secret values or secret lengths logged.
 from __future__ import annotations
 
 import argparse
+import base64
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -5513,6 +5515,348 @@ def _collect_controller_error_logs(executions_map: dict[str, Any]) -> dict[str, 
     return out
 
 
+_REPAIR_VM_SCRIPT = r"""
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from urllib.parse import quote
+from urllib.request import Request, urlopen
+
+EXPECTED_HASHES = __EXPECTED_HASHES__
+BUCKET = "gen-lang-client-0593591102-dev-private"
+PREFIX = "pilot-ledger-backups/"
+DAY = "2026-12-26"
+
+out = {"reconcile_ok": False, "steps": {}}
+
+def _run(cmd, *, input_data=None, timeout=120):
+    return subprocess.run(cmd, input=input_data, capture_output=True, text=True, timeout=timeout, check=False)
+
+def _psql(sql):
+    p = _run(
+        ["docker", "exec", "-i", "--user", "postgres", "janus-postgres",
+         "psql", "-X", "-qAt", "-v", "ON_ERROR_STOP=1", "-d", "janus_control"],
+        input_data=sql, timeout=60,
+    )
+    if p.returncode != 0:
+        raise RuntimeError(f"psql_failed_rc_{p.returncode}:{p.stderr.strip()[:200]}")
+    return p.stdout.strip()
+
+def _get_token():
+    req = Request(
+        "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token",
+        headers={"Metadata-Flavor": "Google"},
+    )
+    with urlopen(req, timeout=10) as resp:
+        return json.load(resp)["access_token"]
+
+def _stream_download(token, obj_rel, dest_path):
+    name = PREFIX + obj_rel
+    url = f"https://storage.googleapis.com/download/storage/v1/b/{quote(BUCKET, safe='')}/o/{quote(name, safe='')}?alt=media"
+    req = Request(url, headers={"Authorization": "Bearer " + token}, method="GET")
+    with urlopen(req, timeout=300) as resp, open(dest_path, "wb") as dst:
+        shutil.copyfileobj(resp, dst, 1024 * 1024)
+
+def _pg_restore_list(path):
+    with open(path, "rb") as src:
+        p = subprocess.run(
+            ["docker", "exec", "-i", "--user", "postgres", "janus-postgres", "pg_restore", "--list"],
+            stdin=src, capture_output=True, timeout=180, check=False,
+        )
+    return p.returncode == 0
+
+workdir = None
+try:
+    tmp_du = _run(["bash", "-c", "du -sh /tmp/* 2>/dev/null | sort -rh | head -n 10"], timeout=30)
+    out["steps"]["tmp_usage"] = tmp_du.stdout.strip()[:600]
+
+    # Always read compaction occurrence read-only regardless of repair outcome.
+    try:
+        comp_row = _psql(
+            "SELECT occurrence_id || '|' || COALESCE(scheduled_at::text,'') || '|' || "
+            "COALESCE(updated_at::text,'') || '|' || COALESCE(state::text,'') "
+            "FROM control.batch_occurrences WHERE occurrence_id='iceberg-compaction/2026-12-19/22'"
+        )
+        out["compaction_occurrence"] = comp_row[:1200] if comp_row else None
+    except Exception as exc:
+        out["compaction_occurrence_error"] = f"{type(exc).__name__}:{str(exc)[:180]}"
+
+    actual_hashes = {}
+    for fname in ("ledger-durability", "private_ledger_backup_retention.py"):
+        fpath = Path("/var/lib/janus") / fname
+        actual_hashes[fname] = hashlib.sha256(fpath.read_bytes()).hexdigest()
+    out["steps"]["hashes"] = actual_hashes
+    out["steps"]["hashes_match"] = (actual_hashes == EXPECTED_HASHES)
+    if not out["steps"]["hashes_match"]:
+        raise RuntimeError("installed_vm_script_hash_mismatch")
+
+    tmp_root = Path("/var/lib/janus/tmp")
+    tmp_root.mkdir(parents=True, exist_ok=True)
+    os.chmod(tmp_root, 0o700)
+    workdir = Path(tempfile.mkdtemp(prefix="verify-2026-12-26.", dir=str(tmp_root)))
+
+    token = _get_token()
+
+    # 1. Verify daily/2026-12-26.dump restore integrity
+    daily_file = workdir / f"{DAY}.dump"
+    _stream_download(token, f"daily/{DAY}.dump", daily_file)
+    daily_size = daily_file.stat().st_size
+    h = hashlib.sha256()
+    with daily_file.open("rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    daily_sha = h.hexdigest()
+    rv = _run(["python3", "/var/lib/janus/ledger-restore-verify.py", str(daily_file)], timeout=600)
+    if rv.returncode != 0:
+        raise RuntimeError(f"restore_verify_rc_{rv.returncode}:{rv.stdout.strip()[:250]}")
+    restore_receipt = json.loads(rv.stdout)
+    checks = restore_receipt.get("checks") or {}
+    bool_keys = (
+        "owner_boundary_valid", "latest_versions_valid", "correction_links_valid",
+        "watchlist_owner_valid", "profile_owner_valid", "broker_owner_valid",
+        "cash_owner_anchor_valid", "notes_owner_valid",
+    )
+    restore_ok = (
+        restore_receipt.get("restore") == "PASS"
+        and all(checks.get(k) is True for k in bool_keys)
+        and int(checks.get("owners") or 0) >= 1
+        and int(checks.get("ledger_events") or 0) >= 1
+    )
+    out["steps"]["daily_verify"] = {
+        "size_bytes": daily_size,
+        "sha256": daily_sha,
+        "restore": restore_receipt.get("restore"),
+        "restore_ok": restore_ok,
+        "owners": checks.get("owners"),
+        "ledger_events": checks.get("ledger_events"),
+    }
+    daily_file.unlink(missing_ok=True)
+    if not restore_ok:
+        raise RuntimeError("daily_restore_integrity_failed")
+
+    # 2. Validate weekly/2026-12-21.dump and monthly/2026-12.dump one at a time
+    period_results = {}
+    for rel in ("weekly/2026-12-21.dump", "monthly/2026-12.dump"):
+        pfile = workdir / "period.dump"
+        try:
+            _stream_download(token, rel, pfile)
+            psize = pfile.stat().st_size
+            ok = psize >= 1024 and _pg_restore_list(pfile)
+            period_results[rel] = {"size_bytes": psize, "pg_restore_list_ok": ok}
+            if not ok:
+                raise RuntimeError(f"period_archive_invalid:{rel}")
+        finally:
+            pfile.unlink(missing_ok=True)
+    out["steps"]["period_verify"] = period_results
+
+    # 3. Non-mutating dry pg_dump on /var/lib/janus/tmp
+    dry_file = workdir / "dry-pgdump.dump"
+    t0 = time.monotonic()
+    with dry_file.open("wb") as out_f:
+        dp = subprocess.run(
+            ["docker", "exec", "--user", "postgres", "janus-postgres",
+             "pg_dump", "--format=custom", "--compress=9", "--no-owner", "--no-acl", "--dbname=janus_control"],
+            stdout=out_f, stderr=subprocess.PIPE, timeout=600, check=False,
+        )
+    elapsed = round(time.monotonic() - t0, 2)
+    if dp.returncode != 0:
+        raise RuntimeError(f"dry_pg_dump_rc_{dp.returncode}")
+    dry_size = dry_file.stat().st_size
+    dry_ok = dry_size >= 1024 and _pg_restore_list(dry_file)
+    df_out = _run(["df", "-h", "/tmp", "/var"], timeout=15).stdout.strip()
+    dry_file.unlink(missing_ok=True)
+    out["steps"]["dry_pg_dump"] = {
+        "size_bytes": dry_size,
+        "elapsed_s": elapsed,
+        "pg_restore_list_ok": dry_ok,
+        "df": df_out,
+    }
+    if not dry_ok:
+        raise RuntimeError("dry_pg_dump_list_invalid")
+
+    # 4. Run retention dry-run then apply
+    sys.path.insert(0, "/var/lib/janus")
+    import private_ledger_backup_retention as retention
+    req_data = json.loads(Path("/var/lib/janus/private-ledger-backup-retention-request.json").read_text())
+    retention.OUT = Path("/var/lib/janus/private-ledger-backup-retention-receipt.json")
+    os.environ["JANUS_BACKUP_RETENTION_SCHEDULED_APPLY"] = "true"
+    dry_ret = retention.run(mode="dry-run", request=req_data, token=token)
+    if dry_ret.get("status") != "DRY_RUN_PASS":
+        raise RuntimeError(f"retention_dry_run_status:{dry_ret.get('status')}")
+    apply_ret = retention.run(mode="apply", request=req_data, token=token)
+    if apply_ret.get("status") != "APPLY_PASS":
+        raise RuntimeError(f"retention_apply_status:{apply_ret.get('status')}")
+    out["steps"]["retention"] = {
+        "dry_run_status": dry_ret.get("status"),
+        "apply_status": apply_ret.get("status"),
+        "count_before": apply_ret.get("count_before"),
+        "count_after": apply_ret.get("count_after"),
+        "actual_deletes": apply_ret.get("actual_deletes"),
+        "actual_deleted_bytes": apply_ret.get("actual_deleted_bytes"),
+    }
+
+    # 5. Reconcile ONLY 2026-12-26 after all verifications passed
+    encoded_ret = json.dumps(apply_ret, sort_keys=True).replace("'", "''")
+    req_upd = _psql(
+        f"UPDATE control.ledger_backup_requests "
+        f"SET status='succeeded', size_bytes={daily_size}, sha256='{daily_sha}', "
+        f"error_code=NULL, completed_at=COALESCE(completed_at, now()), "
+        f"retention_status='succeeded', retention_receipt='{encoded_ret}'::jsonb "
+        f"WHERE backup_date='{DAY}' AND status='failed' "
+        f"RETURNING backup_date::text || '|' || status || '|' || size_bytes::text || '|' || retention_status;"
+    )
+    occ_upd = _psql(
+        f"UPDATE control.batch_occurrences "
+        f"SET state=(state - 'reason') || '{{\"status\":\"running\",\"backup_status\":\"succeeded\"}}'::jsonb, "
+        f"updated_at=now() "
+        f"WHERE occurrence_id='ledger-backup/{DAY}/00' AND state->>'status'='failed' "
+        f"RETURNING occurrence_id || '|' || (state->>'status');"
+    )
+    out["steps"]["reconcile_req"] = req_upd
+    out["steps"]["reconcile_occ"] = occ_upd
+    if not req_upd or not occ_upd:
+        raise RuntimeError("reconcile_expected_one_row_each")
+    out["reconcile_ok"] = True
+except Exception as exc:
+    out["error"] = f"{type(exc).__name__}:{str(exc)[:260]}"
+finally:
+    if workdir is not None:
+        shutil.rmtree(workdir, ignore_errors=True)
+
+print("OPS_REPAIR_VM=" + json.dumps(out, sort_keys=True, ensure_ascii=True, separators=(",", ":")), flush=True)
+"""
+
+
+def _run_vm_ssh_python(script: str, *, timeout: int = 600) -> subprocess.CompletedProcess[str]:
+    encoded = base64.b64encode(script.encode("utf-8")).decode("ascii")
+    remote_cmd = f"sudo python3 -c \"import base64; exec(base64.b64decode('{encoded}'))\""
+    return subprocess.run(
+        [
+            "gcloud",
+            "compute",
+            "ssh",
+            "janus-postgres-dev",
+            f"--project={rollout.PROJECT}",
+            "--zone=us-central1-a",
+            "--tunnel-through-iap",
+            "--quiet",
+            f"--command={remote_cmd}",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        check=False,
+    )
+
+
+def _run_repair_and_verify_ledger_backup() -> dict[str, Any]:
+    repo_root = Path(__file__).resolve().parents[2]
+    expected_hashes = {
+        "ledger-durability": hashlib.sha256((repo_root / "scripts/gcp/ledger-durability-dev.sh").read_bytes()).hexdigest(),
+        "private_ledger_backup_retention.py": hashlib.sha256((repo_root / "scripts/gcp/private_ledger_backup_retention.py").read_bytes()).hexdigest(),
+    }
+    vm_script = _REPAIR_VM_SCRIPT.replace("__EXPECTED_HASHES__", repr(expected_hashes))
+
+    vm_out: dict[str, Any] = {}
+    ctrl_out: dict[str, Any] = {}
+    comp_out: dict[str, Any] = {}
+
+    try:
+        proc = _run_vm_ssh_python(vm_script, timeout=900)
+        parsed = None
+        for line in (proc.stdout or "").splitlines():
+            if line.startswith("OPS_REPAIR_VM="):
+                parsed = json.loads(line[len("OPS_REPAIR_VM="):])
+                break
+        if parsed is not None:
+            vm_out = parsed
+        else:
+            vm_out = {
+                "reconcile_ok": False,
+                "exit_code": proc.returncode,
+                "stdout": _redact_log_text(proc.stdout or "")[:500],
+                "stderr": _redact_log_text(proc.stderr or "")[:500],
+            }
+    except Exception as exc:
+        vm_out = {"reconcile_ok": False, "error": f"{type(exc).__name__}:{str(exc)[:220]}"}
+
+    # Read-only compaction occurrence & logs check
+    comp_row = vm_out.get("compaction_occurrence")
+    comp_out["raw_row"] = comp_row
+    if isinstance(comp_row, str) and "|" in comp_row:
+        parts = comp_row.split("|", 3)
+        if len(parts) == 4:
+            try:
+                state_obj = json.loads(parts[3])
+                comp_out["state"] = state_obj
+                ex_full = state_obj.get("execution")
+                if isinstance(ex_full, str) and ex_full:
+                    ex_name = ex_full.rsplit("/", 1)[-1]
+                    comp_out["execution"] = ex_name
+                    comp_out["logs"] = _read_execution_logs("janus-ingestion-core", ex_name, freshness="14d")
+            except Exception as exc:
+                comp_out["parse_or_log_error"] = f"{type(exc).__name__}:{str(exc)[:180]}"
+
+    # Trigger real un-overridden janus-batch-controller ONLY if VM repair passed
+    if vm_out.get("reconcile_ok") is True:
+        try:
+            rollout.wait_for_terminal_executions(timeout=180)
+            op = rollout.cloud(f"{rollout.ROOT}/jobs/janus-batch-controller:run", {}, "POST")
+            op_name = op.get("name", "")
+            if not op_name.startswith(rollout.ROOT + "/operations/"):
+                raise RuntimeError("controller_operation_invalid")
+            deadline = time.monotonic() + 420
+            while not op.get("done") and time.monotonic() < deadline:
+                time.sleep(5)
+                op = rollout.cloud(op_name)
+            if not op.get("done"):
+                raise RuntimeError("controller_operation_timeout")
+            ex = op.get("response") or {}
+            exe_name = str(ex.get("name") or "").rsplit("/", 1)[-1]
+            conditions = ex.get("conditions") or []
+            comp_cond = next((c for c in conditions if c.get("type") == "Completed"), {})
+            ctrl_out = {
+                "execution": exe_name,
+                "operation_error": op.get("error"),
+                "succeededCount": int(ex.get("succeededCount") or 0),
+                "failedCount": int(ex.get("failedCount") or 0),
+                "cancelledCount": int(ex.get("cancelledCount") or 0),
+                "completed_state": comp_cond.get("state"),
+                "completed_message": _redact_log_text(str(comp_cond.get("message") or ""))[:200] or None,
+                "logs": _read_execution_logs("janus-batch-controller", exe_name, freshness="1d") if exe_name else [],
+            }
+            # Read back final 2026-12-26 state from PostgreSQL
+            rb_script = (
+                "import json, subprocess\n"
+                "def q(s):\n"
+                "  p = subprocess.run(['docker','exec','-i','--user','postgres','janus-postgres',"
+                "'psql','-X','-qAt','-v','ON_ERROR_STOP=1','-d','janus_control'],"
+                "input=s,capture_output=True,text=True,timeout=30,check=False)\n"
+                "  return p.stdout.strip() if p.returncode==0 else f'ERR:{p.returncode}'\n"
+                "print('OPS_CTRL_RB=' + json.dumps({\n"
+                "  'occurrence': q(\"SELECT occurrence_id || '|' || COALESCE(state->>'status','') || '|' || COALESCE(state->>'reason','') FROM control.batch_occurrences WHERE occurrence_id='ledger-backup/2026-12-26/00'\"),\n"
+                "  'backup_req': q(\"SELECT backup_date::text || '|' || status || '|' || COALESCE(size_bytes::text,'') || '|' || retention_status || '|' || COALESCE(error_code,'') FROM control.ledger_backup_requests WHERE backup_date='2026-12-26'\"),\n"
+                "}, ensure_ascii=True, separators=(',',':')))\n"
+            )
+            rb_proc = _run_vm_ssh_python(rb_script, timeout=60)
+            for line in (rb_proc.stdout or "").splitlines():
+                if line.startswith("OPS_CTRL_RB="):
+                    ctrl_out["post_readback"] = json.loads(line[len("OPS_CTRL_RB="):])
+                    break
+        except Exception as exc:
+            ctrl_out["error"] = f"{type(exc).__name__}:{str(exc)[:220]}"
+    else:
+        ctrl_out = {"skipped": True, "reason": "vm_repair_not_ok"}
+
+    return {"vm": vm_out, "ctrl": ctrl_out, "comp": comp_out}
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Stage B1/B1.5/B2/D1/D1.5/D2 ops diagnostics and controlled checks.")
     parser.add_argument(
@@ -5534,11 +5878,21 @@ def main() -> None:
             "diag-ceo-drift-and-f3",
             "probe-controller-errors",
             "probe-controller-errors-detail",
+            "repair-and-verify-ledger-backup",
         ),
         default="full",
     )
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
+
+    if args.mode == "repair-and-verify-ledger-backup":
+        result: dict[str, Any] = {"vm": {}, "ctrl": {}, "comp": {}}
+        try:
+            result = _run_repair_and_verify_ledger_backup()
+        finally:
+            args.output.parent.mkdir(parents=True, exist_ok=True)
+            args.output.write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        return
 
     if args.mode == "probe-controller-errors-detail":
         result: dict[str, Any] = {"db": {}, "vm_gcs": {}, "compaction": {}}

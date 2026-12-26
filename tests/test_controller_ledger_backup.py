@@ -104,6 +104,14 @@ def test_vm_immutable_daily_collision_and_weekly_monthly_reuse_contract():
     assert 'pg_restore --list' in src
     assert 'cmp "${temporary}/period.dump"' in src
     assert src.index("daily immutable collision or readback mismatch") < src.index('for period in')
+    assert '/var/lib/janus/tmp/janus-ledger-backup.' in src
+    assert '/var/lib/janus/tmp/janus-ledger-restore.' in src
+    assert '/tmp/janus-ledger-backup.' not in src
+    assert 'shutil.copyfileobj(response, target, 1024 * 1024)' in src
+    assert '"Content-Length": content_length' in src
+    assert 'rm -f -- "${temporary}/readback.dump"' in src
+    assert src.index('rm -f -- "${temporary}/readback.dump"') < src.index('for period in')
+    assert 'rm -f -- "${temporary}/period.dump" "${temporary}/period-readback.dump"' in src
 
 
 def test_iso_week_boundary_uses_monday_and_calendar_month():

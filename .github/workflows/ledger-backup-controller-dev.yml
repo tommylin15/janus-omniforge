@@ -245,7 +245,7 @@ jobs:
           set -Eeuo pipefail
           umask 077
           gcloud compute ssh janus-postgres-dev --project="$GCP_PROJECT_ID" --zone=us-central1-a --tunnel-through-iap --quiet --command="sudo docker exec --user postgres janus-postgres psql -X -qAt -d janus_control -c \"SELECT json_build_object('day',backup_date,'sha256',sha256,'size_bytes',size_bytes) FROM control.ledger_backup_requests WHERE status='succeeded' AND completed_at>now()-interval '30 hours' ORDER BY backup_date DESC LIMIT 1\"" >/tmp/backup-receipt.json
-          jq -e '(.day|test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$")) and (.sha256|test("^[a-f0-9]{64}$")) and .size_bytes>=1024 and .size_bytes<=67108864' /tmp/backup-receipt.json >/dev/null
+          jq -e '(.day|test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$")) and (.sha256|test("^[a-f0-9]{64}$")) and .size_bytes>=1024 and .size_bytes<=536870912' /tmp/backup-receipt.json >/dev/null
           day="$(jq -r .day /tmp/backup-receipt.json)"
       - name: Restore verified immutable backup in the existing VM's isolated database
         if: steps.request.outputs.phase == 'handoff'

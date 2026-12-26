@@ -186,3 +186,13 @@ def test_weekly_non_monday_name_is_fail_closed(monkeypatch):
     monkeypatch.setattr(policy, "api", lambda *a, **k: {"items": [
         backup("weekly", "2026-12-28")]})
     assert len(policy.inventory("redacted-token", "weekly")) == 1
+
+
+def test_inventory_accepts_120mb_and_rejects_over_512mib(monkeypatch):
+    ok_rows = [backup("daily", "2026-12-26", size=120_000_000)]
+    monkeypatch.setattr(policy, "api", lambda *a, **k: {"items": ok_rows})
+    assert len(policy.inventory("redacted-token", "daily")) == 1
+    bad_rows = [backup("daily", "2026-12-26", size=536_870_913)]
+    monkeypatch.setattr(policy, "api", lambda *a, **k: {"items": bad_rows})
+    with pytest.raises(ValueError, match="retention_object_size_invalid"):
+        policy.inventory("redacted-token", "daily")

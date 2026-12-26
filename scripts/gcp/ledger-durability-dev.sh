@@ -82,7 +82,7 @@ gcs_object() {
   token="$(access_token)"; [[ -n "${token}" ]] || fail 'VM identity token unavailable'
   GCS_TOKEN="${token}" GCS_BUCKET="${bucket}" GCS_PREFIX="${name}" GCS_FILE="${file}" GCS_KEEP="${keep}" \
     python3 - "${operation}" <<'PY'
-import json, os, sys
+import json, os, shutil, sys
 from urllib.error import HTTPError
 from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
@@ -91,17 +91,21 @@ operation = sys.argv[1]
 bucket, name = os.environ["GCS_BUCKET"], os.environ["GCS_PREFIX"]
 headers = {"Authorization": f"Bearer {os.environ['GCS_TOKEN']}"}
 
-def request(url, *, method="GET", data=None, content_type=None):
+def request(url, *, method="GET", data=None, content_type=None, extra_headers=None):
     values = dict(headers)
     if content_type: values["Content-Type"] = content_type
-    return urlopen(Request(url, data=data, headers=values, method=method), timeout=120)
+    if extra_headers: values.update(extra_headers)
+    return urlopen(Request(url, data=data, headers=values, method=method), timeout=300)
 
 if operation == "upload":
     query = urlencode({"uploadType": "media", "name": name, "ifGenerationMatch": "0"})
+    file_path = os.environ["GCS_FILE"]
+    content_length = str(os.path.getsize(file_path))
     try:
-        with open(os.environ["GCS_FILE"], "rb") as source:
+        with open(file_path, "rb") as source:
             request(f"https://storage.googleapis.com/upload/storage/v1/b/{quote(bucket, safe='')}/o?{query}",
-                    method="POST", data=source.read(), content_type="application/octet-stream")
+                    method="POST", data=source, content_type="application/octet-stream",
+                    extra_headers={"Content-Length": content_length})
     except HTTPError as error:
         if error.code != 412: raise
         # Collision: do not mutate the source dump; verify against stored bytes.
@@ -111,7 +115,7 @@ if operation == "upload":
 elif operation == "download":
     url = f"https://storage.googleapis.com/download/storage/v1/b/{quote(bucket, safe='')}/o/{quote(name, safe='')}?alt=media"
     with request(url) as response, open(os.environ["GCS_FILE"], "wb") as target:
-        target.write(response.read())
+        shutil.copyfileobj(response, target, 1024 * 1024)
 elif operation == "prune":
     query = urlencode({"prefix": name, "fields": "items(name,generation,size),nextPageToken"})
     with request(f"https://storage.googleapis.com/storage/v1/b/{quote(bucket, safe='')}/o?{query}") as response:
@@ -132,7 +136,8 @@ vm_backup() {
   local temporary day month week bytes digest daily_state period_state weekly_state monthly_state
   exec 9>/var/lib/janus/ledger-backup.lock
   flock -w 30 9 || fail 'another backup is active'
-  temporary="$(mktemp -d /tmp/janus-ledger-backup.XXXXXX)"
+  install -d -m 700 /var/lib/janus/tmp
+  temporary="$(mktemp -d /var/lib/janus/tmp/janus-ledger-backup.XXXXXX)"
   trap "rm -rf -- '${temporary}'" EXIT
   day="${backup_id:-$(date -u +%F)}"; month="${day%-*}"
   [[ "${day}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || fail 'invalid backup date'
@@ -144,6 +149,7 @@ vm_backup() {
   # If the same date was backed up before, an immutable collision must not
   # silently rewrite the local file and masquerade as a fresh backup.
   cmp "${temporary}/ledger.dump" "${temporary}/readback.dump" || fail 'daily immutable collision or readback mismatch'
+  rm -f -- "${temporary}/readback.dump"
   bytes="$(stat -c %s "${temporary}/ledger.dump")"
   digest="$(sha256sum "${temporary}/ledger.dump" | cut -d' ' -f1)"
   week="$(date -u -d "${day} -$(( $(date -u -d "${day}" +%u) - 1 )) days" +%F)"
@@ -163,6 +169,7 @@ vm_backup() {
       docker exec -i --user postgres janus-postgres pg_restore --list \
         <"${temporary}/period-readback.dump" >/dev/null 2>&1 || fail 'existing period archive invalid'
     fi
+    rm -f -- "${temporary}/period.dump" "${temporary}/period-readback.dump"
     if [[ "${period}" == weekly/* ]]; then weekly_state="${period_state}"; else monthly_state="${period_state}"; fi
   done
   # Retention is controller-fenced separately after successful backup readback.
@@ -173,8 +180,9 @@ vm_backup() {
 vm_restore_verify() {
   [[ "${backup_id}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || fail 'restore requires exact YYYY-MM-DD backup ID'
   local temporary
-  temporary="$(mktemp -d /tmp/janus-ledger-restore.XXXXXX)"
-  [[ "${temporary}" == /tmp/janus-ledger-restore.* ]] || fail 'unexpected restore temporary path'
+  install -d -m 700 /var/lib/janus/tmp
+  temporary="$(mktemp -d /var/lib/janus/tmp/janus-ledger-restore.XXXXXX)"
+  [[ "${temporary}" == /var/lib/janus/tmp/janus-ledger-restore.* ]] || fail 'unexpected restore temporary path'
   trap "rm -f -- '${temporary}/ledger.dump'; rmdir -- '${temporary}'" EXIT
   gcs_object download "${prefix}/daily/${backup_id}.dump" "${temporary}/ledger.dump"
   local expected expected_bytes expected_hash
