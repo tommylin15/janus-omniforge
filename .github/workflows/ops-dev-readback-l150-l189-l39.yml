@@ -1176,10 +1176,20 @@ jobs:
           from urllib.request import Request, urlopen
 
           PROXY = "https://shioaji-quote-proxy-131494961796.asia-east1.run.app"
-          tok = subprocess.check_output(
+          tok = ""
+          tok_err = ""
+          for cmd in (
+              ["gcloud", "auth", "print-identity-token", "--impersonate-service-account=janus-user-api@gen-lang-client-0593591102.iam.gserviceaccount.com", f"--audiences={PROXY}"],
               ["gcloud", "auth", "print-identity-token", f"--audiences={PROXY}"],
-              text=True,
-          ).strip()
+          ):
+              proc = subprocess.run(cmd, capture_output=True, text=True)
+              if proc.returncode == 0 and proc.stdout.strip():
+                  tok = proc.stdout.strip()
+                  break
+              tok_err = (proc.stderr or "").strip()[:300]
+          if not tok:
+              print(f"::notice title=probe-moneydj-error::token_failed: {tok_err}")
+              raise SystemExit(1)
 
           class TableExtractor(HTMLParser):
               def __init__(self):
