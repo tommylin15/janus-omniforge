@@ -1,10 +1,10 @@
 {
   "intent": "verify-ghcr-candidate-boundary",
-  "sha": "140be96733a4fc7e0a6e88f195fb178d5c3f989a",
+  "sha": "052e8b643f9bbfd8222b9b8b93ab5ae3c68cc41a",
   "scope": "read-only",
   "no_gcp_mutation": true,
-  "purpose": "2026-12-25 unify intraday stock quote TTL and polling interval to 15s (140be967): Release #51769335739 & 0% Candidate #51770133791 PASS; holiday-aware boundary check.",
-  "request_attempt": 99,
+  "purpose": "2026-12-26 security hardening, dead-code cleanup, and API/Flutter performance optimization (052e8b64): Release #51895761763 & 0% Candidate #51896466399 PASS; auth boundary verification.",
+  "request_attempt": 100,
   "personal_strategy_access_check": true,
   "market_index_quote_check": true
 }
