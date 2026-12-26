@@ -1125,35 +1125,12 @@ jobs:
           set -Eeuo pipefail
           mkdir -p "$HOME/.ssh"
           test -f "$HOME/.ssh/google_compute_engine" || ssh-keygen -q -t rsa -b 3072 -N '' -f "$HOME/.ssh/google_compute_engine"
+          PY_CODE='import json,os,sys,urllib.request; from pathlib import Path; sys.path.insert(0,"/var/lib/janus"); import private_ledger_backup_retention as r; req=json.loads(Path("/var/lib/janus/private-ledger-backup-retention-request.json").read_text()); r.OUT=Path("/var/lib/janus/private-ledger-backup-retention-receipt.json"); os.environ["JANUS_BACKUP_RETENTION_SCHEDULED_APPLY"]="true"; tok=json.loads(urllib.request.urlopen(urllib.request.Request("http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token",headers={"Metadata-Flavor":"Google"}),timeout=10).read())["access_token"]; dry=r.run(mode="dry-run",request=req,token=tok); assert dry.get("status")=="DRY_RUN_PASS", dry.get("status"); app=r.run(mode="apply",request=req,token=tok); assert app.get("status")=="APPLY_PASS", app.get("status"); del_b=sum(int(v) for v in (app.get("actual_deleted_bytes") or {}).values()); print(json.dumps({"dry_status":dry.get("status"),"apply_status":app.get("status"),"count_before":app.get("count_before"),"count_after":app.get("count_after"),"actual_deletes":app.get("actual_deletes"),"deleted_mb":round(del_b/(1024*1024),2),"after_mb":round(sum(int(v) for v in (app.get("bytes_after") or {}).values())/(1024*1024),2)},separators=(",",":")))'
           RESULT=$(gcloud compute ssh janus-postgres-dev \
             --project=gen-lang-client-0593591102 \
             --zone=us-central1-a \
             --tunnel-through-iap \
-            --command="sudo python3 - <<'PY'
-          import json, os, sys
-          from pathlib import Path
-          sys.path.insert(0, '/var/lib/janus')
-          import private_ledger_backup_retention as retention
-          req = json.loads(Path('/var/lib/janus/private-ledger-backup-retention-request.json').read_text())
-          retention.OUT = Path('/var/lib/janus/private-ledger-backup-retention-receipt.json')
-          os.environ['JANUS_BACKUP_RETENTION_SCHEDULED_APPLY'] = 'true'
-          dry = retention.run(mode='dry-run', request=req)
-          if dry.get('status') != 'DRY_RUN_PASS':
-              raise SystemExit(f'dry_failed:{dry.get(\"status\")}')
-          applied = retention.run(mode='apply', request=req)
-          if applied.get('status') != 'APPLY_PASS':
-              raise SystemExit(f'apply_failed:{applied.get(\"status\")}')
-          summary = {
-              'dry_status': dry.get('status'),
-              'apply_status': applied.get('status'),
-              'before': applied.get('before_counts') or dry.get('counts'),
-              'after': applied.get('after_counts'),
-              'deleted_count': applied.get('deleted_count'),
-              'deleted_bytes': applied.get('deleted_bytes'),
-              'deleted_mb': round(int(applied.get('deleted_bytes') or 0) / (1024 * 1024), 2),
-          }
-          print(json.dumps(summary, ensure_ascii=True, separators=(',', ':')))
-          PY")
+            --command="sudo python3 -c '${PY_CODE}'" | tail -n 1)
           echo "::notice title=ledger-retention-once::${RESULT}"
 
       - name: Upload ops readback artifact
