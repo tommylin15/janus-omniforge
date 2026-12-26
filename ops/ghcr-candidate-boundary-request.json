@@ -1,10 +1,10 @@
 {
   "intent": "verify-ghcr-candidate-boundary",
-  "sha": "3e81b18ac7703c1654f6c62dc46977a9159452a4",
+  "sha": "09ef7fbd445de1f254be77e8465aa0019a8e2115",
   "scope": "read-only",
   "no_gcp_mutation": true,
-  "purpose": "2026-12-26 MoneyDJ Basic0007B ETF holdings + deterministic snapshot-diff announcements (3e81b18a): Release #51922759912 & 0% Candidate #51923516716 PASS; auth boundary check.",
-  "request_attempt": 102,
+  "purpose": "2026-12-26 fix(mart) enabled ETF query + commit before MoneyDJ HTTP fetches (09ef7fbd): Release #51927482273 & 0% Candidate #51928135819 PASS; auth boundary check.",
+  "request_attempt": 103,
   "personal_strategy_access_check": true,
   "market_index_quote_check": true
 }
