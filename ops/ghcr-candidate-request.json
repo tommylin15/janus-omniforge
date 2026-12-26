@@ -1,12 +1,12 @@
 {
   "intent": "dev-api-zero-traffic",
-  "sha": "8b66cf14bb90cb81d5ae9f87d545f5a992c70d0d",
+  "sha": "3e81b18ac7703c1654f6c62dc46977a9159452a4",
   "digest": "",
-  "release_run": "51914653193",
+  "release_run": "51922759912",
   "promotion": false,
   "scope": "janus-api-only",
   "allow_service_traffic_promotion": false,
   "allow_job_image_update": false,
-  "purpose": "2026-12-26 batch cleanup, nightly 4-model ML strip, and CEO batch retirement (8b66cf14): Release #51914653193 PASS; deploy 0% candidate only.",
-  "request_attempt": 107
+  "purpose": "2026-12-26 MoneyDJ Basic0007B ETF holdings + deterministic snapshot-diff announcements (3e81b18a): Release #51922759912 PASS; deploy 0% candidate only.",
+  "request_attempt": 108
 }
