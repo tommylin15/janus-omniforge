@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: diagnose-l189-l39, probe-tpex-etf, jobs-baseline, controlled-etf-sync, probe-daily-failure, probe-daily-details, verify-daily-fix, probe-stock-detail-v2, probe-stage05, populate-stock-detail-v2, probe-ai-reports, activate-and-verify-ai-reports, activate-f2-f3, diag-ceo-drift-and-f3, or full-readback
+        description: diagnose-l189-l39, probe-tpex-etf, jobs-baseline, controlled-etf-sync, probe-daily-failure, probe-daily-details, verify-daily-fix, probe-stock-detail-v2, probe-stage05, populate-stock-detail-v2, probe-ai-reports, activate-and-verify-ai-reports, activate-f2-f3, diag-ceo-drift-and-f3, probe-controller-errors, or full-readback
         required: false
         default: 'diagnose-l189-l39'
         type: string
@@ -816,6 +816,36 @@ jobs:
           emit_chunks("ai-act-f3", body.get("f3", {"missing": True}))
           PY
 
+      - name: Run read-only controller error probe
+        if: inputs.mode == 'probe-controller-errors'
+        run: |
+          python3 scripts/gcp/ops_diagnose_l189_l39.py --mode probe-controller-errors --output /tmp/probe-controller-errors.json
+
+      - name: Emit controller error probe notices
+        if: always() && inputs.mode == 'probe-controller-errors'
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          def emit_chunks(prefix, obj):
+              text = json.dumps(obj, ensure_ascii=True, separators=(",", ":"))
+              size = 2600
+              parts = [text[i:i+size] for i in range(0, max(1, len(text)), size)]
+              total = min(len(parts), 10)
+              for idx, part in enumerate(parts[:10], 1):
+                  print(f"::notice title={prefix}-{idx}of{total}::{part}")
+
+          p = Path("/tmp/probe-controller-errors.json")
+          data = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {"missing": True}
+          gcp_payload = data.get("gcp", {"missing": True})
+          if data.get("fatal_error"):
+              gcp_payload = {"fatal_error": data["fatal_error"], "gcp": gcp_payload}
+          emit_chunks("ctrl-gcp", gcp_payload)
+          emit_chunks("ctrl-logs", data.get("logs", {"missing": True}))
+          emit_chunks("ctrl-db", data.get("db", {"missing": True}))
+          PY
+
       - name: Upload ops readback artifact
         if: always()
         uses: actions/upload-artifact@v4
@@ -833,6 +863,7 @@ jobs:
             /tmp/probe-stage05.json
             /tmp/populate-stock-detail-v2.json
             /tmp/probe-ai-reports.json
+            /tmp/probe-controller-errors.json
             /tmp/ops-readback.json
           if-no-files-found: ignore
           retention-days: 7
