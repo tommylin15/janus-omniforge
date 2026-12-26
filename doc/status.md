@@ -6,7 +6,7 @@
 
 - **Dev `janus-api`（100% 流量）**：`a604b9c3`（Run `#51941814560` PASS；含 MoneyDJ ETF `holdings.source` 透傳與第三方來源標示、多通道 `alert-bot-bundle` 模組、7 項資安強化、PG 連線池／GZip／Flutter 記憶化、批次瘦身與 CEO 退場；前版可逆回退 `3e81b18a`）。
 - **Dev `shioaji-quote-proxy`（`asia-east1`）**：`052e8b64`（`/fetch` 逐跳重導向白名單驗證＋2 MB 串流上限，Run `#51895423536` PASS）。
-- **Dev 四支盤後 Cloud Run Jobs**：`a604b9c3`（Run `#51942018599` PASS；含多通道 `janus-alert-bot-bundle` 錯誤／靜默 0 筆即時告警、MoneyDJ `Basic0007B` ETF 成分股權重＋確定性快照差異公告與 `0050`/`0056`/`00878` Live 實測 PASS，保留 `MART_AI_INSIGHT_V2_ENABLED=false` 與 ETF `t187ap47_L` 管線；前版可逆回退 `09ef7fbd`）。
+- **Dev 四支盤後 Cloud Run Jobs**：`f447f5c7`（Run `#51969375746` PASS；含常態 `pipeline deadline reached` 降級為 `WARNING` 續跑不誤報、多通道 `janus-alert-bot-bundle` 錯誤／靜默 0 筆即時告警、MoneyDJ `Basic0007B` ETF 成分股權重＋確定性快照差異公告與 `0050`/`0056`/`00878` Live 實測 PASS，保留 `MART_AI_INSIGHT_V2_ENABLED=false` 與 ETF `t187ap47_L` 管線；前版可逆回退 `a604b9c3`）。
 - **盤後批次告警與巡檢**：GCP Cloud Monitoring Email 告警（`tommylin15@gmail.com`，Policy `4403311120149353584`，指標 `janus_batch_job_errors`）＋多通道 `janus-alert-bot-bundle`（Telegram `@tommylin15_bot` 實測 PASS、預留 LINE Messaging API）＋週一～五台灣時間 20:30 排程自動巡檢（`daily-batch-health-check.yml` 實測 `#51940442260` `OK`）。
 - **Dev `janus-ceo-analysis`**：**已於 2026-12-26 正式退場**（改由 4 大股市 Skill 隨選 AI 助理承接；歷史 `private.ceo_requests` 表與唯讀查詢端點保留不動）。
 - **GCS Object Storage**：2026-12-26 已清理 438 個過期四模型／研究／CEO／舊種子物件（釋放 `304.40 MB`，Run `#51915952898`），並將 `dev-private/pilot-ledger-backups/` 一次性安全收斂至最終穩態 `7 daily + 4 weekly + 4 monthly`（`1,143.80 MB`，Runs `#51919966275`／`#51920271938` PASS）；今日累計釋放 **`3,465.93 MB`（~3.38 GB）**，全 6 桶總容量由 `5.23 GB` 降至 **`~1.85 GB`**（-64.7%）。
