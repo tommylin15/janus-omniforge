@@ -1,10 +1,10 @@
 {
   "intent": "verify-ghcr-candidate-boundary",
-  "sha": "052e8b643f9bbfd8222b9b8b93ab5ae3c68cc41a",
+  "sha": "8b66cf14bb90cb81d5ae9f87d545f5a992c70d0d",
   "scope": "read-only",
   "no_gcp_mutation": true,
-  "purpose": "2026-12-26 security hardening, dead-code cleanup, and API/Flutter performance optimization (052e8b64): Release #51895761763 & 0% Candidate #51896466399 PASS; auth boundary verification.",
-  "request_attempt": 100,
+  "purpose": "2026-12-26 batch cleanup, nightly 4-model ML strip, and CEO batch retirement (8b66cf14): Release #51914653193 & 0% Candidate #51915326272 PASS; auth boundary check.",
+  "request_attempt": 101,
   "personal_strategy_access_check": true,
   "market_index_quote_check": true
 }
