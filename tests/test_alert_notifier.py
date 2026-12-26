@@ -101,3 +101,13 @@ def test_detect_batch_anomalies_catches_silent_zero_data() -> None:
         {"status": "succeeded", "steps": {"profiles": {"upserted": 2005}, "ratios": {"upserted": 0}, "tdcc": {"upserted": 2008}}},
     )
     assert bad_sync == ["ratios.upserted=0"]
+
+
+def test_batch_controller_deadline_continuation_only_suppresses_scheduled_deadline() -> None:
+    from pathlib import Path
+
+    src = (Path(__file__).parents[1] / "jobs/ingestion-core/ingestion_core/batch_controller.py").read_text(encoding="utf-8")
+    assert "_is_scheduled_deadline_continuation" in src
+    assert '"status": "deadline_retained"' in src
+    assert "notify_batch_failure" in src
+

@@ -687,12 +687,29 @@ def run_chain(*, controlled=None, deadline_seconds=3000):
         sleep(15)
 
 
+def _is_scheduled_deadline_continuation(error: BaseException, *, controlled: object) -> bool:
+    return (
+        controlled is None
+        and isinstance(error, RuntimeError)
+        and "pipeline deadline reached" in str(error).lower()
+    )
+
+
 if __name__ == "__main__":
+    controlled = ((os.environ["BATCH_ACCEPTANCE_GROUP"], os.environ["BATCH_ACCEPTANCE_DATE"])
+                  if os.environ.get("BATCH_ACCEPTANCE_GROUP") else None)
     try:
-        controlled = ((os.environ["BATCH_ACCEPTANCE_GROUP"], os.environ["BATCH_ACCEPTANCE_DATE"])
-                      if os.environ.get("BATCH_ACCEPTANCE_GROUP") else None)
         print(json.dumps(run_chain(controlled=controlled), sort_keys=True))
     except Exception as error:
+        if _is_scheduled_deadline_continuation(error, controlled=controlled):
+            print(json.dumps({
+                "severity": "WARNING",
+                "component": "batch-controller",
+                "status": "deadline_retained",
+                "chain_status": "continuing",
+                "note": "pipeline deadline reached; persisted work retained for next tick",
+            }, sort_keys=True))
+            raise SystemExit(0) from None
         from packages.alert_notifier import notify_batch_failure
         notify_batch_failure("batch-controller", "run_chain", error)
         print(json.dumps({"severity": "ERROR", "component": "batch-controller", "status": "failed", "error_code": type(error).__name__.upper()}), file=sys.stderr)
