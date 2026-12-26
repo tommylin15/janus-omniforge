@@ -558,21 +558,118 @@ def run_stock_detail_publications(*, connection: Any | None = None) -> dict[str,
             records.append((sym, "bull_bear_v1", as_of, json.dumps(["twse", "tpex", "mops"]), "bull-bear-rules-v1", json.dumps(bb, ensure_ascii=False)))
 
         etf_profiles_count = 0
+        etf_holdings_refreshed = 0
         try:
-            from packages.etf_profile import fetch_twse_etf_profiles
+            import time
+            from packages.etf_catalog import looks_like_etf_code
+            from packages.etf_profile import (
+                build_fallback_etf_profile,
+                fetch_moneydj_etf_holdings,
+                fetch_twse_etf_profiles,
+                merge_etf_profile_with_holdings,
+            )
 
-            etf_map = fetch_twse_etf_profiles(as_of_date=as_of)
-            for sym, prof in etf_map.items():
-                if sym in symbols:
-                    records.append((
-                        sym,
-                        "etf_profile_v1",
-                        as_of,
-                        json.dumps(["twse_openapi_etf"]),
-                        "etf-profile-v1",
-                        json.dumps(prof, ensure_ascii=False),
-                    ))
-                    etf_profiles_count += 1
+            prev_etf_profiles: dict[str, dict[str, Any]] = {}
+            with connection.cursor() as cur:
+                cur.execute(
+                    """SELECT symbol, payload_json
+                       FROM control.stock_detail_publications
+                       WHERE pub_kind = 'etf_profile_v1'"""
+                )
+                for sym_row, payload_row in cur.fetchall():
+                    if isinstance(payload_row, dict):
+                        prev_etf_profiles[str(sym_row).strip().upper()] = payload_row
+                    elif isinstance(payload_row, str):
+                        try:
+                            parsed = json.loads(payload_row)
+                            if isinstance(parsed, dict):
+                                prev_etf_profiles[str(sym_row).strip().upper()] = parsed
+                        except json.JSONDecodeError:
+                            pass
+
+            try:
+                etf_map = fetch_twse_etf_profiles(as_of_date=as_of)
+            except Exception:
+                etf_map = {}
+
+            etf_symbols = sorted(
+                (set(etf_map.keys()) | {s for s in symbols if looks_like_etf_code(s) and not s.endswith(("C", "K"))})
+                & sym_set
+            )
+
+            holdings_enabled = os.getenv("JANUS_ETF_HOLDINGS_ENABLED", "true").lower() == "true"
+            delay_sec = max(0.0, float(os.getenv("JANUS_ETF_HOLDINGS_DELAY_SEC", "0.35")))
+            max_budget_sec = max(10.0, float(os.getenv("JANUS_ETF_HOLDINGS_MAX_SECONDS", "180.0")))
+
+            # Prioritize ETFs missing holdings or with oldest holdings.as_of_date first.
+            def _staleness_key(sym: str) -> tuple[int, str, str]:
+                prev = prev_etf_profiles.get(sym) or {}
+                h = prev.get("holdings") if isinstance(prev.get("holdings"), dict) else {}
+                h_date = str(h.get("as_of_date") or "")[:10]
+                if h.get("status") != "available" or not h_date:
+                    return (0, "", sym)
+                return (1, h_date, sym)
+
+            ordered_etfs = sorted(etf_symbols, key=_staleness_key)
+            started_mono = time.monotonic()
+            fetched_holdings_map: dict[str, dict[str, Any]] = {}
+
+            if holdings_enabled:
+                for idx, sym in enumerate(ordered_etfs):
+                    prev = prev_etf_profiles.get(sym) or {}
+                    prev_h = prev.get("holdings") if isinstance(prev.get("holdings"), dict) else {}
+                    if prev_h.get("status") == "available" and str(prev_h.get("as_of_date") or "")[:10] == as_of:
+                        continue
+                    if (time.monotonic() - started_mono) >= max_budget_sec:
+                        break
+                    if idx > 0 and delay_sec > 0:
+                        time.sleep(delay_sec)
+                    try:
+                        fetched = fetch_moneydj_etf_holdings(sym, as_of_date=as_of, timeout_seconds=10.0)
+                        if fetched.get("status") == "available":
+                            fetched_holdings_map[sym] = fetched
+                            etf_holdings_refreshed += 1
+                    except Exception:
+                        # Non-blocking per-ETF: preserve last-success snapshot.
+                        continue
+
+            for sym in etf_symbols:
+                base_prof = etf_map.get(sym)
+                has_twse = base_prof is not None
+                if base_prof is None:
+                    prev_p = prev_etf_profiles.get(sym)
+                    if isinstance(prev_p, dict) and isinstance(prev_p.get("strategy"), dict) and prev_p["strategy"].get("status") == "available":
+                        base_prof = dict(prev_p)
+                        base_prof["as_of_date"] = as_of
+                        has_twse = True
+                    else:
+                        prof_meta = profiles.get(sym) or {}
+                        base_prof = build_fallback_etf_profile(
+                            sym,
+                            name=str(prof_meta.get("name") or sym),
+                            as_of_date=as_of,
+                        )
+                merged_prof = merge_etf_profile_with_holdings(
+                    base_prof,
+                    prev_profile=prev_etf_profiles.get(sym),
+                    fetched_holdings=fetched_holdings_map.get(sym),
+                )
+                sources = []
+                if has_twse:
+                    sources.append("twse_openapi_etf")
+                if isinstance(merged_prof.get("holdings"), dict) and merged_prof["holdings"].get("status") == "available":
+                    sources.append("moneydj")
+                if not sources:
+                    sources.append("twse_openapi_etf")
+                records.append((
+                    sym,
+                    "etf_profile_v1",
+                    as_of,
+                    json.dumps(sources),
+                    "etf-profile-v1",
+                    json.dumps(merged_prof, ensure_ascii=False),
+                ))
+                etf_profiles_count += 1
         except Exception:
             # Non-blocking: keep last-success ETF publication when upstream feed is unavailable.
             etf_profiles_count = 0
@@ -588,6 +685,7 @@ def run_stock_detail_publications(*, connection: Any | None = None) -> dict[str,
             "symbols": len(symbols),
             "profiles_loaded": len(profiles),
             "etf_profiles_loaded": etf_profiles_count,
+            "etf_holdings_refreshed": etf_holdings_refreshed,
             "rows_upserted": len(records),
         }
     finally:

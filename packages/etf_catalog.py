@@ -22,7 +22,7 @@ from urllib.request import Request, urlopen
 ISIN_URL = "https://isin.twse.com.tw/isin/class_main.jsp"
 TWSE_OPENAPI_URL = "https://openapi.twse.com.tw/v1/opendata/t187ap47_L"
 DEFAULT_SHIOAJI_PROXY_URL = "https://shioaji-quote-proxy-131494961796.asia-east1.run.app"
-_PROXY_ALLOWED_HOSTS = frozenset({"openapi.twse.com.tw", "isin.twse.com.tw"})
+_PROXY_ALLOWED_HOSTS = frozenset({"openapi.twse.com.tw", "isin.twse.com.tw", "www.moneydj.com"})
 _TWD_CURRENCIES = frozenset({"新台幣", "新臺幣", "台幣", "臺幣", "TWD", "NTD"})
 _BIG5_CHARSETS = frozenset({"big5", "ms950", "cp950", "big5hkscs", "big5-hkscs"})
 MARKETS = {"TWSE": "1", "TPEX": "2"}

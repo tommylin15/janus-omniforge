@@ -645,7 +645,7 @@ class FvEtfProfileView extends StatelessWidget {
                       Padding(
                         padding: const EdgeInsets.only(bottom: 8),
                         child: Text(
-                          '資料基準：${fvText(holdings['as_of_date'])}${holdings['total_count'] != null ? ' · 共 ${fvInt(holdings['total_count'])} 檔' : ''}',
+                          '資料基準：${fvText(holdings['as_of_date'])}${holdings['total_count'] != null ? ' · 共 ${fvInt(holdings['total_count'])} 檔' : ''}${fvText(holdings['source'], missing: '') == 'moneydj' ? ' · 來源：MoneyDJ（第三方）' : ''}',
                           style: const TextStyle(color: fvMuted, fontSize: 11),
                         ),
                       ),
@@ -704,9 +704,11 @@ class FvEtfProfileView extends StatelessWidget {
           title: '變化公告（成分股調整與重大公告）',
           icon: Icons.campaign_outlined,
           child: annItems.isEmpty
-              ? const Text(
-                  '近期無已同步之成分股調整或重大公告（來源：臺灣指數公司／MOPS 公開資訊觀測站）。',
-                  style: TextStyle(color: fvMuted, fontSize: 12, height: 1.45),
+              ? Text(
+                  fvText(holdings['status'], missing: '') == 'available'
+                      ? '近期無成分股權重重大變動（每日盤後自動比對快照）。'
+                      : '近期無已同步之成分股調整或重大公告（來源：臺灣指數公司／MOPS 公開資訊觀測站）。',
+                  style: const TextStyle(color: fvMuted, fontSize: 12, height: 1.45),
                 )
               : Column(
                   children: [
