@@ -346,8 +346,16 @@ def main() -> None:
         if result.get("status") in {"failed", "retrying", "partial"}:
             raise RuntimeError("batch did not complete successfully")
         result["duration_ms"] = round((monotonic() - started) * 1000)
+        from packages.alert_notifier import notify_batch_anomalies
+        notify_batch_anomalies("ingestion-core", str(result.get("operation") or supplement_mode or "default"), result)
         print(json.dumps(result, ensure_ascii=False, sort_keys=True))
     except Exception as error:
+        from packages.alert_notifier import notify_batch_failure
+        notify_batch_failure(
+            "ingestion-core",
+            os.environ.get("JANUS_DATA_SUPPLEMENT_MODE", "").strip() or "default",
+            error,
+        )
         output: dict[str, Any] = {
             "component": "ingestion-core",
             "status": "failed",

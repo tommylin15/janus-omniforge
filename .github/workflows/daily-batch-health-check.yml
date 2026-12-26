@@ -1,0 +1,154 @@
+name: Daily Batch Health Check & Alerts
+
+on:
+  schedule:
+    # Mon-Fri 20:30 Asia/Taipei (12:30 UTC)
+    - cron: '30 12 * * 1-5'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: health-check, provision-alerts, or test-telegram
+        required: false
+        default: 'health-check'
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: janus-daily-batch-health-check
+  cancel-in-progress: false
+
+jobs:
+  patrol:
+    runs-on: ubuntu-latest
+    environment: dev
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_CI_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - name: Provision GCP Cloud Monitoring alerts (Plan B)
+        if: inputs.mode == 'provision-alerts'
+        run: python3 scripts/gcp/provision_batch_alerts.py
+
+      - name: Send live Telegram/Bot Bundle smoke alert (Plan C)
+        if: inputs.mode == 'provision-alerts' || inputs.mode == 'test-telegram'
+        run: |
+          BUNDLE="$(gcloud secrets versions access latest --secret=janus-alert-bot-bundle --project=gen-lang-client-0593591102)"
+          export JANUS_ALERT_BOT_BUNDLE_JSON="${BUNDLE}"
+          export PYTHONPATH=.
+          python3 - <<'PY'
+          import json
+          from packages.alert_notifier import send_alert
+
+          res = send_alert(
+              "告警管線實機驗證通過",
+              [
+                  "通道：janus-alert-bot-bundle (Telegram + 預留 LINE)",
+                  "涵蓋：4 支盤後 Cloud Run Jobs 錯誤／靜默 0 筆警示 ＋ 週一～五 20:30 每日巡檢",
+              ],
+              severity="INFO",
+          )
+          print(f"::notice title=alert-bot-smoke::{json.dumps(res, ensure_ascii=False, separators=(',', ':'))}")
+          assert "telegram" in (res.get("sent") or []), f"telegram_send_failed: {res}"
+          PY
+
+      - name: Daily Batch & API Health Check (Mon-Fri 20:30 CST)
+        if: github.event_name == 'schedule' || inputs.mode == 'health-check'
+        run: |
+          BUNDLE="$(gcloud secrets versions access latest --secret=janus-alert-bot-bundle --project=gen-lang-client-0593591102 2>/dev/null || true)"
+          export JANUS_ALERT_BOT_BUNDLE_JSON="${BUNDLE}"
+          export PYTHONPATH=.
+          python3 - <<'PY'
+          from datetime import datetime, timedelta, timezone
+          import json
+          import subprocess
+          from urllib.request import Request, urlopen
+
+          from packages.alert_notifier import send_alert
+
+          PROJECT = "gen-lang-client-0593591102"
+          REGION = "us-central1"
+          API_BASE = "https://janus-api-2oo7qbkd5q-uc.a.run.app"
+          JOBS = (
+              "janus-batch-controller",
+              "janus-ingestion-core",
+              "janus-intelligence-mart",
+              "janus-private-pipeline",
+          )
+
+          issues: list[str] = []
+          summary: dict[str, object] = {"jobs": {}, "api": {}}
+          cutoff = datetime.now(timezone.utc) - timedelta(hours=26)
+
+          for job in JOBS:
+              proc = subprocess.run(
+                  [
+                      "gcloud", "run", "jobs", "executions", "list",
+                      f"--job={job}", f"--project={PROJECT}", f"--region={REGION}",
+                      "--limit=5", "--format=json",
+                  ],
+                  capture_output=True, text=True, timeout=30,
+              )
+              if proc.returncode != 0:
+                  issues.append(f"{job}: 無法讀取執行紀錄 (exit={proc.returncode})")
+                  continue
+              execs = json.loads(proc.stdout or "[]")
+              recent_failed = []
+              latest_status = "none"
+              for idx, ex in enumerate(execs):
+                  meta = ex.get("metadata") or {}
+                  st = ex.get("status") or {}
+                  created = str(meta.get("creationTimestamp") or "")
+                  name = str(meta.get("name") or "")
+                  failed_cnt = int(st.get("failedCount") or 0)
+                  succ_cnt = int(st.get("succeededCount") or 0)
+                  if idx == 0:
+                      latest_status = "failed" if failed_cnt > 0 else ("succeeded" if succ_cnt > 0 else "running")
+                  try:
+                      dt = datetime.fromisoformat(created.replace("Z", "+00:00"))
+                  except ValueError:
+                      dt = None
+                  if dt and dt >= cutoff and failed_cnt > 0:
+                      recent_failed.append(name)
+              summary["jobs"][job] = {"latest": latest_status, "recent_failed_26h": recent_failed}
+              if recent_failed:
+                  issues.append(f"{job}: 近 26 小時失敗 {len(recent_failed)} 次（最新：{recent_failed[0]}）")
+
+          # Check live Dev API health & 0050 ETF holdings availability
+          try:
+              with urlopen(Request(API_BASE + "/health", headers={"Accept": "application/json"}), timeout=15) as r:
+                  summary["api"]["health_http"] = r.status
+                  if r.status != 200:
+                      issues.append(f"Dev API /health HTTP {r.status}")
+          except Exception as exc:
+              issues.append(f"Dev API /health 連線失敗 ({type(exc).__name__})")
+
+          try:
+              with urlopen(Request(API_BASE + "/api/v1/public/stocks/0050/overview", headers={"Accept": "application/json"}), timeout=20) as r:
+                  ov = json.loads(r.read(500_000).decode("utf-8"))
+              etf = (ov.get("etf_profile_v1") or {}).get("holdings") or {}
+              summary["api"]["0050_holdings"] = {
+                  "status": etf.get("status"),
+                  "as_of_date": etf.get("as_of_date"),
+                  "total_count": etf.get("total_count"),
+              }
+              if etf.get("status") != "available" or not (etf.get("top_holdings") or []):
+                  issues.append("0050 ETF 成分股資料狀態異常或為空")
+          except Exception as exc:
+              issues.append(f"0050 /overview 檢查失敗 ({type(exc).__name__})")
+
+          summary["issues"] = issues
+          summary["status"] = "ALERT" if issues else "OK"
+          print(f"::notice title=daily-health-check::{json.dumps(summary, ensure_ascii=False, separators=(',', ':'))}")
+
+          if issues:
+              send_alert("每日盤後巡檢發現異常", issues, severity="ERROR")
+              raise SystemExit(1)
+          PY

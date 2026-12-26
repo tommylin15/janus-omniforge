@@ -1125,6 +1125,7 @@ def create_app(repository: Any | None = None, store: Any | None = None,
                     "as_of_date": pub_holdings.get("as_of_date"),
                     "total_count": pub_holdings.get("total_count"),
                     "top_holdings": top_holdings,
+                    "source": pub_holdings.get("source"),
                     "status": "available" if top_holdings else "pending_ingestion",
                 },
                 "announcements": {

@@ -61,8 +61,12 @@ def main():
         if result.get("status") in {"failed", "retrying", "partial"}:
             raise RuntimeError("Mart operation did not complete successfully")
         result["duration_ms"] = round((monotonic() - started) * 1000)
+        from packages.alert_notifier import notify_batch_anomalies
+        notify_batch_anomalies("intelligence-mart", name or "default", result)
         print(json.dumps(result, sort_keys=True))
     except Exception as error:
+        from packages.alert_notifier import notify_batch_failure
+        notify_batch_failure("intelligence-mart", os.environ.get("MART_OPERATION", "").strip() or "default", error)
         print(json.dumps({"component": "intelligence-mart", "status": "failed",
                           "error_code": type(error).__name__.upper()[:64],
                           "locations": [{"function": frame.name, "line": frame.lineno,

@@ -693,5 +693,7 @@ if __name__ == "__main__":
                       if os.environ.get("BATCH_ACCEPTANCE_GROUP") else None)
         print(json.dumps(run_chain(controlled=controlled), sort_keys=True))
     except Exception as error:
-        print(json.dumps({"status": "failed", "error_code": type(error).__name__.upper()}))
+        from packages.alert_notifier import notify_batch_failure
+        notify_batch_failure("batch-controller", "run_chain", error)
+        print(json.dumps({"severity": "ERROR", "component": "batch-controller", "status": "failed", "error_code": type(error).__name__.upper()}), file=sys.stderr)
         raise SystemExit(1) from None
