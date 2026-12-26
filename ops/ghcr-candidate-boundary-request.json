@@ -1,10 +1,10 @@
 {
   "intent": "verify-ghcr-candidate-boundary",
-  "sha": "a604b9c3059ce823426d9f6b8e103f8744c0b980",
+  "sha": "f447f5c72d4d8d82c857f17f12d1d64d0778786a",
   "scope": "read-only",
   "no_gcp_mutation": true,
-  "purpose": "2026-12-26 multi-channel alert-bot-bundle notifier + holdings.source API projection (a604b9c3): Release #51940446489 & 0% Candidate #51941398507 PASS; auth boundary check.",
-  "request_attempt": 104,
+  "purpose": "2026-12-26 batch-controller deadline continuation WARNING downgrade (f447f5c7): Release #51968046196 & 0% Candidate #51968926784 PASS; auth boundary check.",
+  "request_attempt": 105,
   "personal_strategy_access_check": true,
   "market_index_quote_check": true
 }
