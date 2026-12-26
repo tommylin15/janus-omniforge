@@ -106,7 +106,8 @@ def test_vm_immutable_daily_collision_and_weekly_monthly_reuse_contract():
     assert src.index("daily immutable collision or readback mismatch") < src.index('for period in')
     assert '/var/lib/janus/tmp/janus-ledger-backup.' in src
     assert '/var/lib/janus/tmp/janus-ledger-restore.' in src
-    assert '/tmp/janus-ledger-backup.' not in src
+    assert 'mktemp -d /tmp/janus-ledger-backup.' not in src
+    assert 'mktemp -d /tmp/janus-ledger-restore.' not in src
     assert 'shutil.copyfileobj(response, target, 1024 * 1024)' in src
     assert '"Content-Length": content_length' in src
     assert 'rm -f -- "${temporary}/readback.dump"' in src
