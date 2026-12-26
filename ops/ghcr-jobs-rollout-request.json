@@ -2,15 +2,15 @@
   "intent": "approved-dev-ghcr-jobs-rollout",
   "approved": true,
   "scope": "existing-dev-four-jobs",
-  "sha": "8b66cf14bb90cb81d5ae9f87d545f5a992c70d0d",
-  "release_run": "51914653193",
+  "sha": "3e81b18ac7703c1654f6c62dc46977a9159452a4",
+  "release_run": "51922759912",
   "rollback_mode": "reversible_ghcr",
   "accept_no_old_image_rollback": false,
   "rollback_images": {
-    "janus-private-pipeline": "ghcr.io/tommylin15/janus-private-pipeline@sha256:5d3d8b092c54ff44ad79e5b55053cf03ad1b9402399c3c333661db3f7c6c3a5e",
-    "janus-intelligence-mart": "ghcr.io/tommylin15/janus-intelligence-mart@sha256:b9c277f30cb159093297cb6731346c89e7d27ac469ff1cb98d9e8db0b2563097",
-    "janus-ingestion-core": "ghcr.io/tommylin15/janus-ingestion-core@sha256:b5bf305216bd139278c2cd6c567f49fbed357705e7f9f63f07b5caaa0269741f",
-    "janus-batch-controller": "ghcr.io/tommylin15/janus-ingestion-core@sha256:b5bf305216bd139278c2cd6c567f49fbed357705e7f9f63f07b5caaa0269741f"
+    "janus-private-pipeline": "ghcr.io/tommylin15/janus-private-pipeline@sha256:f2b641a24e8b330b8c54756f740a6758ae41cf77ebae9d53aae92eb417776b5a",
+    "janus-intelligence-mart": "ghcr.io/tommylin15/janus-intelligence-mart@sha256:e50d442bd3a947dd68a38e4ccb83f463cef0504de80cf3fce3b8d8b27a9afc45",
+    "janus-ingestion-core": "ghcr.io/tommylin15/janus-ingestion-core@sha256:54c974e7e23456624f04345b9a7099db1fcd02af3b8fa7c26c6a5da033593437",
+    "janus-batch-controller": "ghcr.io/tommylin15/janus-ingestion-core@sha256:54c974e7e23456624f04345b9a7099db1fcd02af3b8fa7c26c6a5da033593437"
   },
   "rollback_config_hashes": {
     "janus-private-pipeline": "23e6449577d7db081cd416824a60d25bb90c3253f762843d68b4f17deabd4a6f",
@@ -18,15 +18,15 @@
     "janus-ingestion-core": "ebd88ff9aabca00b8f248473ea2b3f16a908be4a463333e3e1535a2c66ad8863",
     "janus-batch-controller": "2a12f1d6ae5d2dc3dc3c208b12bfc1e32e2ac87f02ff68462a935bc056b19acc"
   },
-  "auth_boundary_run": "51915537409",
-  "request_attempt": 90,
+  "auth_boundary_run": "51923733067",
+  "request_attempt": 91,
   "safety": "保留單一兩小時Scheduler、共同Git-ref lease、全分頁在途fence、8次唯讀canary與固定映像失敗回復；只更新映像，完整Job設定hash維持不變。",
-  "authorization": "User 2026-12-26 explicitly approved batch cleanup (items 1+2+3 + CEO batch retirement) rollout on existing Dev four Jobs (8b66cf14).",
+  "authorization": "User 2026-12-26 explicitly approved MoneyDJ Basic0007B ETF holdings + snapshot-diff announcements rollout on existing Dev four Jobs (3e81b18a).",
   "rollback_source_shas": {
-    "janus-private-pipeline": "e2e1d7cec9450940abfa8fab7c2903c80c26f04b",
-    "janus-intelligence-mart": "e2e1d7cec9450940abfa8fab7c2903c80c26f04b",
-    "janus-ingestion-core": "e2e1d7cec9450940abfa8fab7c2903c80c26f04b",
-    "janus-batch-controller": "e2e1d7cec9450940abfa8fab7c2903c80c26f04b"
+    "janus-private-pipeline": "8b66cf14bb90cb81d5ae9f87d545f5a992c70d0d",
+    "janus-intelligence-mart": "8b66cf14bb90cb81d5ae9f87d545f5a992c70d0d",
+    "janus-ingestion-core": "8b66cf14bb90cb81d5ae9f87d545f5a992c70d0d",
+    "janus-batch-controller": "8b66cf14bb90cb81d5ae9f87d545f5a992c70d0d"
   },
-  "purpose": "2026-12-26 batch cleanup, nightly 4-model ML strip, and CEO batch retirement (8b66cf14) rollout on existing Dev four Jobs (Release #51914653193, Candidate #51915326272, Auth Boundary #51915537409 PASS). Rollback images pinned to e2e1d7ce exact GHCR digests (#51915723002) with existing config hashes preserved."
+  "purpose": "2026-12-26 MoneyDJ Basic0007B ETF holdings + deterministic snapshot-diff announcements (3e81b18a) rollout on existing Dev four Jobs (Release #51922759912, Candidate #51923516716, Auth Boundary #51923733067 PASS). Rollback images pinned to 8b66cf14 exact GHCR digests (#51922444060) with existing config hashes preserved."
 }
