@@ -1167,29 +1167,33 @@ jobs:
 
       - name: Probe MoneyDJ ETF Basic0007B via asia-east1 proxy (read-only)
         if: inputs.mode == 'probe-moneydj-etf'
+        env:
+          CI_SA: ${{ vars.GCP_CI_SERVICE_ACCOUNT }}
         run: |
           python3 - <<'PY'
           from html.parser import HTMLParser
           import json
+          import os
           import re
           import subprocess
           from urllib.request import Request, urlopen
 
           PROXY = "https://shioaji-quote-proxy-131494961796.asia-east1.run.app"
+          ci_sa = os.environ.get("CI_SA", "").strip()
           tok = ""
-          tok_err = ""
-          for cmd in (
-              ["gcloud", "auth", "print-identity-token", "--impersonate-service-account=janus-user-api@gen-lang-client-0593591102.iam.gserviceaccount.com", f"--audiences={PROXY}"],
-              ["gcloud", "auth", "print-identity-token", f"--audiences={PROXY}"],
-          ):
-              proc = subprocess.run(cmd, capture_output=True, text=True)
+          tok_errs = []
+          for sa in (ci_sa, "janus-user-api@gen-lang-client-0593591102.iam.gserviceaccount.com"):
+              if not sa:
+                  continue
+              proc = subprocess.run(
+                  ["gcloud", "auth", "print-identity-token", f"--impersonate-service-account={sa}", f"--audiences={PROXY}"],
+                  capture_output=True, text=True,
+              )
               if proc.returncode == 0 and proc.stdout.strip():
                   tok = proc.stdout.strip()
                   break
-              tok_err = (proc.stderr or "").strip()[:300]
-          if not tok:
-              print(f"::notice title=probe-moneydj-error::token_failed: {tok_err}")
-              raise SystemExit(1)
+              tok_errs.append(f"{sa}: {(proc.stderr or '').strip()[:120]}")
+          print(f"::notice title=probe-moneydj-auth::via_proxy={bool(tok)} errs={tok_errs}")
 
           class TableExtractor(HTMLParser):
               def __init__(self):
@@ -1231,20 +1235,33 @@ jobs:
 
           for sym in ("0050", "00878", "00679B"):
               url = f"https://www.moneydj.com/ETF/X/Basic/Basic0007B.xdjhtm?etfid={sym}.TW"
-              req = Request(
-                  PROXY + "/fetch",
-                  data=json.dumps({"url": url, "timeout": 15.0}).encode("utf-8"),
-                  method="POST",
-                  headers={
-                      "Authorization": "Bearer " + tok,
-                      "Content-Type": "application/json",
-                      "Accept": "application/json",
-                  },
-              )
               try:
-                  with urlopen(req, timeout=25) as resp:
-                      env = json.loads(resp.read(4_500_000).decode("utf-8"))
-                  body = env.get("body") or ""
+                  if tok:
+                      req = Request(
+                          PROXY + "/fetch",
+                          data=json.dumps({"url": url, "timeout": 15.0}).encode("utf-8"),
+                          method="POST",
+                          headers={
+                              "Authorization": "Bearer " + tok,
+                              "Content-Type": "application/json",
+                              "Accept": "application/json",
+                          },
+                      )
+                      with urlopen(req, timeout=25) as resp:
+                          env = json.loads(resp.read(4_500_000).decode("utf-8"))
+                      body = env.get("body") or ""
+                      status = env.get("status")
+                      http_status = env.get("http_status")
+                  else:
+                      req = Request(url, headers={"User-Agent": "Mozilla/5.0 (compatible; Janus/1.0)"})
+                      with urlopen(req, timeout=20) as resp:
+                          raw = resp.read(2_000_000)
+                          http_status = resp.status
+                      try:
+                          body = raw.decode("utf-8")
+                      except UnicodeDecodeError:
+                          body = raw.decode("cp950", errors="replace")
+                      status = "direct"
                   p = TableExtractor()
                   p.feed(body)
                   dates = sorted(set(re.findall(r"20\d{2}[/-]\d{1,2}[/-]\d{1,2}", body)))[:5]
@@ -1259,15 +1276,16 @@ jobs:
                           })
                   out = {
                       "symbol": sym,
-                      "status": env.get("status"),
-                      "http_status": env.get("http_status"),
+                      "mode": "proxy" if tok else "direct",
+                      "status": status,
+                      "http_status": http_status,
                       "body_len": len(body),
                       "dates": dates,
                       "tables_count": len(p.tables),
                       "tables": table_summaries[:4],
                   }
               except Exception as exc:
-                  out = {"symbol": sym, "error": f"{type(exc).__name__}: {exc}"}
+                  out = {"symbol": sym, "mode": "proxy" if tok else "direct", "error": f"{type(exc).__name__}: {exc}"}
               text = json.dumps(out, ensure_ascii=False, separators=(",", ":"))
               print(f"::notice title=probe-moneydj-{sym}::{text[:3200]}")
           PY
