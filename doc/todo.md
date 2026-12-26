@@ -1,5 +1,27 @@
 # Janus — 唯一 Active TODO
 
+## 2026-12-26｜修復 `janus-batch-controller` 連環失敗（VM 備份 `/tmp` tmpfs 爆滿與保留策略 64 MiB 上限）與實機驗證 PASS
+
+- [x] **根因實證（唯讀診斷 `#51883917783`／`#51884514085` PASS，確認失敗早於 2026-12-25 13:00 Jobs Rollout）**：
+  1. **主因（`2026-12-17`～`2026-12-26` 連 10 日 `BACKUP_EXECUTOR_FAILED`）**：`janus-postgres-dev` 的 `/tmp` 為 `484M` `tmpfs`（已用 `164M`、剩 `320M`），而 `scripts/gcp/ledger-durability-dev.sh` 的 `vm_backup()` 在 `/tmp` 同時保留最多 4 份完整備份（`ledger.dump` + `readback.dump` + `period.dump` + `period-readback.dump`）且以 `read()` 整檔讀入記憶體。隨 `janus_control` 成長至 `1.81 GB`（壓縮 dump 由 `87.6 MB` 增至 `112.5 MB`），`daily/*.dump` 上傳 GCS 後即在 `/tmp` `ENOSPC` 失敗；因 `batch_controller.run_chain()` 見 `failed` 拋出 `RuntimeError`，導致當日後續每 2 小時 tick 皆紅燈（`2026-12-25` 假日跳過 EOD、`12-24/22` 全鏈皆 `succeeded`、`stage-cleanup/12-25/22` 亦 `succeeded`）。
+  2. **次因（`2026-11-13` 起保留清理 `VALUEERROR`）**：`scripts/gcp/private_ledger_backup_retention.py` 原 `MAX_OBJECT_BYTES = 67_108_864`（64 MiB）、`MAX_OBJECTS = {"daily": 60, "weekly": 16, "monthly": 24}`，導致 `2026-12-13`～`12-16` 備份雖成功但 `retention_status=failed`，且 `daily/` 累積達 `50` 檔（逼近 60 上限）。
+- [x] **修復與離線驗證（Commits `ca41661d`／`e5395c35`／`03daaca7`／`ad5d15e1`）**：
+  - `scripts/gcp/ledger-durability-dev.sh`：`vm_backup()` 與 `vm_restore_verify()` 暫存目錄改至 `/var/lib/janus/tmp`（`/dev/sda1` 剩餘 > `8 GB`）；上傳改採 `Content-Length` 串流、下載改採 `shutil.copyfileobj(..., 1024*1024)` 並將逾時調為 `300s`；`cmp` 通過後立即刪除 `readback.dump`、每輪 period 結束立即刪除 `period.dump`/`period-readback.dump`。
+  - `scripts/gcp/private_ledger_backup_retention.py` 與 `.github/workflows/ledger-backup-controller-dev.yml`：`MAX_OBJECT_BYTES` 調升至 `536_870_912`（512 MiB），`MAX_OBJECTS` 調升至 `{"daily": 120, "weekly": 24, "monthly": 36}`（不改 `POLICY` `7/4/6` 與 `CAP` `3/1/1`）。
+  - 補齊 `tests/test_private_ledger_backup_retention.py` 與 `tests/test_controller_ledger_backup.py` 回歸斷言；`Janus V2 selective CI`（含 `seq01-offline`）[#51885399550](https://github.com/tommylin15/janus-omniforge/actions/runs/51885399550) PASS。
+- [x] **Full Release → Guarded VM 安裝 → 還原／保留／Controller 實機驗證全 PASS（零 API/Jobs/IAM/Owner 帳本異動）**：
+  - Full GHCR Release（`ghcr-dev.yml`, `operation=release`）[#51885645404](https://github.com/tommylin15/janus-omniforge/actions/runs/51885645404) PASS（6m14s）。
+  - VM 腳本部署（`ledger-backup-controller-dev.yml`, `phase=install`, `release_run=51885645404`）[#51886317176](https://github.com/tommylin15/janus-omniforge/actions/runs/51886317176) PASS（1m41s；暫停 Scheduler、驗明 Migration 069、安裝新版 `/var/lib/janus/` 腳本並恢復 Scheduler `ENABLED`）。回退基準：`e4209c45` 與舊版 Oct 29 VM 腳本雜湊（`ledger-durability` `3b38b8b3...`、`private_ledger_backup_retention.py` `dd84cb40...`）。
+  - 修復與實機驗證（`ops-dev-readback-l150-l189-l39.yml`, `mode=repair-and-verify-ledger-backup`）[#51886552073](https://github.com/tommylin15/janus-omniforge/actions/runs/51886552073) PASS（11m32s）：
+    - 安裝雜湊核對一致（`ledger-durability` `e87739cf...`、`private_ledger_backup_retention.py` `1f6872b4...`）。
+    - `daily/2026-12-26.dump`（`112,549,790` B、`sha256:a147cb1a...`）隔離還原驗證 **`PASS`**（`owners=4`, `ledger_events=463`, 全部完整性檢查 `true`）；`weekly/2026-12-21.dump`（`95,593,463` B）與 `monthly/2026-12.dump`（`81,024,444` B）`pg_restore --list` 通過。
+    - 非異動 dry `pg_dump` 於 `/var/lib/janus/tmp`：`112,550,682` B（`247.21s`、`pg_restore_list_ok=true`），`/tmp` 零增長（`320M` 可用）、`/var` 餘 `8.1G`。
+    - 保留清理 `DRY_RUN_PASS` → `APPLY_PASS`：`daily 50→47`（-3）、`weekly 10→9`（-1）、`monthly 4→4`（回收 `341.6 MB`）。
+    - 僅對帳 `2026-12-26` 後觸發未覆寫真實 **`janus-batch-controller-m84wm`**：`CONDITION_SUCCEEDED`（`1m7.28s`, `succeededCount=1`, `failedCount=0`, `tick_completed`, `chain_status="settled"`）；讀回確認 `ledger-backup/2026-12-26/00`=`succeeded`/`backup_retention_succeeded`、`2026-12-26`=`succeeded`/`112549790`/`succeeded`。
+- [ ] **待自然排程觀察（`PENDING_NATURAL_TICK`）**：
+  - `2026-12-26 22:30`（台北時間）週六維護（`iceberg-compaction`）：前次 `2026-12-19/22`（`janus-ingestion-core-q8sb7`）觸發 `iceberg_maintenance.py:506` `weekly_eod_core_catalog_changed` 防線（發生於 12/20 改排 22:30 前）；本週 `12-21`～`12-24` EOD 皆成功且 `12-25` 假日無寫入，未放寬防線，留待自然執行後觀察。
+  - `2026-12-27 00:30`（台北時間）自然 `ledger-backup` tick：驗證新版 `/var/lib/janus/tmp` 串流備份與保留清理自動完成（另註：VM `/tmp/tmp.YE6q2YhZai` 為未異動之既有殘留觀察項）。
+
 ## 2026-12-24｜AI 洞察 v2 降本方案 B（分級路由＋無顯著變化跳過＋NT$3/日上限）實作、離線測試與 Dev 四支 Jobs Rollout PASS
 
 - [x] **背景與目標**：因應 `TommyGeminiProject`（`gen-lang-client-0593591102`）12 月份 NT$100 `hardCap` 耗盡暫停（實測每日 26–28 檔全量跑 `gemini-4-hydrogen` `LOW` 約 NT$17–20/天），依 Owner 核准執行 **方案 B**，將 `ai-insight-v2` 每日批次成本壓至目標 **≤ NT$3/天**。
