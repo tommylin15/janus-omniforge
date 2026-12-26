@@ -1,12 +1,12 @@
 {
   "intent": "dev-api-zero-traffic",
-  "sha": "140be96733a4fc7e0a6e88f195fb178d5c3f989a",
+  "sha": "052e8b643f9bbfd8222b9b8b93ab5ae3c68cc41a",
   "digest": "",
-  "release_run": "51769335739",
+  "release_run": "51895761763",
   "promotion": false,
   "scope": "janus-api-only",
   "allow_service_traffic_promotion": false,
   "allow_job_image_update": false,
-  "purpose": "2026-12-25 unify intraday stock quote TTL and polling interval to 15s (140be967): Release #51769335739 PASS; deploy 0% candidate only.",
-  "request_attempt": 105
+  "purpose": "2026-12-26 security hardening, dead-code cleanup, and API/Flutter performance optimization (052e8b64): Release #51895761763 PASS; deploy 0% candidate only.",
+  "request_attempt": 106
 }
