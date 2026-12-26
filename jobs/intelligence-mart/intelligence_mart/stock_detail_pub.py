@@ -559,9 +559,9 @@ def run_stock_detail_publications(*, connection: Any | None = None) -> dict[str,
 
         etf_profiles_count = 0
         etf_holdings_refreshed = 0
+        etf_profile_error: str | None = None
         try:
             import time
-            from packages.etf_catalog import looks_like_etf_code
             from packages.etf_profile import (
                 build_fallback_etf_profile,
                 fetch_moneydj_etf_holdings,
@@ -570,7 +570,21 @@ def run_stock_detail_publications(*, connection: Any | None = None) -> dict[str,
             )
 
             prev_etf_profiles: dict[str, dict[str, Any]] = {}
+            etf_master_names: dict[str, str] = {}
             with connection.cursor() as cur:
+                cur.execute(
+                    """SELECT symbol, COALESCE(name, symbol)
+                       FROM control.stock_master
+                       WHERE enabled
+                         AND market IN ('TWSE', 'TPEX')
+                         AND symbol ~ '^00[0-9]{2,4}[A-Z]?$'
+                       ORDER BY symbol"""
+                )
+                for sym_row, name_row in cur.fetchall():
+                    s_up = str(sym_row).strip().upper()
+                    if s_up and not s_up.endswith(("C", "K")):
+                        etf_master_names[s_up] = str(name_row or s_up).strip()
+
                 cur.execute(
                     """SELECT symbol, payload_json
                        FROM control.stock_detail_publications
@@ -586,19 +600,18 @@ def run_stock_detail_publications(*, connection: Any | None = None) -> dict[str,
                                 prev_etf_profiles[str(sym_row).strip().upper()] = parsed
                         except json.JSONDecodeError:
                             pass
+            # End read transaction before HTTP fetches so idle_in_transaction_session_timeout is never hit.
+            connection.commit()
 
             try:
                 etf_map = fetch_twse_etf_profiles(as_of_date=as_of)
             except Exception:
                 etf_map = {}
 
-            etf_symbols = sorted(
-                (set(etf_map.keys()) | {s for s in symbols if looks_like_etf_code(s) and not s.endswith(("C", "K"))})
-                & sym_set
-            )
+            etf_symbols = sorted(set(etf_master_names.keys()))
 
             holdings_enabled = os.getenv("JANUS_ETF_HOLDINGS_ENABLED", "true").lower() == "true"
-            delay_sec = max(0.0, float(os.getenv("JANUS_ETF_HOLDINGS_DELAY_SEC", "0.35")))
+            delay_sec = max(0.0, float(os.getenv("JANUS_ETF_HOLDINGS_DELAY_SEC", "0.25")))
             max_budget_sec = max(10.0, float(os.getenv("JANUS_ETF_HOLDINGS_MAX_SECONDS", "180.0")))
 
             # Prioritize ETFs missing holdings or with oldest holdings.as_of_date first.
@@ -643,10 +656,9 @@ def run_stock_detail_publications(*, connection: Any | None = None) -> dict[str,
                         base_prof["as_of_date"] = as_of
                         has_twse = True
                     else:
-                        prof_meta = profiles.get(sym) or {}
                         base_prof = build_fallback_etf_profile(
                             sym,
-                            name=str(prof_meta.get("name") or sym),
+                            name=etf_master_names.get(sym, sym),
                             as_of_date=as_of,
                         )
                 merged_prof = merge_etf_profile_with_holdings(
@@ -670,14 +682,15 @@ def run_stock_detail_publications(*, connection: Any | None = None) -> dict[str,
                     json.dumps(merged_prof, ensure_ascii=False),
                 ))
                 etf_profiles_count += 1
-        except Exception:
+        except Exception as exc:
             # Non-blocking: keep last-success ETF publication when upstream feed is unavailable.
             etf_profiles_count = 0
+            etf_profile_error = f"{type(exc).__name__}: {exc}"
 
         with connection.transaction(), connection.cursor() as cur:
             _upsert_publications(cur, records, chunk_size=200)
 
-        return {
+        out = {
             "component": "intelligence-mart",
             "operation": "stock-detail-pub",
             "status": "succeeded",
@@ -688,6 +701,9 @@ def run_stock_detail_publications(*, connection: Any | None = None) -> dict[str,
             "etf_holdings_refreshed": etf_holdings_refreshed,
             "rows_upserted": len(records),
         }
+        if etf_profile_error:
+            out["etf_profile_error"] = etf_profile_error
+        return out
     finally:
         if owns_conn:
             connection.close()
