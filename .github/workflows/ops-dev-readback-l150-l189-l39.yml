@@ -986,6 +986,77 @@ jobs:
               print(f"::warning title=rep-comp-truncated::needed_{len(parts)}_chunks_len_{len(text)}")
           PY
 
+      - name: Scan all 6 GCS buckets by prefix (read-only)
+        if: inputs.mode == 'scan-gcs-cleanup'
+        run: |
+          python3 - <<'PY'
+          import json
+          import urllib.parse
+          import urllib.request
+          import subprocess
+          from collections import defaultdict
+
+          token = subprocess.check_output(["gcloud", "auth", "print-access-token"], text=True).strip()
+          project = "gen-lang-client-0593591102"
+          buckets = [
+              f"{project}-dev-stage",
+              f"{project}-dev-core",
+              f"{project}-dev-mart",
+              f"{project}-dev-private",
+              f"{project}-dev-research-big-move-500",
+              f"{project}-cloudbuild-regional",
+          ]
+          summary = {}
+          for bucket in buckets:
+              prefixes = defaultdict(lambda: [0, 0])
+              total_objs = 0
+              total_bytes = 0
+              page_token = None
+              truncated = False
+              error = None
+              for _ in range(80):
+                  params = {"maxResults": "1000", "fields": "nextPageToken,items(name,size)"}
+                  if page_token:
+                      params["pageToken"] = page_token
+                  url = f"https://storage.googleapis.com/storage/v1/b/{urllib.parse.quote(bucket)}/o?{urllib.parse.urlencode(params)}"
+                  req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})
+                  try:
+                      with urllib.request.urlopen(req, timeout=20) as resp:
+                          data = json.loads(resp.read())
+                  except Exception as exc:
+                      error = f"{type(exc).__name__}: {str(exc)[:120]}"
+                      break
+                  for item in data.get("items", []):
+                      name = str(item.get("name") or "")
+                      size = int(item.get("size") or 0)
+                      top = name.split("/", 1)[0] + ("/" if "/" in name else "")
+                      prefixes[top][0] += 1
+                      prefixes[top][1] += size
+                      total_objs += 1
+                      total_bytes += size
+                  page_token = data.get("nextPageToken")
+                  if not page_token:
+                      break
+              else:
+                  truncated = True
+              top_sorted = sorted(
+                  [{"p": k, "n": v[0], "mb": round(v[1] / (1024 * 1024), 2)} for k, v in prefixes.items()],
+                  key=lambda x: (-x["mb"], -x["n"]),
+              )[:25]
+              summary[bucket] = {
+                  "objs": total_objs,
+                  "mb": round(total_bytes / (1024 * 1024), 2),
+                  "trunc": truncated,
+                  "err": error,
+                  "top": top_sorted,
+              }
+          text = json.dumps(summary, ensure_ascii=True, separators=(",", ":"))
+          size = 2600
+          parts = [text[i:i+size] for i in range(0, max(1, len(text)), size)]
+          for idx, part in enumerate(parts[:9], 1):
+              print(f"::notice title=gcs-scan-{idx}of{len(parts)}::{part}")
+          PY
+
       - name: Upload ops readback artifact
         if: always()
         uses: actions/upload-artifact@v4
