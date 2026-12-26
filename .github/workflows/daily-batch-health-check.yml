@@ -1,9 +1,6 @@
 name: Daily Batch Health Check & Alerts
 
 on:
-  schedule:
-    # Mon-Fri 20:30 Asia/Taipei (12:30 UTC)
-    - cron: '30 12 * * 1-5'
   workflow_dispatch:
     inputs:
       mode:
@@ -60,7 +57,7 @@ jobs:
           PY
 
       - name: Daily Batch & API Health Check (Mon-Fri 20:30 CST)
-        if: github.event_name == 'schedule' || inputs.mode == 'health-check'
+        if: inputs.mode == 'health-check'
         run: |
           BUNDLE="$(gcloud secrets versions access latest --secret=janus-alert-bot-bundle --project=gen-lang-client-0593591102 2>/dev/null || true)"
           export JANUS_ALERT_BOT_BUNDLE_JSON="${BUNDLE}"
