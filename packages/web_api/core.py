@@ -225,6 +225,7 @@ class CoreQueryService:
         # Published null/invalid values remain dated gaps so the chart does not
         # silently connect across missing sessions. A valid duplicate wins.
         dated: dict[str, dict[str, str | None]] = {}
+        taipei_today = datetime.now(ZoneInfo("Asia/Taipei")).date()
         for row in raw if dataset == 'financials' else raw[:limit]:
             day = row.get(date_key) or (row.get('period_end') if dataset == 'financials' else None)
             if day is None:
@@ -232,7 +233,7 @@ class CoreQueryService:
             day_string = str(day)[:10]
             try:
                 observed_day = date.fromisoformat(day_string)
-                if observed_day > datetime.now(ZoneInfo("Asia/Taipei")).date():
+                if observed_day > taipei_today:
                     continue
             except (ValueError, TypeError):
                 continue
@@ -365,7 +366,8 @@ class CoreQueryService:
         }
         if self._serving_series is None:
             return response
-        raw = self._serving_series("ohlcv", normalized, 1500)
+        fetch_limit = min(limit + 260, 1500) if period == "day" else 1500
+        raw = self._serving_series("ohlcv", normalized, fetch_limit)
         if raw is None:
             return response
         response["data_status"] = "missing"
@@ -418,19 +420,24 @@ class CoreQueryService:
                 bars.append({"_key": key, "date": day, "open": item["open"], "high": item["high"],
                              "low": item["low"], "close": item["close"], "volume": item["volume"],
                              "sessions": 1})
-        closes = [bar["close"] for bar in bars]
+        prefix = [Decimal("0")]
+        for bar in bars:
+            prefix.append(prefix[-1] + bar["close"])
+        start_idx = max(0, len(bars) - limit)
         out = []
-        for index, bar in enumerate(bars):
+        for index in range(start_idx, len(bars)):
+            bar = bars[index]
             record = {"date": bar["date"].isoformat(), "period_start": bar["_key"].isoformat(),
                       "open": str(bar["open"]), "high": str(bar["high"]), "low": str(bar["low"]),
                       "close": str(bar["close"]),
                       "volume_shares": str(bar["volume"]) if bar["volume"] is not None else None,
                       "sessions": bar["sessions"]}
             for window in self.PRICE_SERIES_MA:
-                record[f"ma{window}"] = (str((sum(closes[index + 1 - window:index + 1]) / window).quantize(Decimal("0.01")))
-                                         if index + 1 >= window else None)
+                record[f"ma{window}"] = (
+                    str(((prefix[index + 1] - prefix[index + 1 - window]) / window).quantize(Decimal("0.01")))
+                    if index + 1 >= window else None
+                )
             out.append(record)
-        out = out[-limit:]
         response.update({
             "bars": out, "data_as_of": out[-1]["date"],
             "source_ids": sorted({v["source_id"] for v in daily.values() if v["source_id"]}),

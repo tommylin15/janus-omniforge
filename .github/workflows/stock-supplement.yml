@@ -32,7 +32,9 @@ jobs:
           workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
           service_account: ${{ vars.GCP_CI_SERVICE_ACCOUNT }}
       - uses: google-github-actions/setup-gcloud@v2
-      - run: python scripts/gcp/stock_supplement_ops.py ${{ inputs.operation }}
+      - env:
+          INPUT_OPERATION: ${{ inputs.operation }}
+        run: python scripts/gcp/stock_supplement_ops.py "${INPUT_OPERATION}"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

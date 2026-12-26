@@ -20,6 +20,7 @@ from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 from fastapi import APIRouter, BackgroundTasks, Body, Depends, FastAPI, Header, HTTPException, Query, Request, Response, status
 from fastapi.encoders import jsonable_encoder
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -239,7 +240,28 @@ def _flutter_asset_headers(path: str = "") -> dict[str, str]:
         headers["Cache-Control"] = "no-store, max-age=0"
     elif name.startswith("main.") and name.endswith(".dart.js"):
         headers["Cache-Control"] = "public, max-age=31536000, immutable"
+    elif (
+        "canvaskit/" in path
+        or Path(name).suffix.lower() in {".wasm", ".ttf", ".otf", ".png", ".svg", ".ico", ".webp", ".woff2"}
+    ):
+        headers["Cache-Control"] = "public, max-age=86400"
     return headers
+
+
+class _SelectiveGZipMiddleware:
+    """Compress responses >= 500 bytes while bypassing SSE streaming routes."""
+
+    def __init__(self, app: Any, minimum_size: int = 500) -> None:
+        self.app = app
+        self.gzip = GZipMiddleware(app, minimum_size=minimum_size)
+
+    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        if scope.get("type") == "http":
+            path = str(scope.get("path") or "")
+            if path == "/api/v1/me/ai-assistant/ask":
+                await self.app(scope, receive, send)
+                return
+        await self.gzip(scope, receive, send)
 
 
 async def _bounded_body(request: Request, limit: int) -> bytes:
@@ -438,12 +460,15 @@ def create_app(repository: Any | None = None, store: Any | None = None,
                            "tpex_updated": tpex["updated"]}
         return prices, refresh, current, phase, authorized
 
-    api = FastAPI(title="Janus User API", version="0.1.0", docs_url=None, redoc_url=None)
+    api = FastAPI(title="Janus User API", version="0.1.0", docs_url=None, redoc_url=None, openapi_url=None)
     limiter = _RateLimiter({
         "public": _positive_env("PUBLIC_RATE_LIMIT_PER_MINUTE", 120),
         "private": _positive_env("PRIVATE_RATE_LIMIT_PER_MINUTE", 60),
+        "private_peer": _positive_env("PRIVATE_RATE_LIMIT_PER_MINUTE", 60) * 2,
         "admin": _positive_env("ADMIN_RATE_LIMIT_PER_MINUTE", 30),
+        "admin_peer": _positive_env("ADMIN_RATE_LIMIT_PER_MINUTE", 30) * 2,
         "mcp": _positive_env("MCP_RATE_LIMIT_PER_MINUTE", 60),
+        "mcp_peer": _positive_env("MCP_RATE_LIMIT_PER_MINUTE", 60) * 2,
     })
 
     @api.middleware("http")
@@ -453,9 +478,13 @@ def create_app(repository: Any | None = None, store: Any | None = None,
         if family and not request.url.path.endswith("/health"):
             authorization = request.headers.get("authorization", "")
             peer = request.client.host if request.client else "unknown"
-            identity = peer if family == "public" else (
-                sha256(authorization.encode()).hexdigest()[:16] if authorization else peer)
-            retry = limiter.retry_after(family, identity)
+            if family == "public":
+                retry = limiter.retry_after("public", peer)
+            elif authorization:
+                auth_identity = sha256(authorization.encode()).hexdigest()[:16]
+                retry = limiter.retry_after(family, auth_identity) or limiter.retry_after(f"{family}_peer", peer)
+            else:
+                retry = limiter.retry_after(family, peer)
             if retry:
                 response = JSONResponse({"detail": "rate limit exceeded"}, status_code=429,
                                         headers={"Retry-After": str(retry)})
@@ -466,6 +495,8 @@ def create_app(repository: Any | None = None, store: Any | None = None,
         request_id = str(uuid4())
         duration_ms = round((monotonic() - started) * 1000)
         response.headers["X-Request-ID"] = request_id
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
         if family:
             request_message = (f"api_request family={family} method={request.method} "
                                f"status={response.status_code} duration_ms={duration_ms} request_id={request_id}")
@@ -479,6 +510,7 @@ def create_app(repository: Any | None = None, store: Any | None = None,
             AUDIT_LOGGER.info(audit_message)
         return response
     api.add_middleware(UsageBodyLimit)
+    api.add_middleware(_SelectiveGZipMiddleware, minimum_size=500)
     origins=[value.strip() for value in os.getenv("USER_CORS_ORIGINS","").split(",") if value.strip()]
     if origins:
         api.add_middleware(_PublicUserCORSMiddleware,allow_origins=origins,allow_credentials=False,
@@ -1814,10 +1846,11 @@ def create_app(repository: Any | None = None, store: Any | None = None,
         if not re.fullmatch(r"[A-Z0-9._-]{1,20}", normalized):
             raise HTTPException(status_code=422, detail="invalid symbol")
         item_reader = getattr(repository, "watchlist_item", None)
-        watch_item = item_reader(current.user_id, normalized) if callable(item_reader) else None
-        if watch_item is not None:
-            watched = True
+        if callable(item_reader):
+            watch_item = item_reader(current.user_id, normalized)
+            watched = watch_item is not None
         else:
+            watch_item = None
             watched_reader = getattr(repository, "is_watchlisted_symbol", None)
             watched = bool(watched_reader(current.user_id, normalized)) if callable(watched_reader) else False
         positions_reader = getattr(repository, "positions", None)

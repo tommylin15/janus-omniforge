@@ -270,6 +270,7 @@ class McpOAuth:
             if not subject or email not in self.settings.allowed_emails:
                 raise ValueError("Google account is not allowed")
             state = dict(state)
+            state["kind"] = "consent"
             state["user_id"] = str(self.resolve_user(subject, email))
             state["email"] = email
             state["exp"] = self._now() + self.settings.authorization_ttl
@@ -280,14 +281,16 @@ class McpOAuth:
                 if redirect.scheme == "http" or redirect.netloc == "antigravity.google":
                     form_origins += f" {redirect.scheme}://{redirect.netloc}"
             return Response(content=self._consent_page(self._sign(state), state["scope"]), media_type="text/html", headers={
-                "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
-                "Content-Security-Policy": f"default-src 'none'; style-src 'unsafe-inline'; form-action {form_origins}; base-uri 'none'",
+                "Cache-Control": "no-store",
+                "X-Content-Type-Options": "nosniff",
+                "X-Frame-Options": "DENY",
+                "Content-Security-Policy": f"default-src 'none'; style-src 'unsafe-inline'; form-action {form_origins}; base-uri 'none'; frame-ancestors 'none'",
             })
         except Exception:
             return self._client_error(state, "access_denied")
 
     def complete_authorization(self, token: str, approved: bool) -> Response:
-        state = self._unsigned(token, "google")
+        state = self._unsigned(token, "consent")
         if not approved:
             return self._client_error(state, "access_denied")
         code = secrets.token_urlsafe(48)
@@ -403,17 +406,22 @@ class McpOAuth:
         try:
             encoded, supplied = token.rsplit(".", 1)
             expected = self._b64(hmac.new(self.settings.signing_key, encoded.encode(), sha256).digest())
+            if not hmac.compare_digest(supplied, expected):
+                raise ValueError("invalid signed token")
             payload = json.loads(self._unb64(encoded))
-            if (not hmac.compare_digest(supplied, expected) or not isinstance(payload, dict)
+            if (not isinstance(payload, dict)
                     or (kind != "client" and int(payload.get("exp", 0)) <= self._now())):
                 raise ValueError("invalid signed token")
-            if kind in {"google", "client"} and payload.get("kind") != kind:
+            if kind in {"google", "consent", "client"} and payload.get("kind") != kind:
                 raise ValueError("invalid state")
             if kind == "access" and payload.get("iss") != self.settings.issuer:
                 raise ValueError("invalid access token")
             return payload
         except Exception as error:
-            raise HTTPException(status.HTTP_400_BAD_REQUEST if kind == "google" else status.HTTP_401_UNAUTHORIZED, "invalid OAuth token") from error
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST if kind in {"google", "consent"} else status.HTTP_401_UNAUTHORIZED,
+                "invalid OAuth token",
+            ) from error
 
     def _exchange_google_code(self, code: str, redirect_uri: str) -> Mapping[str, Any]:
         body = urlencode({"code": code, "client_id": self.settings.google_client_id, "client_secret": self.settings.google_client_secret,

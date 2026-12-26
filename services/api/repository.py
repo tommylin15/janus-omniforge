@@ -8,6 +8,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 import json
 import os
+import queue
 from typing import Any, Iterator
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
@@ -38,19 +39,57 @@ class PostgresWorkspaceRepository:
                 RETURNING singleton"""
             ).fetchone() is not None
 
-    def __init__(self, dsn: str) -> None:
+    def __init__(self, dsn: str, *, max_pool_size: int = 8) -> None:
         if not dsn.strip():
             raise ValueError("PRIVATE_DATABASE_URL is required")
         self.dsn = dsn
+        self._pool: queue.LifoQueue[Any] = queue.LifoQueue(maxsize=max(1, max_pool_size))
+        self._has_corporate_actions_table = False
 
-    @contextmanager
-    def _connection(self) -> Iterator[Any]:
+    def _acquire_connection(self) -> Any:
         import psycopg
         from psycopg.rows import dict_row
 
-        with psycopg.connect(self.dsn, connect_timeout=5, sslmode="require", row_factory=dict_row) as connection:
+        while True:
+            try:
+                conn = self._pool.get_nowait()
+            except queue.Empty:
+                return psycopg.connect(
+                    self.dsn,
+                    connect_timeout=5,
+                    sslmode="require",
+                    row_factory=dict_row,
+                )
+            if not getattr(conn, "closed", True):
+                return conn
+
+    def _release_connection(self, connection: Any, *, broken: bool = False) -> None:
+        if broken or getattr(connection, "closed", True):
+            try:
+                connection.close()
+            except Exception:
+                pass
+            return
+        try:
+            self._pool.put_nowait(connection)
+        except queue.Full:
+            try:
+                connection.close()
+            except Exception:
+                pass
+
+    @contextmanager
+    def _connection(self) -> Iterator[Any]:
+        connection = self._acquire_connection()
+        broken = False
+        try:
             with connection.transaction():
                 yield connection
+        except Exception:
+            broken = True
+            raise
+        finally:
+            self._release_connection(connection, broken=broken)
 
     def resolve_user(self, google_sub: str, email: str) -> UUID:
         with self._connection() as connection:
@@ -552,12 +591,14 @@ class PostgresWorkspaceRepository:
         cutoff = today or datetime.now(ZoneInfo("Asia/Taipei")).date()
         empty = {"next_dividend": None, "previous_dividend": None, "history": []}
         with self._connection() as connection:
-            reg = connection.execute(
-                "SELECT to_regclass('control.corporate_actions') AS rel"
-            ).fetchone()
-            reg_val = (reg.get("rel") if isinstance(reg, dict) else reg[0]) if reg is not None else None
-            if not reg_val:
-                return empty
+            if not getattr(self, "_has_corporate_actions_table", False):
+                reg = connection.execute(
+                    "SELECT to_regclass('control.corporate_actions') AS rel"
+                ).fetchone()
+                reg_val = (reg.get("rel") if isinstance(reg, dict) else reg[0]) if reg is not None else None
+                if not reg_val:
+                    return empty
+                self._has_corporate_actions_table = True
             rows = connection.execute(
                 "SELECT ex_date, payment_date, action_type, cash_dividend_per_share, "
                 "stock_dividend_ratio, source_name "

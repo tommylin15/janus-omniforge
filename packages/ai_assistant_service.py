@@ -148,7 +148,7 @@ def build_assistant_fact_packet(overview: Mapping[str, Any]) -> dict[str, Any]:
     safety = overview.get("safety_v1") if isinstance(overview.get("safety_v1"), Mapping) else {}
 
     symbol = str(overview.get("symbol") or header.get("symbol") or "").strip().upper()
-    stock_name = str(header.get("stock_name") or symbol).strip()
+    stock_name = _clean_text(str(header.get("stock_name") or symbol), 60) or symbol
 
     bars = price_day.get("bars") if isinstance(price_day.get("bars"), list) else []
     latest_bar = bars[-1] if bars and isinstance(bars[-1], Mapping) else {}
@@ -221,7 +221,7 @@ def build_assistant_fact_packet(overview: Mapping[str, Any]) -> dict[str, Any]:
         },
         "company_profile": {
             "market": prof.get("market"),
-            "industry_name": prof.get("industry_name"),
+            "industry_name": _clean_text(str(prof.get("industry_name") or ""), 60) or None,
             "listing_date": prof.get("listing_date"),
         },
         "financial_ratios_latest": ratios_latest,
@@ -461,7 +461,8 @@ def ask_stock_assistant(
     fingerprint = packet["data_fingerprint"]
     model_id = get_llm_model_id()
 
-    if cache is not None and clean_skill in PRESET_SKILLS:
+    is_pure_preset = clean_skill in PRESET_SKILLS and not question.strip()
+    if cache is not None and is_pure_preset:
         cached = cache.get(symbol, clean_skill, fingerprint)
         if cached is not None:
             cached["mode"] = "cache_hit"
@@ -502,7 +503,7 @@ def ask_stock_assistant(
     system_prompt = f"{BASE_SYSTEM_PROMPT}\n\n【本次 Skill 任務：{skill_meta['label']}】\n{skill_meta['instruction']}"
     safe_q = _clean_text(question, 240) if question.strip() else skill_meta["prompt_title"]
     user_prompt = (
-        f"使用者提問：{safe_q}\n\n"
+        f"使用者提問：\n<USER_QUESTION>\n{safe_q}\n</USER_QUESTION>\n\n"
         f"<INPUT_DATA>\n{json.dumps(packet, ensure_ascii=False, default=str)}\n</INPUT_DATA>"
     )
 
@@ -542,7 +543,7 @@ def ask_stock_assistant(
         "tokens": max(0, int(tokens)),
         "quota_remaining": quota_remaining,
     }
-    if cache is not None and clean_skill in PRESET_SKILLS and mode == "ai_assistant":
+    if cache is not None and is_pure_preset and mode == "ai_assistant":
         cache.put(symbol, clean_skill, fingerprint, result)
     return result
 

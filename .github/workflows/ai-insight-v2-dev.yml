@@ -80,12 +80,24 @@ jobs:
           service_account: ${{ vars.GCP_CI_SERVICE_ACCOUNT }}
       - uses: google-github-actions/setup-gcloud@v2
       - name: Execute janus-intelligence-mart (ai-insight-v2)
+        env:
+          INPUT_READ_EXECUTION: ${{ inputs.read_execution }}
+          INPUT_AI_SYNTHESIS_ENABLED: ${{ inputs.ai_synthesis_enabled }}
+          INPUT_MAX_SYMBOLS: ${{ inputs.max_symbols }}
+          INPUT_LLM_MODEL: ${{ inputs.llm_model }}
+          INPUT_TIERED_ROUTING: ${{ inputs.tiered_routing }}
+          INPUT_STANDARD_MODEL: ${{ inputs.standard_model }}
+          INPUT_ESCALATION_MODEL: ${{ inputs.escalation_model }}
+          INPUT_MATERIALITY_SKIP: ${{ inputs.materiality_skip }}
+          INPUT_THINKING_LEVEL: ${{ inputs.thinking_level }}
+          INPUT_SYMBOLS: ${{ inputs.symbols }}
+          INPUT_AS_OF_DATE: ${{ inputs.as_of_date }}
         run: |
-          if [[ -n "${{ inputs.read_execution }}" ]]; then
-            EXEC_NAME="${{ inputs.read_execution }}"
+          if [[ -n "${INPUT_READ_EXECUTION}" ]]; then
+            EXEC_NAME="${INPUT_READ_EXECUTION}"
             EXEC_EXIT=0
           else
-            ENV_VARS="^@^MART_OPERATION=ai-insight-v2@AI_SYNTHESIS_ENABLED=${{ inputs.ai_synthesis_enabled }}@INSIGHT_V2_MAX_SYMBOLS=${{ inputs.max_symbols }}@JANUS_LLM_MODEL=${{ inputs.llm_model }}@JANUS_LLM_TIERED_ROUTING=${{ inputs.tiered_routing }}@JANUS_LLM_STANDARD_MODEL=${{ inputs.standard_model }}@JANUS_LLM_ESCALATION_MODEL=${{ inputs.escalation_model }}@INSIGHT_V2_MATERIALITY_SKIP_ENABLED=${{ inputs.materiality_skip }}@JANUS_LLM_THINKING_LEVEL=${{ inputs.thinking_level }}@INSIGHT_V2_SYMBOLS=${{ inputs.symbols }}@INSIGHT_V2_AS_OF_DATE=${{ inputs.as_of_date }}"
+            ENV_VARS="^@^MART_OPERATION=ai-insight-v2@AI_SYNTHESIS_ENABLED=${INPUT_AI_SYNTHESIS_ENABLED}@INSIGHT_V2_MAX_SYMBOLS=${INPUT_MAX_SYMBOLS}@JANUS_LLM_MODEL=${INPUT_LLM_MODEL}@JANUS_LLM_TIERED_ROUTING=${INPUT_TIERED_ROUTING}@JANUS_LLM_STANDARD_MODEL=${INPUT_STANDARD_MODEL}@JANUS_LLM_ESCALATION_MODEL=${INPUT_ESCALATION_MODEL}@INSIGHT_V2_MATERIALITY_SKIP_ENABLED=${INPUT_MATERIALITY_SKIP}@JANUS_LLM_THINKING_LEVEL=${INPUT_THINKING_LEVEL}@INSIGHT_V2_SYMBOLS=${INPUT_SYMBOLS}@INSIGHT_V2_AS_OF_DATE=${INPUT_AS_OF_DATE}"
             set +e
             gcloud run jobs execute janus-intelligence-mart \
               --project=gen-lang-client-0593591102 \

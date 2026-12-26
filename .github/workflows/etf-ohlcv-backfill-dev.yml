@@ -48,12 +48,17 @@ jobs:
           service_account: ${{ vars.GCP_CI_SERVICE_ACCOUNT }}
       - uses: google-github-actions/setup-gcloud@v2
       - name: Dispatch existing Dev ingestion Job for registered ETF OHLCV backfill
+        env:
+          INPUT_START_DATE: ${{ inputs.start_date }}
+          INPUT_END_DATE: ${{ inputs.end_date }}
+          INPUT_MARKETS: ${{ inputs.markets }}
+          INPUT_SYMBOLS: ${{ inputs.symbols }}
         run: |
           python scripts/gcp/backfill_etf_ohlcv_dev.py \
-            --start-date "${{ inputs.start_date }}" \
-            --end-date "${{ inputs.end_date }}" \
-            --markets "${{ inputs.markets }}" \
-            --symbols "${{ inputs.symbols }}" \
+            --start-date "${INPUT_START_DATE}" \
+            --end-date "${INPUT_END_DATE}" \
+            --markets "${INPUT_MARKETS}" \
+            --symbols "${INPUT_SYMBOLS}" \
             --receipt /tmp/etf-ohlcv-backfill.json
       - name: Upload backfill receipt
         if: always()

@@ -133,6 +133,12 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
   int klineGeneration = 0;
   int primaryGeneration = 0;
   int requestEpoch = 0;
+  Object? _cachedDailySource;
+  List<StockDailyBar> _cachedDailyBars = const [];
+  List<StockDailyBar>? _cachedSummaryBars;
+  StockTechnicalSummary? _cachedDailySummary;
+  final _cachedPeriodSources = <String, Object?>{};
+  final _cachedPeriodBars = <String, List<StockDailyBar>>{};
   final requestVersions = <String, int>{};
 
   // 單層 8 分頁（2026-12-25 核定版）：summary（預設）｜intraday｜kline｜safety｜chips_valuation｜dividend｜financials｜profile
@@ -271,7 +277,9 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
             'header',
             '/api/v1/public/stock-header/${Uri.encodeComponent(widget.symbol)}',
           );
-          safe('quotes', '/api/v1/me/portfolio/quotes');
+          if (_isHeld) {
+            safe('quotes', '/api/v1/me/portfolio/quotes');
+          }
           if (section == 'intraday' && _canViewIntraday) {
             _refreshIntradayPoints();
           }
@@ -289,7 +297,9 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
           'header',
           '/api/v1/public/stock-header/${Uri.encodeComponent(widget.symbol)}',
         );
-        safe('quotes', '/api/v1/me/portfolio/quotes');
+        if (_isHeld) {
+          safe('quotes', '/api/v1/me/portfolio/quotes');
+        }
         if (section == 'intraday' && _canViewIntraday) {
           _refreshIntradayPoints();
           _requestBackfill();
@@ -345,14 +355,38 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
   }
 
   List<StockDailyBar> get _dailyBars {
-    final fromPriceDay = fvRows(fvMap(values['price-day'])['bars']);
-    if (fromPriceDay.isNotEmpty) return parseStockBars(fromPriceDay);
-    return parseStockBars(fvRows(values['kline']));
+    final priceDayRaw = values['price-day'];
+    final fromPriceDay = fvRows(fvMap(priceDayRaw)['bars']);
+    final source = fromPriceDay.isNotEmpty ? priceDayRaw : values['kline'];
+    if (identical(source, _cachedDailySource)) return _cachedDailyBars;
+    _cachedDailySource = source;
+    _cachedDailyBars = fromPriceDay.isNotEmpty
+        ? parseStockBars(fromPriceDay)
+        : parseStockBars(fvRows(values['kline']));
+    return _cachedDailyBars;
+  }
+
+  StockTechnicalSummary get _dailySummary {
+    final bars = _dailyBars;
+    if (identical(bars, _cachedSummaryBars) && _cachedDailySummary != null) {
+      return _cachedDailySummary!;
+    }
+    _cachedSummaryBars = bars;
+    _cachedDailySummary = computeStockTechnicalSummary(bars);
+    return _cachedDailySummary!;
   }
 
   List<StockDailyBar> _barsForPeriod(String period) {
     if (period == 'day') return _dailyBars;
-    return parseStockBars(fvRows(fvMap(values['price-$period'])['bars']));
+    final raw = values['price-$period'];
+    if (identical(raw, _cachedPeriodSources[period]) &&
+        _cachedPeriodBars.containsKey(period)) {
+      return _cachedPeriodBars[period]!;
+    }
+    _cachedPeriodSources[period] = raw;
+    final parsed = parseStockBars(fvRows(fvMap(raw)['bars']));
+    _cachedPeriodBars[period] = parsed;
+    return parsed;
   }
 
   void _applyOverviewPayload(Map<String, dynamic> overview) {
@@ -2026,7 +2060,7 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
         positions.isEmpty ? <String, dynamic>{} : fvMap(positions.first);
     final detailV2 = fvMap(values['detail-v2']);
     final contextData = fvMap(values['context']);
-    final dailySummary = computeStockTechnicalSummary(_dailyBars);
+    final dailySummary = _dailySummary;
     final latestCloseNum = fvNumber(header['close']);
 
     return PopScope<bool>(

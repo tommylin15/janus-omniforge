@@ -42,11 +42,15 @@ jobs:
           service_account: ${{ vars.GCP_CI_SERVICE_ACCOUNT }}
       - uses: google-github-actions/setup-gcloud@v2
       - name: Fetch TWSE/TPEx historical corporate actions and upsert to Dev Postgres
+        env:
+          INPUT_START_DATE: ${{ inputs.start_date }}
+          INPUT_END_DATE: ${{ inputs.end_date }}
+          INPUT_INCLUDE_RIGHTS_DETAIL: ${{ inputs.include_rights_detail }}
         run: |
           python scripts/gcp/backfill_corporate_actions_dev.py \
-            --start-date "${{ inputs.start_date }}" \
-            --end-date "${{ inputs.end_date }}" \
-            --include-rights-detail "${{ inputs.include_rights_detail }}" \
+            --start-date "${INPUT_START_DATE}" \
+            --end-date "${INPUT_END_DATE}" \
+            --include-rights-detail "${INPUT_INCLUDE_RIGHTS_DETAIL}" \
             --receipt /tmp/corporate-actions-backfill.json
       - name: Upload backfill receipt
         if: always()

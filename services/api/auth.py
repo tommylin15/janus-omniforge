@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from functools import lru_cache
 import os
+from threading import Lock
 import time
 from typing import Any, Callable, Mapping, Protocol
 from uuid import UUID
@@ -56,6 +57,9 @@ class GoogleUserAuthenticator:
         self.allowed_emails = frozenset(value.strip().lower() for value in allowed_emails)
         self.verifier = verifier or self._verify_google_token
         self.clock = clock
+        self._user_cache: dict[tuple[str, str], tuple[UUID, float]] = {}
+        self._user_cache_lock = Lock()
+        self._user_cache_ttl = 300.0
 
     def __call__(self, request: Request) -> AuthenticatedUser:
         if not self.audience:
@@ -80,7 +84,18 @@ class GoogleUserAuthenticator:
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid Google credential") from error
         if self.allowed_emails and email not in self.allowed_emails:
             raise HTTPException(status.HTTP_403_FORBIDDEN, "account is not allowed")
-        return AuthenticatedUser(self.resolver.resolve_user(subject, email), subject, email)
+        now = float(self.clock())
+        cache_key = (subject, email)
+        with self._user_cache_lock:
+            cached = self._user_cache.get(cache_key)
+            if cached is not None and cached[1] > now:
+                return AuthenticatedUser(cached[0], subject, email)
+        resolved_id = self.resolver.resolve_user(subject, email)
+        with self._user_cache_lock:
+            if len(self._user_cache) >= 256:
+                self._user_cache.pop(next(iter(self._user_cache)))
+            self._user_cache[cache_key] = (resolved_id, now + self._user_cache_ttl)
+        return AuthenticatedUser(resolved_id, subject, email)
 
     @staticmethod
     def _verify_google_token(token: str, audience: str) -> Mapping[str, Any]:

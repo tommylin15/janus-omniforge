@@ -60,11 +60,23 @@ jobs:
         with:
           fetch-depth: 2
       - id: detect
+        env:
+          INPUT_OPERATION: ${{ github.event.inputs.operation }}
+          INPUT_RELEASE_RUN: ${{ github.event.inputs.release-run }}
+          INPUT_JOBS_RUN: ${{ github.event.inputs.jobs-run }}
         run: |
-          if [[ -n "${{ github.event.inputs.operation }}" ]]; then
-            echo "operation=${{ github.event.inputs.operation }}" >> "$GITHUB_OUTPUT"
-            echo "release-run=${{ github.event.inputs.release-run }}" >> "$GITHUB_OUTPUT"
-            echo "jobs-run=${{ github.event.inputs.jobs-run }}" >> "$GITHUB_OUTPUT"
+          if [[ -n "${INPUT_OPERATION}" ]]; then
+            {
+              echo "operation<<GH_EOF"
+              printf '%s\n' "${INPUT_OPERATION}"
+              echo "GH_EOF"
+              echo "release-run<<GH_EOF"
+              printf '%s\n' "${INPUT_RELEASE_RUN}"
+              echo "GH_EOF"
+              echo "jobs-run<<GH_EOF"
+              printf '%s\n' "${INPUT_JOBS_RUN}"
+              echo "GH_EOF"
+            } >> "$GITHUB_OUTPUT"
           else
             changed=$(git diff --name-only HEAD~1 HEAD -- ops/ghcr-*.json 2>/dev/null || echo "")
             case "$changed" in

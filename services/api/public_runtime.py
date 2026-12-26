@@ -117,6 +117,7 @@ def build_core_service() -> CoreQueryService:
     lock = Lock()
     serving_lock = Lock()
     serving_connection: Any | None = None
+    detail_v2_tables_ready = False
 
     def connect_serving():
         import psycopg
@@ -291,18 +292,20 @@ def build_core_service() -> CoreQueryService:
 
     def read_stock_detail_v2(symbol: str) -> dict[str, Any] | None:
         # Read-only publication lookup by PK; gracefully returns None before migration 084.
-        nonlocal serving_connection
+        nonlocal serving_connection, detail_v2_tables_ready
         for attempt in range(2):
             try:
                 serving_connection = serving_connection or connect_serving()
                 with serving_connection.cursor() as cursor:
-                    cursor.execute(
-                        """SELECT to_regclass('publication.stock_company_profiles'),
-                                  to_regclass('publication.stock_detail_publications')"""
-                    )
-                    reg = cursor.fetchone()
-                    if not reg or reg[0] is None or reg[1] is None:
-                        return None
+                    if not detail_v2_tables_ready:
+                        cursor.execute(
+                            """SELECT to_regclass('publication.stock_company_profiles'),
+                                      to_regclass('publication.stock_detail_publications')"""
+                        )
+                        reg = cursor.fetchone()
+                        if not reg or reg[0] is None or reg[1] is None:
+                            return None
+                        detail_v2_tables_ready = True
                     cursor.execute(
                         """SELECT symbol, market, company_name, industry_code, industry_name,
                                   incorporation_date::text, listing_date::text, par_value_text,

@@ -15,7 +15,7 @@ from threading import Lock
 from time import monotonic
 from datetime import datetime, timezone, timedelta
 from typing import Any, Dict, List, Optional
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import urlencode, urljoin, urlsplit
 from urllib.request import Request, urlopen
 
 import httpx
@@ -553,19 +553,86 @@ def fetch_external_intel(req: IntelFetchRequest) -> Dict[str, Any]:
                 req_headers[k] = v
 
     timeout_sec = max(2.0, min(25.0, float(req.timeout or 12.0)))
+    max_body_bytes = 2_000_000
+    max_redirects = 3
+    current_url = raw_url
+    current_host = host
     try:
-        with httpx.Client(timeout=timeout_sec, follow_redirects=True, max_redirects=3) as client:
-            resp = client.get(raw_url, headers=req_headers)
-            content_type = resp.headers.get("content-type", "")
-            text = _decode_upstream_body(resp.content, content_type, host)[:2_000_000]
-            return {
-                "status": "success" if resp.status_code == 200 else "upstream_error",
-                "http_status": resp.status_code,
-                "url": str(resp.url),
-                "content_type": content_type,
-                "body": text,
-                "region": "asia-east1",
-            }
+        with httpx.Client(timeout=timeout_sec, follow_redirects=False) as client:
+            for hop in range(max_redirects + 1):
+                if callable(getattr(client, "stream", None)):
+                    with client.stream("GET", current_url, headers=req_headers) as resp:
+                        status_code = resp.status_code
+                        resp_headers = resp.headers
+                        resp_url = str(resp.url)
+                        location = resp_headers.get("location")
+                        if status_code in {301, 302, 303, 307, 308} and location:
+                            if hop >= max_redirects:
+                                raise HTTPException(status_code=502, detail="Too many redirects")
+                            next_url = urljoin(current_url, location.strip())
+                            next_parsed = urlsplit(next_url)
+                            next_host = (next_parsed.hostname or "").lower()
+                            if (
+                                next_parsed.scheme != "https"
+                                or next_host not in ALLOWED_INTEL_HOSTS
+                                or next_parsed.port not in (None, 443)
+                            ):
+                                raise HTTPException(
+                                    status_code=400,
+                                    detail=f"Redirect host not in allowlist: {next_host}",
+                                )
+                            current_url = next_url
+                            current_host = next_host
+                            continue
+                        content_type = resp_headers.get("content-type", "")
+                        buf = bytearray()
+                        for chunk in resp.iter_bytes():
+                            if not chunk:
+                                continue
+                            remaining = max_body_bytes - len(buf)
+                            if remaining <= 0:
+                                break
+                            buf.extend(chunk[:remaining])
+                            if len(buf) >= max_body_bytes:
+                                break
+                        raw_bytes = bytes(buf)
+                else:
+                    resp = client.get(current_url, headers=req_headers)
+                    status_code = resp.status_code
+                    resp_headers = resp.headers
+                    resp_url = str(resp.url)
+                    location = resp_headers.get("location")
+                    if status_code in {301, 302, 303, 307, 308} and location:
+                        if hop >= max_redirects:
+                            raise HTTPException(status_code=502, detail="Too many redirects")
+                        next_url = urljoin(current_url, location.strip())
+                        next_parsed = urlsplit(next_url)
+                        next_host = (next_parsed.hostname or "").lower()
+                        if (
+                            next_parsed.scheme != "https"
+                            or next_host not in ALLOWED_INTEL_HOSTS
+                            or next_parsed.port not in (None, 443)
+                        ):
+                            raise HTTPException(
+                                status_code=400,
+                                detail=f"Redirect host not in allowlist: {next_host}",
+                            )
+                        current_url = next_url
+                        current_host = next_host
+                        continue
+                    content_type = resp_headers.get("content-type", "")
+                    raw_bytes = resp.content[:max_body_bytes]
+                text = _decode_upstream_body(raw_bytes, content_type, current_host)[:max_body_bytes]
+                return {
+                    "status": "success" if status_code == 200 else "upstream_error",
+                    "http_status": status_code,
+                    "url": resp_url,
+                    "content_type": content_type,
+                    "body": text,
+                    "region": "asia-east1",
+                }
+    except HTTPException:
+        raise
     except Exception as exc:
         return {
             "status": "error",

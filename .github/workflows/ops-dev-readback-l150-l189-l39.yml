@@ -790,8 +790,10 @@ jobs:
 
       - name: Activate IAM, deploy CEO Job, and verify all 3 AI features live
         if: inputs.mode == 'activate-and-verify-ai-reports' || inputs.mode == 'activate-f2-f3' || inputs.mode == 'diag-ceo-drift-and-f3'
+        env:
+          INPUT_MODE: ${{ inputs.mode }}
         run: |
-          python3 scripts/gcp/ops_diagnose_l189_l39.py --mode "${{ inputs.mode }}" --output /tmp/activate-ai-reports.json
+          python3 scripts/gcp/ops_diagnose_l189_l39.py --mode "${INPUT_MODE}" --output /tmp/activate-ai-reports.json
 
       - name: Emit activate-and-verify AI reports notices
         if: always() && (inputs.mode == 'activate-and-verify-ai-reports' || inputs.mode == 'activate-f2-f3' || inputs.mode == 'diag-ceo-drift-and-f3')

@@ -5,6 +5,7 @@ Missing official data is honestly surfaced as ``insufficient_data`` / ``None``.
 """
 from __future__ import annotations
 
+from bisect import bisect_left
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Any, Mapping, Sequence
@@ -92,6 +93,7 @@ def compute_dividend_fill_summary(
     """Compute ex-dividend reference price, fill days, and 5-year fill summary."""
     cutoff = as_of_date or datetime.now(_TAIPEI).date()
     bars = _normalize_bars(daily_bars)
+    bar_dates = [b["date"] for b in bars]
     history_out: list[dict[str, Any]] = []
     paid_years: list[int] = []
     cash_years: dict[int, Decimal] = {}
@@ -119,22 +121,24 @@ def compute_dividend_fill_summary(
             fill_status = "not_applicable"
 
             if cash > 0 and ex_d <= cutoff:
-                prev_bars = [b for b in bars if b["date"] < ex_d]
-                after_bars = [b for b in bars if b["date"] >= ex_d]
-                if not prev_bars or not after_bars:
+                if not bar_dates:
                     fill_status = "insufficient_bars"
                 else:
-                    pre_close = prev_bars[-1]["close"]
-                    ex_ref = pre_close - cash
-                    if ex_ref < 0:
-                        ex_ref = Decimal("0")
-                    for idx, bar in enumerate(after_bars, start=1):
-                        if bar["high"] >= pre_close:
-                            fill_days = idx
-                            fill_status = "filled"
-                            break
+                    ex_idx = bisect_left(bar_dates, ex_d)
+                    if ex_idx == 0 or ex_idx >= len(bars):
+                        fill_status = "insufficient_bars"
                     else:
-                        fill_status = "unfilled"
+                        pre_close = bars[ex_idx - 1]["close"]
+                        ex_ref = pre_close - cash
+                        if ex_ref < 0:
+                            ex_ref = Decimal("0")
+                        for idx, bar in enumerate(bars[ex_idx:], start=1):
+                            if bar["high"] >= pre_close:
+                                fill_days = idx
+                                fill_status = "filled"
+                                break
+                        else:
+                            fill_status = "unfilled"
             elif ex_d > cutoff:
                 fill_status = "upcoming"
 

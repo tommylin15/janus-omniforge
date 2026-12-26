@@ -73,14 +73,16 @@ jobs:
       - uses: actions/checkout@v4
       - name: Resolve allow-listed migration
         shell: bash
+        env:
+          INPUT_MIGRATION: ${{ inputs.migration }}
         run: |
           set -Eeuo pipefail
-          if [[ -n '${{ inputs.migration }}' ]]; then
-            MIGRATION='${{ inputs.migration }}'
+          if [[ -n "${INPUT_MIGRATION}" ]]; then
+            MIGRATION="${INPUT_MIGRATION}"
           elif [[ "${GITHUB_EVENT_NAME}" == 'push' ]]; then
             MIGRATION="$(tr -d '[:space:]' < ops/serving-schema-migration)"
           else
-            MIGRATION='${{ inputs.migration }}'
+            MIGRATION="${INPUT_MIGRATION}"
           fi
           case "${MIGRATION}" in
             041_operational_position_projection|042_stock_serving_projection|043_admin_batch_read|044_quotes_broker_profile|045_private_pipeline_operations|046_twse_only_latest_price|047_latest_price_route_v2|048_private_recalculation_queue|049_batch_occurrence_skipped_status|050_holdings_previous_close_read|051_analysis_product|052_ceo_daily_quota_50|054_market_serving|055_full_market_universe|056_controller_ledger_backup|057_home_market_snapshot|058_official_held_etf_identity|059_ledger_automatic_charges|060_official_held_bond_etf_identity|061_tpex_official_eod_daily|062_owner_cash_balance_snapshots|063_stock_valuation_five_year|064_usage_analytics|067_mis_otc_previous_close_instrument_kind|068_risk_model_activation|073_intraday_taiex_minutes|074_shioaji_quote_source|075_etf_tradeable_catalog|076_operational_stock_minutes|077_index_minutes_three_day_retention|078_session_minute_kbar_backfill|079_session_kbar_volume|080_dividend_auto_ledger|081_ai_stock_insight_v2|082_ai_insight_v2_mart_access|083_ai_insight_v2_target_symbols_owner|084_stock_detail_v2_publications|085_portfolio_value_history_daily|086_etf_profile_publication) ;;
