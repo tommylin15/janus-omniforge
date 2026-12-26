@@ -214,7 +214,7 @@ def test_external_estimates_adapter_guards():
     assert stale.items[0].evidence_id == "est_1"
 
 
-def test_four_model_serving_is_disabled_by_default_in_specialist_runtime():
+def test_four_model_serving_is_retired_in_specialist_runtime():
     src = (ROOT / "jobs/intelligence-mart/intelligence_mart/specialist_runtime.py").read_text(encoding="utf-8")
-    assert 'JANUS_FOUR_MODEL_SERVING_ENABLED' in src
-    assert 'four_model_ref = None' in src
+    assert "seq08_native_serving" not in src
+    assert "four_model_ref = None" in src

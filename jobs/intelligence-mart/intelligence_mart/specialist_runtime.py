@@ -201,43 +201,15 @@ def _specialist_processor(execution, publication_connection, *, store_factory=No
     input_telemetry = snapshot_read.telemetry
     # Public screening is owned by market_screening.run_daily, not this target-only scan.
     screen, screen_ref = [], None
-    # Read a bounded rank produced by the public all-market Screening Job.
-    # This query cannot see other Owners' private positions or transactions.
-    seq08_rank = {}
-    from .seq08_native_serving import ACTIVE_NAME as SEQ08_POINTER, validate_pointer as validate_seq08
-    try:
-        seq08_active = validate_seq08(json.loads(store.read(SEQ08_POINTER))) is not None
-    except (FileNotFoundError, HTTPError) as error:
-        if isinstance(error, HTTPError) and error.code != 404:
-            raise
-        seq08_active = False
-    if publication_connection is not None and target["symbols"] and seq08_active:
-        with publication_connection.transaction(), publication_connection.cursor() as cursor:
-            cursor.execute("""
-                SELECT symbol, payload_json->'seq08_quant_rank'
-                FROM private.market_screening_product
-                WHERE analysis_as_of=%s AND core_snapshot_id=%s
-                  AND symbol=ANY(%s)
-                LIMIT 250
-            """, (as_of, execution.core_snapshot_id, list(target["symbols"])))
-            for symbol, metadata in cursor.fetchall():
-                if isinstance(metadata, str):
-                    metadata = json.loads(metadata)
-                if isinstance(metadata, dict):
-                    seq08_rank[str(symbol)] = metadata
     analyst_inputs = build_analyst_inputs(
-        datasets, target["symbols"], as_of, execution.core_snapshot_id,
-        market_rank=seq08_rank)
+        datasets, target["symbols"], as_of, execution.core_snapshot_id)
     analyst_ref = _write_immutable_json(
         store, bucket, f"executions/{execution.execution_id}/analyst-inputs.json", analyst_inputs)
 
-    # 2026-11-23 決策：正式廢除四模型推論，預設停用 seq08_native_serving（除非顯式啟用舊版相容旗標）
+    # 2026-11-23 / 2026-12-26: Four ML models retired; deterministic facts & valuation reference only.
     risk_active_ref = None
     risk_quality_ref = None
     four_model_ref = None
-    if os.getenv("JANUS_FOUR_MODEL_SERVING_ENABLED", "false").strip().lower() == "true":
-        from .seq08_native_serving import materialize
-        four_model_ref = materialize(store, bucket, analyst_inputs, execution.execution_id)
 
     references = []
     computed_specialists = 0

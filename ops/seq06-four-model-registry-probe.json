@@ -1,8 +1,0 @@
-{
-  "intent": "seq06-four-model-registry-readonly",
-  "approval_date": "2026-10-25",
-  "read_only": true,
-  "no_gcp_mutation": true,
-  "scope": "SEQ-06 legacy four pointers AND SEQ-08 atomic five-head active pointer; exact GCS model checks only",
-  "audit_attempt": 3
-}

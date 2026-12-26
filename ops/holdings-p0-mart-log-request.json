@@ -1,9 +1,0 @@
-{
-  "intent": "readonly-00719B-job-output",
-  "no_gcp_mutation": true,
-  "execution": "janus-private-pipeline-c8s7c",
-  "source_run": "38250002552",
-  "scope": "read only already completed owner Mart field-presence flags",
-  "purpose": "2026-10-12 evidence-only retry: read existing structured jsonPayload Cloud Run stdout for completed owner 00719B check after #38250790010 showed jsonPayload true, textPayload false. No job execution, no DB writes.",
-  "attempt": 2
-}

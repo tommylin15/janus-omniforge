@@ -1,9 +1,0 @@
-{
-  "intent": "read-only-fixed-preview-public-hotpath",
-  "approved": true,
-  "samples": 30,
-  "no_gcp_mutation": true,
-  "no_private_data": true,
-  "source_sha": "9f690363e5517cbe90d837a53a94ae3a4e7ab31e",
-  "reason": "Bounded 30-request public warm latency after 9f690 cash/compact holdings Preview #38849422216 and formal dev API promotion #38851753247. Does not count as authenticated holdings page or recalculation performance; no Owner/GCP mutation."
-}

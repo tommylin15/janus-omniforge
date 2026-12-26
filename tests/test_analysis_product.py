@@ -107,23 +107,9 @@ def test_ceo_numeric_claims_are_bound_to_the_source_metric():
         validate_ceo_output(output, product)
 
 
-def test_ceo_does_not_return_invalid_raw_provider_output():
-    from intelligence_mart.product_runtime import execute_ceo
-    from types import SimpleNamespace
-    product = baseline_projection(*product_inputs())
-    request = {'request_id': 'r', 'symbol': '2330', 'baseline_json': product,
-               'baseline_hash': product['content_hash'], 'profile_id': 'default', 'profile_version': 1}
-    class Router:
-        def invoke(self, role, value):
-            assert role == 'ceo' and value['canonical_numbers_are_read_only']
-            return SimpleNamespace(status='succeeded', output={'secret': 'must-not-escape'},
-                attempts=[{'provider': 'test', 'raw_payload': 'hidden'}],
-                routing={'routing_hash': 'h', 'providers': ['test'], 'execution_providers': ['gemini'],
-                         'execution_policy': 'gemini_lite_only'}, provider='test', model='test')
-    state, report, audit, reason = execute_ceo(request, Router())
-    assert state == 'BLOCKED' and report is None and reason == 'output_validation_failed'
-    assert audit['attempts'] == [{'provider': 'test'}]
-    assert audit['route'] == ['gemini'] and audit['execution_policy'] == 'gemini_lite_only'
+def test_ceo_batch_worker_is_retired():
+    from intelligence_mart.product_runtime import run_ceo_request
+    assert run_ceo_request()["status"] == "retired"
 
 
 def test_analysis_migration_is_allowlisted_and_protects_terminal_reports():
@@ -164,36 +150,3 @@ def test_approved_risk_forecast_keeps_original_baseline_immutable_and_validated(
         with pytest.raises(ValueError):
             approved_first_release_risk_projection(candidate, dict(prediction, **change))
 
-
-def test_compact_ceo_fact_pack_bounds_272kb_baseline_under_28kb():
-    from types import SimpleNamespace
-    from intelligence_mart.product_runtime import execute_ceo
-    from intelligence_mart.provider_routing import _prompt
-
-    product = baseline_projection(*product_inputs())
-    bloated = deepcopy(product)
-    bloated['change_analysis'] = {'postmarket': {'observations': [{'headline': 'x' * 50000}] * 3}}
-    bloated['analyst_inputs'] = {'big': 'y' * 120000}
-    bloated['stock_report'] = {'big': 'z' * 40000}
-    bloated['content_hash'] = content_hash({k: v for k, v in bloated.items() if k != 'content_hash'})
-    request = {
-        'request_id': 'req-272k', 'symbol': '2330', 'baseline_json': bloated,
-        'baseline_hash': bloated['content_hash'], 'profile_id': 'default', 'profile_version': 2,
-    }
-    captured = {}
-    class Router:
-        def invoke(self, role, value):
-            captured.update(value)
-            return SimpleNamespace(
-                status='succeeded', output=ceo_output(bloated), attempts=[],
-                routing={'routing_hash': 'h', 'providers': ['gemini'],
-                         'execution_providers': ['gemini'], 'execution_policy': 'omniagent_gateway_gemini_lite_only'},
-                provider='gemini', model='gemini-3.5-flash-lite',
-            )
-    state, report, _audit, reason = execute_ceo(request, Router())
-    assert state == 'PARTIAL' and report is not None and reason is None
-    assert len(captured['validated_specialists']) == 5
-    assert 'specialists' not in captured['fact_pack']
-    assert [s['output_hash'] for s in captured['validated_specialists']] == [a['output_hash'] for a in bloated['specialists']]
-    prompt = _prompt('ceo', captured)
-    assert len(prompt.encode('utf-8')) < 28000

@@ -83,38 +83,6 @@ def market_features(datasets, symbols, as_of, snapshot, *, rank=True):
         row["valuation_as_of"] = str(latest.get("observed_date", latest.get("trade_date"))) if latest else None
         for key in ("pe_ratio", "pb_ratio", "dividend_yield_percent"):
             row["metrics"][key] = number(latest.get(key))
-        # SEQ08 Quant15 training used same-market / same-day pct_rank(ret20).
-        # Only calculate if the last 21 *market* sessions are all observed for
-        # this ordinary symbol; do not substitute nth stock row after a halt.
-        # 20 market returns require 21 same-market index sessions ending on the
-        # last observed Core stock date, not the later calendar analysis date.
-        # The full-market cohort gate below rejects halted/stale single stocks.
-        research_ret20 = None
-        last_trade = str(row.get("latest_trade_date") or "")
-        freshness = ((date.fromisoformat(as_of) - date.fromisoformat(last_trade)).days
-                     if last_trade else -1)
-        sessions_21 = [day for day in benchmark if day <= last_trade][-21:]
-        if accepted_market not in ("twse", "tpex"):
-            gate = "market_unresolved"
-        elif not verified_stock_market_day(last_trade):
-            gate = "stock_observation_on_closed_exchange_date"
-        elif not 0 <= freshness <= 7:
-            gate = "stock_session_missing_or_stale"
-        elif len(sessions_21) < 21:
-            gate = "benchmark_21_sessions_missing"
-        elif sessions_21[-1] != last_trade:
-            gate = "benchmark_core_end_date_mismatch"
-        elif not all(day in prices for day in sessions_21):
-            gate = "core_stock_21_sessions_incomplete"
-        elif prices[sessions_21[0]] <= 0 or prices[sessions_21[-1]] <= 0:
-            gate = "core_stock_nonpositive_price"
-        else:
-            research_ret20 = prices[sessions_21[-1]] / prices[sessions_21[0]] - 1
-            gate = "ready_for_same_market_rank"
-        row["seq08_quant_rank_gate"] = gate
-        row["seq08_quant_rank_input"] = {
-            "market": accepted_market, "ret20": research_ret20,
-            "core_snapshot_id": str(snapshot), "analysis_as_of": as_of}
         row["input_hash"] = digest(evidence)
         row["engine_version"] = VERSION
         row["missing_metrics"] = sorted(k for k, v in row["metrics"].items() if v is None)
@@ -124,66 +92,6 @@ def market_features(datasets, symbols, as_of, snapshot, *, rank=True):
 
 
 def rank_features(output, as_of):
-    # Research factory rank(method='average', pct=True) is per-market, per-day;
-    # compute AFTER all chunks are joined, never rank Owner target subset.
-    # Trading holidays use the latest *observed* market session, not the
-    # calendar analysis date. Distinct trade sessions never enter one cohort.
-    # Choose the latest *complete Core cohort*, not the maximum day seen
-    # anywhere: one anomalous/newer stock must not displace 1,900 eligible
-    # same-market stocks from the rank denominator.
-    populations = {}
-    cutoff = date.fromisoformat(as_of)
-    for row in output:
-        item = row.get("seq08_quant_rank_input") or {}
-        market = item.get("market")
-        day = row.get("latest_trade_date")
-        if (market in ("twse", "tpex") and item.get("analysis_as_of") == as_of
-                and isinstance(day, str) and verified_stock_market_day(day)
-                and number(item.get("ret20")) is not None):
-            try:
-                age = (cutoff - date.fromisoformat(day)).days
-            except ValueError:
-                continue
-            if 0 <= age <= 7:
-                counts = populations.setdefault(market, {})
-                counts[day] = counts.get(day, 0) + 1
-    sessions = {market: max(counts, key=lambda day: (counts[day], day))
-                for market, counts in populations.items()}
-    cohorts = {}
-    for row in output:
-        item = row.get("seq08_quant_rank_input") or {}
-        value = number(item.get("ret20"))
-        if (row.get("latest_trade_date") == sessions.get(item.get("market"))
-                and item.get("analysis_as_of") == as_of
-                and item.get("market") in ("twse", "tpex") and value is not None):
-            cohorts.setdefault(item["market"], []).append((row["symbol"], value))
-    for row in output:
-        item = row.pop("seq08_quant_rank_input", {})
-        cohort = cohorts.get(item.get("market"), [])
-        value = number(item.get("ret20"))
-        if value is None:
-            row["seq08_quant_rank"] = None
-            row.setdefault("seq08_quant_rank_gate", "ret20_input_missing")
-            continue
-        if row.get("latest_trade_date") != sessions.get(item.get("market")):
-            row["seq08_quant_rank"] = None
-            row["seq08_quant_rank_gate"] = "not_latest_market_core_session"
-            continue
-        if len(cohort) < 100:
-            row["seq08_quant_rank"] = None
-            row["seq08_quant_rank_gate"] = "same_market_cohort_below_100"
-            continue
-        below = sum(v < value for _, v in cohort)
-        ties = sum(v == value for _, v in cohort)
-        percentile = (below + (ties + 1) / 2) / len(cohort)
-        row["seq08_quant_rank_gate"] = "ranked"
-        row["seq08_quant_rank"] = {
-            "market": item["market"], "value": percentile,
-            "cohort_size": len(cohort),
-            "analysis_as_of": as_of,
-            "source_trade_date": sessions[item["market"]],
-            "core_snapshot_id": str(item["core_snapshot_id"]),
-            "source": "full_market_core_same_day_pct_rank"}
     # Stable descending rank, with symbol resolving ties; missing values remain unranked.
     for key in ("return_20d_percent", "relative_strength_20d_percent", "turnover_20d_mean_twd"):
         ranked = sorted((r for r in output if r["metrics"][key] is not None and r["latest_trade_date"] == as_of),
@@ -197,14 +105,8 @@ def rank_features(output, as_of):
     return [dict(r, candidate_rank=ranks.get(r["symbol"])) for r in output]
 
 
-def read_market_chunks(reader, inputs, symbols, as_of, snapshot, *, risk_model=None,
-                       risk_target_symbols=()):
+def read_market_chunks(reader, inputs, symbols, as_of, snapshot):
     rows = []
-    risk_shadow = []
-    risk_exclusion_reasons = {}
-    # All-market screening remains cheap; deep Risk inference is explicit and
-    # bounded to the de-identified held/watchlisted symbol union.
-    targets = frozenset(risk_target_symbols)
     totals = {}
     backend = None
     for offset in range(0, len(symbols), 250):
@@ -216,39 +118,9 @@ def read_market_chunks(reader, inputs, symbols, as_of, snapshot, *, risk_model=N
         for dataset, count in result.telemetry.get("rows_by_dataset", {}).items():
             totals[dataset] = totals.get(dataset, 0) + count
         rows.extend(market_features(result.datasets, chunk, as_of, snapshot, rank=False))
-        selected = targets.intersection(chunk)
-        if risk_model is not None and selected:
-            from .risk_shadow import predict_core_shadow
-            risk = predict_core_shadow(result.datasets.get("ohlcv", []), as_of,
-                                       risk_model, core_snapshot_id=snapshot,
-                                       target_symbols=selected)
-            risk_shadow.extend(risk["predictions"])
-            for reason, count in risk.get("excluded_target_reasons", {}).items():
-                risk_exclusion_reasons[reason] = risk_exclusion_reasons.get(reason, 0) + count
     telemetry = {"source": backend, "rows_by_dataset": totals,
                  "total_rows": sum(totals.values()), "chunks": (len(symbols) + 249) // 250}
-    if risk_model is not None:
-        telemetry["risk_shadow"] = risk_shadow
-        telemetry["risk_target_count"] = len(targets)
-        telemetry["risk_prediction_count"] = len(risk_shadow)
-        telemetry["risk_nonordinary_target_count"] = len(targets - set(symbols))
-        telemetry["risk_excluded_target_count"] = len(targets) - len(risk_shadow)
-        telemetry["risk_exclusion_reasons"] = {
-            **risk_exclusion_reasons,
-            "NOT_IN_ORDINARY_STOCK_UNIVERSE_INCLUDING_ETF": len(targets - set(symbols)),
-        }
-        if sum(telemetry["risk_exclusion_reasons"].values()) != telemetry["risk_excluded_target_count"]:
-            raise ValueError("risk target accounting mismatch")
     ranked = rank_features(rows, as_of)
-    gates = {}
-    for item in ranked:
-        gate = item.get("seq08_quant_rank_gate", "unknown")
-        gates[gate] = gates.get(gate, 0) + 1
-    telemetry["seq08_quant_rank"] = {
-        "ranked_rows": gates.get("ranked", 0),
-        "gate_counts": dict(sorted(gates.items())),
-        "basis": "21_same_market_benchmark_sessions_ending_at_latest_core_cohort_date",
-    }
     return ranked, telemetry
 
 
@@ -287,27 +159,10 @@ def screening_processor(execution, connection, *, store_factory=None, reader_fac
     membership = load_market_membership(connection, as_of)
     symbols = tuple(membership["symbols"])
     inputs, bounds = read_plan(core, as_of)
-    shadow_enabled = os.environ.get("MART_RISK_SHADOW_ENABLED", "false").lower() == "true"
-    risk_targets = ()
-    if shadow_enabled:
-        from .risk_shadow import MODEL_SHA256, FEATURE_VERSION
-        from .coverage import load_target_rows, _hash
-        # De-identified PIT target union. Current stock ownership/weights and
-        # other owner fields never become model features or public artifacts.
-        target_rows = load_target_rows(connection, as_of)
-        risk_targets = tuple(sorted({row["symbol"] for row in target_rows}))
-        # Keep full de-identified union for aggregate ETF/nonordinary exclusion;
-        # selected ordinary shares alone are passed into the model.
     identity = {"analysis_as_of": as_of, "core_snapshot_id": execution.core_snapshot_id,
                 "core_manifest_hash": execution.request_options["core_snapshot_hash"],
                 "tables": inputs.get("iceberg_tables", {}), "membership": membership,
                 "feature_version": VERSION, "date_bounds": bounds}
-    if shadow_enabled:
-        identity["risk_shadow"] = {"model_sha256": MODEL_SHA256, "feature_version": FEATURE_VERSION,
-                                    "target_membership_hash": _hash(risk_targets),
-                                    "target_count": len(risk_targets),
-                                    "scope": "HELD_AND_WATCHLISTED_ORDINARY_SHARES",
-                                    "publication_allowed": False}
     identity_hash = digest(identity)
     name = f"screening/{identity_hash[7:]}.json"
     try:
@@ -325,37 +180,11 @@ def screening_processor(execution, connection, *, store_factory=None, reader_fac
     else:
         reader = reader_factory(inputs, bounds) if reader_factory else IcebergSnapshotReader(sql_catalog_from_environment(), date_bounds=bounds, selected_fields=FIELDS)
         try:
-            risk_model = None
-            if shadow_enabled:
-                from .risk_shadow import load_model_from_pinned_store
-                risk_model = risk_model_factory() if risk_model_factory else load_model_from_pinned_store(store)
             rows, input_telemetry = read_market_chunks(
-                reader, inputs, symbols, as_of, execution.core_snapshot_id,
-                risk_model=risk_model, risk_target_symbols=risk_targets)
+                reader, inputs, symbols, as_of, execution.core_snapshot_id)
         finally:
             reader.close()
-        shadow_rows = input_telemetry.pop("risk_shadow", None)
         shadow_reference = None
-        if shadow_rows is not None:
-            from .risk_shadow import MODEL_VERSION, MODEL_SHA256, FEATURE_VERSION
-            if any(row.get("publication_allowed") is not False for row in shadow_rows):
-                raise ValueError("Risk shadow attempted publication")
-            risk_artifact = {"artifact_kind": "mart_risk_shadow_v1", "schema_version": "1.0.0",
-                             "core_snapshot_id": execution.core_snapshot_id,
-                             "analysis_as_of": as_of, "model_version": MODEL_VERSION,
-                             "model_sha256": MODEL_SHA256, "feature_version": FEATURE_VERSION,
-                             "source_manifest_hash": execution.request_options["core_snapshot_hash"],
-                             "rows": sorted(shadow_rows, key=lambda row: row["symbol"]),
-                             "scope": "HELD_AND_WATCHLISTED_ORDINARY_SHARES",
-                             "target_membership_hash": _hash(risk_targets),
-                             "target_count": len(risk_targets),
-                             "publication_allowed": False,
-                             "status": "SHADOW_UNVALIDATED"}
-            risk_artifact["output_hash"] = digest(risk_artifact)
-            risk_name = f"risk-shadow/{digest(identity)[7:]}.json"
-            shadow_reference = _write_immutable_json(store, bucket, risk_name, risk_artifact)
-            if json.loads(store.read(risk_name)) != risk_artifact:
-                raise RuntimeError("Risk shadow artifact readback mismatch")
         audit = {"backend": input_telemetry.get("source"), "candidate": "not_requested", "default": "pyiceberg"}
         if candidate_factory:
             candidate = None

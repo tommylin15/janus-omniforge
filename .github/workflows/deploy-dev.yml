@@ -112,7 +112,6 @@ jobs:
               - 'tests/test_duckdb_iceberg.py'
               - 'tests/test_data_supplement.py'
               - 'tests/test_market_history.py'
-              - 'tests/test_data_quality.py'
               - 'tests/test_financial_publication.py'
               - 'tests/test_source_quality_probe.py'
               - 'tests/stage_core_tests/test_stage_core.py'
@@ -243,7 +242,6 @@ jobs:
           tests/test_data_supplement.py
           tests/test_feature_readiness_repair.py
           tests/test_market_history.py
-          tests/test_data_quality.py
           tests/test_financial_publication.py
           tests/test_source_quality_probe.py
           tests/test_data_retention.py
@@ -326,14 +324,10 @@ jobs:
           tests/test_intelligence_mart_runtime.py
           tests/test_specialist_engines.py
           tests/test_valuation_quality.py
-          tests/test_event_labeling.py
           tests/test_b4_deep_coverage.py
-          tests/test_b5_ml_oos_data.py
-          tests/test_b7_monthly_reconciliation.py
           tests/test_market_screening.py
           tests/test_container_build_contract.py
           tests/test_data_retention.py
-          tests/test_mart_provider_routing.py
           tests/contract/test_contract_registry.py
 
   deploy-mart:

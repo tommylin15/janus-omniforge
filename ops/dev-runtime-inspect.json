@@ -1,5 +1,0 @@
-{
-  "request_id": "ghcr-scheduler-operator-drill-postcheck-20261008-v1",
-  "component": "private-schedulers",
-  "purpose": "Independent post-drill Scheduler ENABLED/target/cadence and bounded Cloud Run controller readback"
-}

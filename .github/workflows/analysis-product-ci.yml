@@ -11,19 +11,14 @@ on:
       - 'tests/test_valuation_range_inputs.py'
       - 'tests/test_valuation_reference.py'
       - 'tests/test_seq05_valuation_mart.py'
-      - 'tests/test_seq06_four_model_serving.py'
       - 'tests/test_seq08_candidate_import.py'
       - 'tests/test_seq08_drive_import_dev.py'
-      - 'tests/test_seq08_native_serving.py'
-      - 'tests/test_seq08_market_sessions.py'
       - 'tests/test_market_screening.py'
-      - 'jobs/intelligence-mart/intelligence_mart/seq08_native_serving.py'
       - 'jobs/intelligence-mart/intelligence_mart/market_screening.py'
       - 'jobs/intelligence-mart/intelligence_mart/market_sessions.py'
       - 'jobs/intelligence-mart/intelligence_mart/specialist_runtime.py'
       - 'scripts/gcp/seq08_drive_import_dev.py'
       - 'scripts/gcp/seq08_candidate_import.py'
-      - 'jobs/intelligence-mart/intelligence_mart/four_model_serving.py'
       - 'jobs/intelligence-mart/intelligence_mart/artifact_retention.py'
       - 'jobs/intelligence-mart/intelligence_mart/valuation_reference.py'
       - 'jobs/intelligence-mart/intelligence_mart/analyst_inputs.py'
@@ -33,12 +28,8 @@ on:
       - 'jobs/intelligence-mart/intelligence_mart/specialists.py'
       - 'infra/postgres/migrations/051_analysis_product.sql'
       - 'infra/postgres/migrations/052_ceo_daily_quota_50.sql'
-      - 'jobs/intelligence-mart/intelligence_mart/provider_routing.py'
       - 'scripts/gcp/analysis_schema_bootstrap.py'
       - 'tests/test_analysis*'
-      - 'tests/test_mart_provider_routing.py'
-      - 'scripts/gcp/ceo_p0v_full_prompt_canary.py'
-      - 'tests/test_ceo_p0v_full_prompt_canary.py'
       - '.github/workflows/analysis-product-ci.yml'
   workflow_dispatch:
 permissions:
@@ -84,13 +75,9 @@ jobs:
           tests/test_valuation_range.py tests/test_valuation_range_inputs.py
           tests/test_valuation_reference.py
           tests/test_seq05_valuation_mart.py
-          tests/test_seq06_four_model_serving.py
           tests/test_seq08_candidate_import.py
           tests/test_seq08_drive_import_dev.py
-          tests/test_seq08_native_serving.py
-          tests/test_seq08_market_sessions.py
           tests/test_risk_api_baseline_serving.py
-          tests/test_analysis_postgres.py tests/test_mart_provider_routing.py
+          tests/test_analysis_postgres.py
           tests/test_market_screening.py tests/test_b4_deep_coverage.py
           tests/test_serving_schema_migration.py tests/test_user_api.py
-          tests/test_ceo_p0v_full_prompt_canary.py

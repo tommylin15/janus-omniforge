@@ -23,12 +23,8 @@ def main():
     os.environ.setdefault('MART_PRODUCT_PROJECTION', 'true')
     try:
         name = os.environ.get("MART_OPERATION", "").strip().lower()
-        if name == "risk-activation":
-            from .risk_activation_runtime import run_risk_activation
-            operation = run_risk_activation
-        elif name == "ceo-request":
-            from .product_runtime import run_ceo_request
-            operation = run_ceo_request
+        if name == "ceo-request":
+            operation = lambda: {"operation": "ceo-request", "status": "retired", "reason": "replaced_by_on_demand_ai_assistant"}
         elif name == "retention":
             from .retention import run
             operation = run
@@ -39,9 +35,6 @@ def main():
         elif name == "specialist-acceptance":
             from .specialist_runtime import run_acceptance
             operation = run_acceptance
-        elif name == "risk-target-acceptance":
-            from .specialist_runtime import run_acceptance
-            operation = lambda: run_acceptance(operation="risk-target-acceptance")
         elif name == "deep-coverage":
             from .specialist_runtime import run_deep_coverage
             operation = run_deep_coverage

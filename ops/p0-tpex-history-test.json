@@ -1,8 +1,0 @@
-{
-  "intent": "test-p0-tpex-historical-asof",
-  "approved": true,
-  "scope": "no-data-mutation",
-  "no_gcp_mutation": true,
-  "purpose": "Regression: Owner aggregate acceptance guard for historic Private Iceberg missing stored stale_price_count, do not default to numeric zero/one, require deterministic available aggregate/affected=0 and exact PnL fields.",
-  "attempt": 8
-}

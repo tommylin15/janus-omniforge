@@ -50,20 +50,12 @@ def test_cloud_build_uses_api_family_cache_and_targeted_images():
     assert "images:" not in CLOUDBUILD  # reuse-only builds need no local image at build end
 
 
-def test_mart_specialist_target_stops_before_codex_and_ceo_provider_keeps_it():
+def test_mart_specialist_target_has_no_codex_or_node_runtime():
     specialist = "FROM mart-python-base AS mart-specialist"
-    node = "FROM node:22-bookworm-slim AS codex-cli"
-    ceo = "FROM mart-python-base AS mart-ceo-provider"
     assert specialist in MART_DOCKERFILE
-    assert node in MART_DOCKERFILE
-    assert ceo in MART_DOCKERFILE
-    assert MART_DOCKERFILE.index(specialist) < MART_DOCKERFILE.index(node) < MART_DOCKERFILE.index(ceo)
-    specialist_block = MART_DOCKERFILE.split(specialist, 1)[1].split(node, 1)[0]
-    assert "@openai/codex" not in specialist_block
-    assert "/usr/local/bin/node" not in specialist_block
-    ceo_block = MART_DOCKERFILE.split(ceo, 1)[1]
-    assert "COPY --from=codex-cli /usr/local/bin/node /usr/local/bin/node" in ceo_block
-    assert "codex --version | grep -F '0.159.2'" in ceo_block
+    assert "@openai/codex" not in MART_DOCKERFILE
+    assert "/usr/local/bin/node" not in MART_DOCKERFILE
+    assert "mart-ceo-provider" not in MART_DOCKERFILE
 
 
 def test_shared_api_backend_changes_serialize_api_after_private_pipeline():

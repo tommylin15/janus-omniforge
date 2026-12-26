@@ -18,22 +18,7 @@ RUN if [ -s requirements.lock ] && ! grep -q '^# No Python dependencies' require
     fi
 COPY . .
 
-# The production specialist path is deterministic Python/SQL/ML and must not
-# carry the Codex/Node runtime. Keep this target before the Node stage so builds
-# for the live Mart Job stop here.
+# Deterministic Python/SQL Intelligence Mart runtime (CEO/Codex batch retired 2026-12-26).
 FROM mart-python-base AS mart-specialist
-EXPOSE 8080
-CMD ["python", "-m", "intelligence_mart.provider_main"]
-
-FROM node:22-bookworm-slim AS codex-cli
-RUN npm install -g @openai/codex@0.159.2 --omit=dev
-
-# Reserved build target for the later authorized On-demand CEO provider WBS.
-# Creating this target does not create or deploy a new runtime by itself.
-FROM mart-python-base AS mart-ceo-provider
-COPY --from=codex-cli /usr/local/bin/node /usr/local/bin/node
-COPY --from=codex-cli /usr/local/lib/node_modules /usr/local/lib/node_modules
-RUN ln -sf /usr/local/lib/node_modules/@openai/codex/bin/codex.js /usr/local/bin/codex \
-    && codex --version | grep -F '0.159.2'
 EXPOSE 8080
 CMD ["python", "-m", "intelligence_mart.provider_main"]
