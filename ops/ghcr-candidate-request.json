@@ -1,12 +1,12 @@
 {
   "intent": "dev-api-zero-traffic",
-  "sha": "09ef7fbd445de1f254be77e8465aa0019a8e2115",
+  "sha": "a604b9c3059ce823426d9f6b8e103f8744c0b980",
   "digest": "",
-  "release_run": "51927482273",
+  "release_run": "51940446489",
   "promotion": false,
   "scope": "janus-api-only",
   "allow_service_traffic_promotion": false,
   "allow_job_image_update": false,
-  "purpose": "2026-12-26 fix(mart) enabled ETF query + commit before MoneyDJ HTTP fetches (09ef7fbd): Release #51927482273 PASS; deploy 0% candidate only.",
-  "request_attempt": 109
+  "purpose": "2026-12-26 multi-channel alert-bot-bundle notifier + holdings.source API projection (a604b9c3): Release #51940446489 PASS; deploy 0% candidate only.",
+  "request_attempt": 110
 }
