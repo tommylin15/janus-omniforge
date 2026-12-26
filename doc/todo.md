@@ -1,5 +1,23 @@
 # Janus — 唯一 Active TODO
 
+## 2026-12-26｜MoneyDJ ETF 成分股權重與確定性快照差異公告上線（Dev API `3e81b18a`＋四支 Jobs `09ef7fbd` 與 `0050`/`0056` Live 實測 PASS）
+
+- [x] **MoneyDJ `Basic0007B` 唯讀實測與純 stdlib 解析＋確定性快照差異引擎（`3e81b18a` → `09ef7fbd`）**：
+  - 唯讀探測（`ops-dev-readback-l150-l189-l39.yml`, `mode=probe-moneydj-etf` [#51922093737](https://github.com/tommylin15/janus-omniforge/actions/runs/51922093737) PASS）：確認 `https://www.moneydj.com/ETF/X/Basic/Basic0007B.xdjhtm?etfid={symbol}.TW` 穩定回傳 `HTTP 200` UTF-8 成分股表（`0050` 52 檔、`00878` 31 檔、櫃買債券 ETF `00679B` 40 檔）。
+  - `packages/etf_profile.py`：新增純 Python `html.parser` 解析器 `parse_moneydj_etf_holdings()`、`fetch_moneydj_etf_holdings()`（支援 `shioaji-quote-proxy` 與直連備援；誠實標記第三方 `source: "moneydj"`）、確定性快照差異公告 `compute_etf_holdings_diff()`（比對前後日快照自動產出「新增成分股」「剔除成分股」「權重調整 `|Δ| >= 0.5%`」，去重保留近 10 筆）、`merge_etf_profile_with_holdings()`（失敗保留 `last-success`）與 `build_fallback_etf_profile()`（涵蓋櫃買 ETF）。
+  - `packages/etf_catalog.py`：將 `www.moneydj.com` 加入 `_PROXY_ALLOWED_HOSTS`（與 `shioaji-quote-proxy` 既有 `ALLOWED_INTEL_HOSTS` 對齊，免重部 Proxy）。
+  - `jobs/intelligence-mart/intelligence_mart/stock_detail_pub.py`：修補原 `stock_master` 查詢只抓 `^[1-9]` 普通股而排除 `00` 開頭 ETF 的既有 bug（獨立查詢 `symbol ~ '^00[0-9]{2,4}[A-Z]?$'` 啟用 ETF，嚴守不讀私人持股／自選表邊界）；HTTP 抓取前先結束讀取交易避免 `idle_in_transaction_session_timeout`；依缺值／最舊快照優先輪詢、禮貌節流 `0.25s` 與 `180s` 預算上限；並於回傳摘要記錄 `etf_holdings_refreshed` 與 `etf_profile_error`。
+  - `apps/user_app/lib/stock_detail_sections.dart`：於 ETF 持股內容誠實標註 `來源：MoneyDJ（第三方）` 並更新快照比對空狀態提示。
+  - 單元測試 `tests/test_etf_profile.py`（6/6 PASS；`3e81b18a` Push CI `Janus V2 selective CI` [#51922443267](https://github.com/tommylin15/janus-omniforge/actions/runs/51922443267) PASS、`Flutter User App` [#51922443251](https://github.com/tommylin15/janus-omniforge/actions/runs/51922443251) PASS；`09ef7fbd` Push CI [#51927481858](https://github.com/tommylin15/janus-omniforge/actions/runs/51927481858) PASS）。
+- [x] **Dev 上線與實測驗證 PASS（Dev API `3e81b18a`、四支 Jobs `09ef7fbd`）**：
+  - `3e81b18a`（API + UI + 初版 Jobs）：Release [#51922759912](https://github.com/tommylin15/janus-omniforge/actions/runs/51922759912) PASS → 0% Candidate [#51923516716](https://github.com/tommylin15/janus-omniforge/actions/runs/51923516716) PASS → Auth Boundary [#51923733067](https://github.com/tommylin15/janus-omniforge/actions/runs/51923733067) PASS → **Dev API 100% Promote（attempt 74）[#51923949543](https://github.com/tommylin15/janus-omniforge/actions/runs/51923949543) PASS** → Dev 4 Jobs Rollout（attempt 91）[#51924112583](https://github.com/tommylin15/janus-omniforge/actions/runs/51924112583) PASS。
+  - `09ef7fbd`（修補 ETF `stock_master` 查詢＋交易提交）：Release [#51927482273](https://github.com/tommylin15/janus-omniforge/actions/runs/51927482273) PASS → 0% Candidate [#51928135819](https://github.com/tommylin15/janus-omniforge/actions/runs/51928135819) PASS → Auth Boundary [#51928399075](https://github.com/tommylin15/janus-omniforge/actions/runs/51928399075) PASS → **Dev 4 Jobs Rollout（attempt 92）[#51928614310](https://github.com/tommylin15/janus-omniforge/actions/runs/51928614310) PASS**。
+  - Live API 實測（`https://janus-api-2oo7qbkd5q-uc.a.run.app/api/v1/public/stocks/{symbol}/overview`）：
+    - **`0050`**：`data_status="available"`、`holdings.status="available"`、`as_of_date="2026-12-24"`、`total_count=52`（台積電 `60.26%`、聯發科 `6.02%`、鴻海 `3.20%`）。
+    - **`0056`**：`data_status="available"`、`holdings.status="available"`、`as_of_date="2026-12-24"`、`total_count=56`（廣達 `6.02%`、南亞科 `4.45%`、南亞 `4.41%`）。
+    - 第二輪 `populate-stock-detail-v2`（`#51932123461`）已觸發以補齊剩餘後半段 ETF（如 `00878`、`00919`）；下一次 API 部署將順帶於 `services/api/app.py` 透傳 `holdings.source` 欄位。
+- [ ] **下一步（使用者已核准）**：建置批次異常與靜默 0 筆告警（**方案 B：GCP Cloud Monitoring Email 告警至 `tommylin15@gmail.com` ＋ 方案 C：Telegram Bot 非阻塞推播，Secret `janus-alert-telegram` ＋ 週一至週五台灣時間 20:30 排程自動巡檢**）。
+
 ## 2026-12-26｜批次瘦身、CEO 批次退場、96 支舊 Workflow／103 筆 `ops/` 歸檔清理、GCS 全 6 桶瘦身（共釋放 3,465.93 MB 至 1.85 GB）與 Dev API＋四支 Jobs 統一上線 `8b66cf14` PASS
 
 - [x] **每晚 22:30 盤後批次瘦身（對現有 User App 功能與資訊 100% 無損）**：

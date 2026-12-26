@@ -4,16 +4,16 @@
 
 ## 現役 Dev 上線基準（2026-12-26）
 
-- **Dev `janus-api`（100% 流量）**：`8b66cf14`（含 7 項資安強化、PG 連線池／GZip／Flutter 記憶化、批次瘦身與 CEO 退場；前版可逆回退 `052e8b64`）。
+- **Dev `janus-api`（100% 流量）**：`3e81b18a`（Run `#51923949543` PASS；含 MoneyDJ ETF 成分股 UI 來源標示、7 項資安強化、PG 連線池／GZip／Flutter 記憶化、批次瘦身與 CEO 退場；前版可逆回退 `8b66cf14`）。
 - **Dev `shioaji-quote-proxy`（`asia-east1`）**：`052e8b64`（`/fetch` 逐跳重導向白名單驗證＋2 MB 串流上限，Run `#51895423536` PASS）。
-- **Dev 四支盤後 Cloud Run Jobs**：`8b66cf14`（Run `#51915941688` PASS；已移除每晚過期四模型計算／`seq08_quant_rank`／CEO Codex Worker 與 Node 映像階段，保留 `MART_AI_INSIGHT_V2_ENABLED=false` 與 ETF `t187ap47_L` 管線；前版可逆回退 `e2e1d7ce`）。
+- **Dev 四支盤後 Cloud Run Jobs**：`09ef7fbd`（Run `#51928614310` PASS；含 MoneyDJ `Basic0007B` ETF 成分股權重＋確定性快照差異公告與 `0050`/`0056` Live 實測驗證 PASS，保留 `MART_AI_INSIGHT_V2_ENABLED=false` 與 ETF `t187ap47_L` 管線；前版可逆回退 `3e81b18a`）。
 - **Dev `janus-ceo-analysis`**：**已於 2026-12-26 正式退場**（改由 4 大股市 Skill 隨選 AI 助理承接；歷史 `private.ceo_requests` 表與唯讀查詢端點保留不動）。
 - **GCS Object Storage**：2026-12-26 已清理 438 個過期四模型／研究／CEO／舊種子物件（釋放 `304.40 MB`，Run `#51915952898`），並將 `dev-private/pilot-ledger-backups/` 一次性安全收斂至最終穩態 `7 daily + 4 weekly + 4 monthly`（`1,143.80 MB`，Runs `#51919966275`／`#51920271938` PASS）；今日累計釋放 **`3,465.93 MB`（~3.38 GB）**，全 6 桶總容量由 `5.23 GB` 降至 **`~1.85 GB`**（-64.7%）。
 - **Dev VM `janus-postgres-dev` 備份與保留腳本**：`9ce05b19`（`/var/lib/janus/tmp` 串流備份、`MAX_OBJECT_BYTES=512 MiB`、`janus-batch-controller` 實機 `CONDITION_SUCCEEDED` PASS）。
 
 ## 已完成並上線之核心主線
 
-- [個股介面改版與隨選 AI 助理規格](spec/stock-detail-redesign-and-ai-assistant.md)：停用盤後批次 AI（費用歸零）、個股頁單層 8/5 分頁（預設 `概覽`）、`/overview` 聚合 API 與 5 分鐘快取、7 項安全評估＋近 5 年填息統計、4 大股市 Skill 隨選 AI 助理、觀察股 2 欄深色卡片牆＋雙層清晰信號＋ETF 分頁、深色 `#202024` 持股卡片、15 秒盤中報價更新、ETF `t187ap47_L` 管線（Migration `086`）。
+- [個股介面改版與隨選 AI 助理規格](spec/stock-detail-redesign-and-ai-assistant.md)：停用盤後批次 AI（費用歸零）、個股頁單層 8/5 分頁（預設 `概覽`）、`/overview` 聚合 API 與 5 分鐘快取、7 項安全評估＋近 5 年填息統計、4 大股市 Skill 隨選 AI 助理、觀察股 2 欄深色卡片牆＋雙層清晰信號＋ETF 分頁、深色 `#202024` 持股卡片、15 秒盤中報價更新、ETF `t187ap47_L`＋MoneyDJ `Basic0007B` 成分股權重與快照差異公告（Migration `086`，Live `0050`/`0056` 實測 PASS）。
 - [API + AI 個股分析重構規格](spec/ai-stock-analysis-v2.md)（`AI-REF-01`～`06` PASS）：2026-11-23 正式廢除原四個 ML 預測模型，改採確定性計算＋T1–T5 檢核＋AI 結構化防幻覺護欄（Migration `081`；盤後批次預設關閉改採隨選助理）。
 - [股利自動推算與一鍵入帳規格](spec/dividend-auto-ledger.md)（`DIV-01`～`04` 全 PASS）：純 `Decimal` 現金／股票股利推算、`private.pending_dividend_events` 與樂觀鎖原子入帳（Migration `080`）、前後月帳本對照與 Owner UAT PASS。
 - **盤後排程 22:30 修復與個股圖資 v2（Migration `084`）**：Pipeline A 改排 `22:30` Asia/Taipei 解決信用／當沖 18:30 延遲，並完成公司基本資料／TDCC／法說會／財報比率與 5 年營收上線。
@@ -21,7 +21,8 @@
 
 ## 待觀察與未完成項（詳見 [唯一 TODO](todo.md)）
 
-- `PENDING_NATURAL_TICK`：`2026-12-26 22:30` 週六 `iceberg-compaction` 與 `2026-12-27 00:30` 自然 `ledger-backup` tick；離峰排程實寫 `etf_profile_v1` 後回讀確認。
+- `PENDING_NATURAL_TICK`：`2026-12-26 22:30` 週六 `iceberg-compaction` 與 `2026-12-27 00:30` 自然 `ledger-backup` tick。
+- **進行中（已核准）**：批次告警建置（GCP Cloud Monitoring Email + Telegram Bot 推播 + 週一～五 20:30 排程自動巡檢）。
 - `NOT_VERIFIED`：真實 Gemini API Key 隨選呼叫之單日 Token 費用收據（受 `TommyGeminiProject` NT$100 hardCap 限制）。
 - `USER_UAT_PENDING`：個人策略報告與隨選 AI 助理之 Owner 真人點擊驗收（CEO 批次已退場）。
 - **階段 3（待啟動）**：以同一份 `apps/user_app` 打包 Android 原生 APK。
