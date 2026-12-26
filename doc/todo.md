@@ -1,5 +1,24 @@
 # Janus — 唯一 Active TODO
 
+## 2026-12-26｜批次瘦身、CEO 批次退場、96 支舊 Workflow／103 筆 `ops/` 歸檔清理、GCS 多餘物件清理（釋放 304.4 MB）與 Dev API＋四支 Jobs 統一上線 `8b66cf14` PASS
+
+- [x] **每晚 22:30 盤後批次瘦身（對現有 User App 功能與資訊 100% 無損）**：
+  - `jobs/intelligence-mart/intelligence_mart/market_screening.py` 與 `product_runtime.py`：移除每晚 ~1,900 檔已廢除的 `seq08_quant_rank` 計算與 `MART_RISK_SHADOW_ENABLED` 殘留。
+  - `jobs/intelligence-mart/intelligence_mart/analyst_inputs.py`：移除 `pandas`、`research.chatgpt.janus_precision`、`risk_shadow` 與 `valuation_ml_mapping` 四模型 ML 特徵矩陣，改以純 Python 保留 `latest_close`、`financial_input_hash` 與現役 `valuation_reference`（PE/PB 歷史分位）。
+  - `jobs/intelligence-mart/intelligence_mart/specialist_runtime.py`：移除 GCS `seq08_native_serving` 指標讀取與 `seq08_quant_rank` 查詢。
+- [x] **死碼移除、CEO 批次退場與 Repo 大掃除（淨刪減 35,608 行，`5787ce43` → `43c535e1` → `8b66cf14`）**：
+  - 刪除 24 檔零呼叫四模型／ML OOS／CEO／Codex 模組（含 `provider_routing.py`、`codex_worker.py`、`codex_auth.py`、`four_model_serving.py`、`seq08_native_serving.py`、`qlib_double_ensemble/` 等），並自 `jobs/intelligence-mart/Dockerfile` 移除 `node:22`／`@openai/codex` 建置階段；`MART_OPERATION=ceo-request` 改回傳 `{"status":"retired"}`（歷史 `private.ceo_requests` 表與唯讀查詢端點保留不動）。
+  - 歸檔 96 支過期一次性 Workflow 至 `.github/workflows/archive/`（現役由 126 支降至 30 支），清除 103 個無引用 `ops/` 檔（由 171 降至 68）。
+- [x] **Dev API 100%＋四支盤後 Cloud Run Jobs 統一上版 `8b66cf14bb90cb81d5ae9f87d545f5a992c70d0d` PASS**：
+  - CI：`Janus V2 selective CI` [#51914028551](https://github.com/tommylin15/janus-omniforge/actions/runs/51914028551) PASS、`PG Contracts` [#51914028506](https://github.com/tommylin15/janus-omniforge/actions/runs/51914028506) PASS。
+  - 發布鏈：Full Release [#51914653193](https://github.com/tommylin15/janus-omniforge/actions/runs/51914653193) PASS → 0% Candidate（`4057307f`, attempt 107）[#51915326272](https://github.com/tommylin15/janus-omniforge/actions/runs/51915326272) PASS → Auth Boundary（`b2d199b5`, attempt 101）[#51915537409](https://github.com/tommylin15/janus-omniforge/actions/runs/51915537409) PASS → **Dev API 100% Promote（`149aec16`, attempt 73）[#51915713104](https://github.com/tommylin15/janus-omniforge/actions/runs/51915713104) PASS**（回退基準 `052e8b64`；線上 `/app/build-id.txt`=`8b66cf14bb90cb81d5ae9f87d545f5a992c70d0d`）→ `jobs-baseline` [#51915723002](https://github.com/tommylin15/janus-omniforge/actions/runs/51915723002) PASS → **Dev 四支 Jobs Rollout（`b48abf2e`, attempt 90, 18m56s, 8 次唯讀 Canary 與排程恢復全過）[#51915941688](https://github.com/tommylin15/janus-omniforge/actions/runs/51915941688) PASS**（回退基準鎖定 `e2e1d7ce` 精確 GHCR digests）。
+- [x] **GCS Object Storage 全 6 個 Bucket 掃描與白名單清理 PASS（`#51915734634` → `#51915952898`，共釋放 304.40 MB／438 個過期物件，`dev-private` 4.4 GB 帳本備份與現役 `dev-core` 零異動）**：
+  - `dev-research-big-move-500`（`research/`）：刪除 `145` 檔（`285.59 MB`）。
+  - `dev-mart`（13 個已廢除四模型／ML OOS／CEO／舊驗收前綴）：刪除 `288` 檔（`3.93 MB`）。
+  - `dev-stage`（舊 `seed_data/`）：刪除 `3` 檔（`14.76 MB`）。
+  - `cloudbuild-regional`（舊 `source/`）：刪除 `2` 檔（`0.12 MB`）。
+  - `dev-core/acceptance/` 6 個 0 MB 舊檔受 Core 不可變保護維持未刪（`errs=6`）。
+
 ## 2026-12-26｜全專案文件歸檔回寫、7 項資安強化修補、程式精簡與前後端操作效能最佳化（Dev API 100% `052e8b64`＋`asia-east1` Shioaji Proxy 上線與 Live HTTP 讀回 PASS）
 
 - [x] **文件全面回寫與舊檔歸檔**：

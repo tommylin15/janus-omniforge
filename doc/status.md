@@ -4,10 +4,11 @@
 
 ## 現役 Dev 上線基準（2026-12-26）
 
-- **Dev `janus-api`（100% 流量）**：`052e8b64`（Revision `janus-api-00773-dug`；7 項資安強化、無用圖表清理、PostgreSQL 連線池／Auth 快取／GZip 壓縮／靜態快取與 Flutter `build()` 記憶化；前版可逆回退 `140be967` / `janus-api-00771-tap`）。
+- **Dev `janus-api`（100% 流量）**：`8b66cf14`（含 7 項資安強化、PG 連線池／GZip／Flutter 記憶化、批次瘦身與 CEO 退場；前版可逆回退 `052e8b64`）。
 - **Dev `shioaji-quote-proxy`（`asia-east1`）**：`052e8b64`（`/fetch` 逐跳重導向白名單驗證＋2 MB 串流上限，Run `#51895423536` PASS）。
-- **Dev 四支盤後 Cloud Run Jobs**：`e2e1d7ce`（`MART_AI_INSIGHT_V2_ENABLED=false` 預設關閉盤後批次 AI、ETF 官方基本資料管線 Migration `086` 上線；前版可逆回退 `e951f93a`）。
-- **Dev `janus-ceo-analysis`**：`c909207a`（標準 `omniagent-agent-gateway` URL；前版可逆回退 `a05f1f4d`）。
+- **Dev 四支盤後 Cloud Run Jobs**：`8b66cf14`（Run `#51915941688` PASS；已移除每晚過期四模型計算／`seq08_quant_rank`／CEO Codex Worker 與 Node 映像階段，保留 `MART_AI_INSIGHT_V2_ENABLED=false` 與 ETF `t187ap47_L` 管線；前版可逆回退 `e2e1d7ce`）。
+- **Dev `janus-ceo-analysis`**：**已於 2026-12-26 正式退場**（改由 4 大股市 Skill 隨選 AI 助理承接；歷史 `private.ceo_requests` 表與唯讀查詢端點保留不動）。
+- **GCS Object Storage**：2026-12-26 已清理 438 個過期四模型／研究／CEO／舊種子物件（釋放 `304.40 MB`，Run `#51915952898` PASS；`dev-private` 帳本備份與現役 `dev-core` 零異動）。
 - **Dev VM `janus-postgres-dev` 備份與保留腳本**：`9ce05b19`（`/var/lib/janus/tmp` 串流備份、`MAX_OBJECT_BYTES=512 MiB`、`janus-batch-controller` 實機 `CONDITION_SUCCEEDED` PASS）。
 
 ## 已完成並上線之核心主線
