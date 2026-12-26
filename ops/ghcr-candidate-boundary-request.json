@@ -1,10 +1,10 @@
 {
   "intent": "verify-ghcr-candidate-boundary",
-  "sha": "8b66cf14bb90cb81d5ae9f87d545f5a992c70d0d",
+  "sha": "3e81b18ac7703c1654f6c62dc46977a9159452a4",
   "scope": "read-only",
   "no_gcp_mutation": true,
-  "purpose": "2026-12-26 batch cleanup, nightly 4-model ML strip, and CEO batch retirement (8b66cf14): Release #51914653193 & 0% Candidate #51915326272 PASS; auth boundary check.",
-  "request_attempt": 101,
+  "purpose": "2026-12-26 MoneyDJ Basic0007B ETF holdings + deterministic snapshot-diff announcements (3e81b18a): Release #51922759912 & 0% Candidate #51923516716 PASS; auth boundary check.",
+  "request_attempt": 102,
   "personal_strategy_access_check": true,
   "market_index_quote_check": true
 }
