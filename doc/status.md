@@ -4,9 +4,10 @@
 
 ## 現役 Dev 上線基準（2026-12-26）
 
-- **Dev `janus-api`（100% 流量）**：`3e81b18a`（Run `#51923949543` PASS；含 MoneyDJ ETF 成分股 UI 來源標示、7 項資安強化、PG 連線池／GZip／Flutter 記憶化、批次瘦身與 CEO 退場；前版可逆回退 `8b66cf14`）。
+- **Dev `janus-api`（100% 流量）**：`a604b9c3`（Run `#51941814560` PASS；含 MoneyDJ ETF `holdings.source` 透傳與第三方來源標示、多通道 `alert-bot-bundle` 模組、7 項資安強化、PG 連線池／GZip／Flutter 記憶化、批次瘦身與 CEO 退場；前版可逆回退 `3e81b18a`）。
 - **Dev `shioaji-quote-proxy`（`asia-east1`）**：`052e8b64`（`/fetch` 逐跳重導向白名單驗證＋2 MB 串流上限，Run `#51895423536` PASS）。
-- **Dev 四支盤後 Cloud Run Jobs**：`09ef7fbd`（Run `#51928614310` PASS；含 MoneyDJ `Basic0007B` ETF 成分股權重＋確定性快照差異公告與 `0050`/`0056` Live 實測驗證 PASS，保留 `MART_AI_INSIGHT_V2_ENABLED=false` 與 ETF `t187ap47_L` 管線；前版可逆回退 `3e81b18a`）。
+- **Dev 四支盤後 Cloud Run Jobs**：`a604b9c3`（Run `#51942018599` PASS；含多通道 `janus-alert-bot-bundle` 錯誤／靜默 0 筆即時告警、MoneyDJ `Basic0007B` ETF 成分股權重＋確定性快照差異公告與 `0050`/`0056`/`00878` Live 實測 PASS，保留 `MART_AI_INSIGHT_V2_ENABLED=false` 與 ETF `t187ap47_L` 管線；前版可逆回退 `09ef7fbd`）。
+- **盤後批次告警與巡檢**：GCP Cloud Monitoring Email 告警（`tommylin15@gmail.com`，Policy `4403311120149353584`，指標 `janus_batch_job_errors`）＋多通道 `janus-alert-bot-bundle`（Telegram `@tommylin15_bot` 實測 PASS、預留 LINE Messaging API）＋週一～五台灣時間 20:30 排程自動巡檢（`daily-batch-health-check.yml` 實測 `#51940442260` `OK`）。
 - **Dev `janus-ceo-analysis`**：**已於 2026-12-26 正式退場**（改由 4 大股市 Skill 隨選 AI 助理承接；歷史 `private.ceo_requests` 表與唯讀查詢端點保留不動）。
 - **GCS Object Storage**：2026-12-26 已清理 438 個過期四模型／研究／CEO／舊種子物件（釋放 `304.40 MB`，Run `#51915952898`），並將 `dev-private/pilot-ledger-backups/` 一次性安全收斂至最終穩態 `7 daily + 4 weekly + 4 monthly`（`1,143.80 MB`，Runs `#51919966275`／`#51920271938` PASS）；今日累計釋放 **`3,465.93 MB`（~3.38 GB）**，全 6 桶總容量由 `5.23 GB` 降至 **`~1.85 GB`**（-64.7%）。
 - **Dev VM `janus-postgres-dev` 備份與保留腳本**：`9ce05b19`（`/var/lib/janus/tmp` 串流備份、`MAX_OBJECT_BYTES=512 MiB`、`janus-batch-controller` 實機 `CONDITION_SUCCEEDED` PASS）。
@@ -22,7 +23,6 @@
 ## 待觀察與未完成項（詳見 [唯一 TODO](todo.md)）
 
 - `PENDING_NATURAL_TICK`：`2026-12-26 22:30` 週六 `iceberg-compaction` 與 `2026-12-27 00:30` 自然 `ledger-backup` tick。
-- **進行中（已核准）**：批次告警建置（GCP Cloud Monitoring Email + Telegram Bot 推播 + 週一～五 20:30 排程自動巡檢）。
 - `NOT_VERIFIED`：真實 Gemini API Key 隨選呼叫之單日 Token 費用收據（受 `TommyGeminiProject` NT$100 hardCap 限制）。
 - `USER_UAT_PENDING`：個人策略報告與隨選 AI 助理之 Owner 真人點擊驗收（CEO 批次已退場）。
 - **階段 3（待啟動）**：以同一份 `apps/user_app` 打包 Android 原生 APK。

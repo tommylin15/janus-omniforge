@@ -1,5 +1,21 @@
 # Janus — 唯一 Active TODO
 
+## 2026-12-26｜批次異常與靜默 0 筆多通道告警（方案 B＋方案 C `janus-alert-bot-bundle`＋週一～五 20:30 排程巡檢）上線 PASS（Dev API＋四支 Jobs 統一 `a604b9c3`）
+
+- [x] **方案 C｜多通道 `alert-bot-bundle.v1` 非阻塞告警模組（`3e0c1122` → `a604b9c3`）**：
+  - GCP Secret Manager 建立 `janus-alert-bot-bundle`（v2；Telegram `@tommylin15_bot` 已啟用並實測 PASS，結構預留 LINE Messaging API `line.enabled` 擴充欄位），授權 `ingestion-core`、`intelligence-mart`、`private-pipeline`、`janus-ci` 唯讀存取。
+  - `packages/alert_notifier.py`：純 stdlib 非阻塞告警模組，支援環境變數或執行期透過 GCE metadata token 按需存取 Secret Manager（不動既有 Cloud Run Jobs 設定 hash）、同時支援 Telegram 與 LINE Messaging API、絕不輸出 Token；內建 `detect_batch_anomalies()` 偵測錯誤狀態與靜默 0 筆資料異常（`rows_upserted=0`、`etf_profiles_loaded=0`、`profiles/ratios/tdcc.upserted=0`），同步輸出 `{"severity":"ERROR","alert_anomaly":true}` 至 `stderr` 供 Cloud Monitoring 捕捉。
+  - 已接線至 `jobs/intelligence-mart/intelligence_mart/__main__.py`、`jobs/ingestion-core/ingestion_core/runtime_entrypoint.py`、`jobs/ingestion-core/ingestion_core/batch_controller.py`，並於 `services/api/app.py` 透傳 `etf_profile_v1.holdings.source`；離線單元測試 `tests/test_alert_notifier.py`（4/4 PASS）與 `Janus V2 selective CI` [#51940441538](https://github.com/tommylin15/janus-omniforge/actions/runs/51940441538) PASS。
+  - CI 實機 Telegram 驗證（`daily-batch-health-check.yml`, `mode=test-telegram` [#51940174439](https://github.com/tommylin15/janus-omniforge/actions/runs/51940174439) PASS）：`{"sent":["telegram"],"errors":[],"skipped":false}`。
+- [x] **方案 B｜GCP Cloud Monitoring Email 告警正式啟用（`scripts/gcp/provision_batch_alerts.py`，Owner Cloud Shell 實機 PASS）**：
+  - Email 通知通道：`tommylin15@gmail.com`（`projects/gen-lang-client-0593591102/notificationChannels/17050804836300806610`）。
+  - Log-based Metric：`janus_batch_job_errors`（涵蓋 4 支盤後 Cloud Run Jobs 之 `severity>=ERROR` 與 `jsonPayload.alert_anomaly=true`）。
+  - Alert Policy：`Janus Dev Batch Jobs Error & Zero-Data Alert`（`projects/gen-lang-client-0593591102/alertPolicies/4403311120149353584`，`COUNT > 0` 立即寄信、`autoClose=3600s`）。
+- [x] **週一～五台灣時間 20:30 排程自動巡檢（`.github/workflows/daily-batch-health-check.yml` `workflow_dispatch` ＋ Antigravity 常駐 cron `30 12 * * 1-5` UTC）**：
+  - 首次實跑巡檢（`#51940442260` PASS）：4 支 Jobs 近 26 小時零失敗、Dev API `/health` HTTP 200、`0050` 52 檔（`2026-12-24`）正常、`status="OK"`；另確認 `00878` 成分股 31 檔亦已寫入 live Dev。
+- [x] **Dev API 100% ＋ 四支盤後 Cloud Run Jobs 統一上版 `a604b9c3059ce823426d9f6b8e103f8744c0b980` PASS**：
+  - Full Release [#51940446489](https://github.com/tommylin15/janus-omniforge/actions/runs/51940446489) PASS → 0% Candidate（attempt 110）[#51941398507](https://github.com/tommylin15/janus-omniforge/actions/runs/51941398507) PASS → Auth Boundary（attempt 104）[#51941614590](https://github.com/tommylin15/janus-omniforge/actions/runs/51941614590) PASS → **Dev API 100% Promote（attempt 75）[#51941814560](https://github.com/tommylin15/janus-omniforge/actions/runs/51941814560) PASS**（Live `0050/overview` 已回傳 `"source": "moneydj"`）→ `jobs-baseline` [#51940450975](https://github.com/tommylin15/janus-omniforge/actions/runs/51940450975) PASS → **Dev 4 Jobs Rollout（attempt 93）[#51942018599](https://github.com/tommylin15/janus-omniforge/actions/runs/51942018599) PASS**（回退基準鎖定 `09ef7fbd` 精確 digests）。
+
 ## 2026-12-26｜MoneyDJ ETF 成分股權重與確定性快照差異公告上線（Dev API `3e81b18a`＋四支 Jobs `09ef7fbd` 與 `0050`/`0056` Live 實測 PASS）
 
 - [x] **MoneyDJ `Basic0007B` 唯讀實測與純 stdlib 解析＋確定性快照差異引擎（`3e81b18a` → `09ef7fbd`）**：
