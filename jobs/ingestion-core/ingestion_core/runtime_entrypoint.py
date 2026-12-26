@@ -303,9 +303,6 @@ def main() -> None:
             elif supplement_mode == "market-history":
                 from .market_history import run_market_history
                 result = run_market_history()
-            elif supplement_mode == "quality":
-                from .data_quality import run_quality
-                result = run_quality()
             elif supplement_mode in {"backfill", "daily"}:
                 from .data_supplement import run_backfill
                 demand_result = None

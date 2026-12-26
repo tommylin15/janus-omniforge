@@ -199,6 +199,17 @@ def test_beta_joins_same_intervals_and_short_history_is_missing():
 
 
 
+class Store:
+    def __init__(self): self.data = {}
+    def create(self, name, data, kind):
+        if name in self.data: return False
+        self.data[name] = data
+        return True
+    def read(self, name):
+        if name not in self.data: raise FileNotFoundError(name)
+        return self.data[name]
+
+
 def test_runtime_watch_only_held_only_overlap_off_market_and_exit(monkeypatch):
     stores = {"core": Store(), "mart": Store()}
     core = {"execution_id": "core-ex", "snapshot_id": "core", "datasets": source()}

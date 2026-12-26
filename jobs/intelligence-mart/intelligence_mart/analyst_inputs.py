@@ -57,6 +57,22 @@ def revenue_rows(rows, symbol, market):
     return output
 
 
+def _features(order, values, *, input_as_of, version, reasons=()):
+    clean = {key: number(values.get(key)) for key in order}
+    missing = [key for key, value in clean.items() if value is None]
+    return {
+        "feature_order": list(order),
+        "values": clean,
+        "missing_features": missing,
+        "input_as_of": input_as_of,
+        "feature_version": version,
+        "feature_ready": not missing,
+        "model_compatible": "NOT_VERIFIED",
+        "reasons": list(reasons),
+        "publication_authority": False,
+    }
+
+
 def _latest_ohlcv(rows, as_of):
     """Extract canonical market, latest trade date, and close in pure Python (no pandas)."""
     markets = set()
