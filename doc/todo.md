@@ -96,9 +96,9 @@
     - 非異動 dry `pg_dump` 於 `/var/lib/janus/tmp`：`112,550,682` B（`247.21s`、`pg_restore_list_ok=true`），`/tmp` 零增長（`320M` 可用）、`/var` 餘 `8.1G`。
     - 保留清理 `DRY_RUN_PASS` → `APPLY_PASS`：`daily 50→47`（-3）、`weekly 10→9`（-1）、`monthly 4→4`（回收 `341.6 MB`）。
     - 僅對帳 `2026-12-26` 後觸發未覆寫真實 **`janus-batch-controller-m84wm`**：`CONDITION_SUCCEEDED`（`1m7.28s`, `succeededCount=1`, `failedCount=0`, `tick_completed`, `chain_status="settled"`）；讀回確認 `ledger-backup/2026-12-26/00`=`succeeded`/`backup_retention_succeeded`、`2026-12-26`=`succeeded`/`112549790`/`succeeded`。
-- [ ] **待自然排程觀察（`PENDING_NATURAL_TICK`）**：
-  - `2026-12-26 22:30`（台北時間）週六維護（`iceberg-compaction`）：前次 `2026-12-19/22`（`janus-ingestion-core-q8sb7`）觸發 `iceberg_maintenance.py:506` `weekly_eod_core_catalog_changed` 防線（發生於 12/20 改排 22:30 前）；本週 `12-21`～`12-24` EOD 皆成功且 `12-25` 假日無寫入，未放寬防線，留待自然執行後觀察。
-  - `2026-12-27 00:30`（台北時間）自然 `ledger-backup` tick：驗證新版 `/var/lib/janus/tmp` 串流備份與保留清理自動完成（另註：VM `/tmp/tmp.YE6q2YhZai` 為未異動之既有殘留觀察項）。
+- [x] **自然排程實機驗收 PASS（2026-12-27 唯讀回讀 `#52097898168`）**：
+  - `2026-12-26 22:30` 週六維護鏈：`iceberg-compaction`、`stage-cleanup`、`mart-cleanup`、`core-cleanup` 全數 **`succeeded`**。
+  - `2026-12-27 00:30` 自然 `ledger-backup`：`succeeded`（`112,865,492` B、`backup_retention_succeeded`、耗時 2m09s），`12-27` 全日每 2 小時 `janus-batch-controller` ticks 皆 `CONDITION_SUCCEEDED`。
 
 ## 2026-12-24｜AI 洞察 v2 降本方案 B（分級路由＋無顯著變化跳過＋NT$3/日上限）實作、離線測試與 Dev 四支 Jobs Rollout PASS
 

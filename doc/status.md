@@ -22,9 +22,9 @@
 
 ## 待觀察與未完成項（詳見 [唯一 TODO](todo.md)）
 
-- `PENDING_NATURAL_TICK`：`2026-12-26 22:30` 週六 `iceberg-compaction` 與 `2026-12-27 00:30` 自然 `ledger-backup` tick。
-- `NOT_VERIFIED`：真實 Gemini API Key 隨選呼叫之單日 Token 費用收據（受 `TommyGeminiProject` NT$100 hardCap 限制）。
-- `USER_UAT_PENDING`：個人策略報告與隨選 AI 助理之 Owner 真人點擊驗收（CEO 批次已退場）。
+- `PENDING_NATURAL_TICK`（**2026-12-27 實機回讀 `#52097898168` 皆已自然跑完 PASS**）：`2026-12-26 22:30` 週六維護鏈（`iceberg-compaction`／`stage-cleanup`／`mart-cleanup`／`core-cleanup` 皆 `succeeded`）與 `2026-12-27 00:30` 自然 `ledger-backup`（`112,865,492` B，`backup_retention_succeeded`）皆已正常通過；目前僅剩跨交易日 MoneyDJ ETF 成分股快照差異公告（`announcements.items`）待下一個交易日（`12/28`）盤後自然觸發觀察。
+- `NOT_VERIFIED`：真實 Gemini API Key 隨選呼叫之單日 Token 費用收據（受 `TommyGeminiProject` NT$100 hardCap 限制，待 2027/01/01 額度重設）。
+- `USER_UAT_PENDING`：個股 ETF 成分股卡片、個人策略報告與隨選 AI 助理之 Owner 真人點擊驗收（CEO 批次已退場）。
 - **階段 3（待啟動）**：以同一份 `apps/user_app` 打包 Android 原生 APK。
 
 ## 歷史整理索引
