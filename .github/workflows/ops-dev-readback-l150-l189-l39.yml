@@ -1290,6 +1290,51 @@ jobs:
               print(f"::notice title=probe-moneydj-{sym}::{text[:3200]}")
           PY
 
+      - name: Probe exact Cloud Logging entries matching janus_batch_job_errors (read-only)
+        if: inputs.mode == 'probe-batch-error-logs'
+        run: |
+          python3 - <<'PY'
+          import json
+          import subprocess
+
+          FILTER = (
+              'resource.type="cloud_run_job" '
+              'AND resource.labels.job_name=("janus-ingestion-core" OR "janus-intelligence-mart" '
+              'OR "janus-batch-controller" OR "janus-private-pipeline") '
+              'AND (severity>=ERROR OR jsonPayload.alert_anomaly=true)'
+          )
+          proc = subprocess.run(
+              [
+                  "gcloud", "logging", "read", FILTER,
+                  "--project=gen-lang-client-0593591102",
+                  "--freshness=12h",
+                  "--limit=15",
+                  "--format=json",
+              ],
+              capture_output=True, text=True, timeout=60,
+          )
+          if proc.returncode != 0:
+              print(f"::notice title=probe-error-logs::gcloud_exit={proc.returncode} err={(proc.stderr or '')[:300]}")
+              raise SystemExit(1)
+          entries = json.loads(proc.stdout or "[]")
+          summary = []
+          for e in entries:
+              lbl = (e.get("resource") or {}).get("labels") or {}
+              elbl = e.get("labels") or {}
+              summary.append({
+                  "ts": e.get("timestamp"),
+                  "sev": e.get("severity"),
+                  "job": lbl.get("job_name"),
+                  "exec": elbl.get("run.googleapis.com/execution_name"),
+                  "log": (e.get("logName") or "").rsplit("/", 1)[-1],
+                  "text": str(e.get("textPayload") or "")[:300],
+                  "json": e.get("jsonPayload") if isinstance(e.get("jsonPayload"), dict) else None,
+              })
+          text = json.dumps({"count": len(summary), "entries": summary}, ensure_ascii=False, separators=(",", ":"))
+          for idx, i in enumerate(range(0, max(1, len(text)), 3000), 1):
+              print(f"::notice title=probe-error-logs-{idx}::{text[i:i+3000]}")
+          PY
+
       - name: Upload ops readback artifact
         if: always()
         uses: actions/upload-artifact@v4
