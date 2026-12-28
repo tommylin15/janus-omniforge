@@ -1,10 +1,10 @@
 {
   "intent": "verify-ghcr-candidate-boundary",
-  "sha": "33bb04724b949992fb11a449bdcf9aeddbbc86dd",
+  "sha": "c7f72d6cfc110f1f42b5b10b209c5cf48276f76a",
   "scope": "read-only",
   "no_gcp_mutation": true,
-  "purpose": "2026-12-28 fix(private-pipeline) portfolio_value_history_state.truncated NotNullViolation + Flutter market-hours timer guard (33bb0472): Release #52226027248 & 0% Candidate #52226762299 PASS; auth boundary check.",
-  "request_attempt": 106,
+  "purpose": "2026-12-28 fix(ingestion-core) batch_controller import sys + MarketVolumeAdapter non-JSON retry (c7f72d6c): Release #52320170814 & 0% Candidate #52321547252 PASS; auth boundary check.",
+  "request_attempt": 107,
   "personal_strategy_access_check": true,
   "market_index_quote_check": true
 }
