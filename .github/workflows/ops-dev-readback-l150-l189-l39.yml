@@ -1301,7 +1301,7 @@ jobs:
               'resource.type="cloud_run_job" '
               'AND resource.labels.job_name=("janus-ingestion-core" OR "janus-intelligence-mart" '
               'OR "janus-batch-controller" OR "janus-private-pipeline") '
-              'AND (severity>=ERROR OR jsonPayload.alert_anomaly=true)'
+              'AND (severity>=ERROR OR jsonPayload.alert_anomaly=true OR jsonPayload.status="failed")'
           )
           proc = subprocess.run(
               [
