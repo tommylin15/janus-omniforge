@@ -1,10 +1,10 @@
 {
   "intent": "verify-ghcr-candidate-boundary",
-  "sha": "f447f5c72d4d8d82c857f17f12d1d64d0778786a",
+  "sha": "33bb04724b949992fb11a449bdcf9aeddbbc86dd",
   "scope": "read-only",
   "no_gcp_mutation": true,
-  "purpose": "2026-12-26 batch-controller deadline continuation WARNING downgrade (f447f5c7): Release #51968046196 & 0% Candidate #51968926784 PASS; auth boundary check.",
-  "request_attempt": 105,
+  "purpose": "2026-12-28 fix(private-pipeline) portfolio_value_history_state.truncated NotNullViolation + Flutter market-hours timer guard (33bb0472): Release #52226027248 & 0% Candidate #52226762299 PASS; auth boundary check.",
+  "request_attempt": 106,
   "personal_strategy_access_check": true,
   "market_index_quote_check": true
 }
