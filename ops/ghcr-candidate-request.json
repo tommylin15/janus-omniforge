@@ -1,12 +1,12 @@
 {
   "intent": "dev-api-zero-traffic",
-  "sha": "33bb04724b949992fb11a449bdcf9aeddbbc86dd",
+  "sha": "c7f72d6cfc110f1f42b5b10b209c5cf48276f76a",
   "digest": "",
-  "release_run": "52226027248",
+  "release_run": "52320170814",
   "promotion": false,
   "scope": "janus-api-only",
   "allow_service_traffic_promotion": false,
   "allow_job_image_update": false,
-  "purpose": "2026-12-28 fix(private-pipeline) portfolio_value_history_state.truncated NotNullViolation + Flutter market-hours timer guard (33bb0472): Release #52226027248 PASS; deploy 0% candidate only.",
-  "request_attempt": 112
+  "purpose": "2026-12-28 fix(ingestion-core) batch_controller import sys + MarketVolumeAdapter non-JSON retry (c7f72d6c): Release #52320170814 PASS; deploy 0% candidate only.",
+  "request_attempt": 113
 }
