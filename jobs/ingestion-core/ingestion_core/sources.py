@@ -147,8 +147,18 @@ class MarketVolumeAdapter:
 
     def fetch(self, request: CollectionRequest) -> SourceResponse:
         url = self.url_builder(request) if self.url_builder else self.endpoint
-        raw = self.transport(url) if self.transport else ExchangeOhlcvAdapter._https(url)
-        document = _load_json_bytes(raw)
+        max_attempts = 1 if self.transport is not None else 3
+        raw = b""
+        document: Any = None
+        for attempt in range(max_attempts):
+            raw = self.transport(url) if self.transport else ExchangeOhlcvAdapter._https(url)
+            try:
+                document = _load_json_bytes(raw)
+                break
+            except json.JSONDecodeError:
+                if attempt + 1 >= max_attempts:
+                    raise
+                sleep(3.0 * (attempt + 1))
         if isinstance(document, list):
             records = document
             snapshot_date = None
