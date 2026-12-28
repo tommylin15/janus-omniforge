@@ -5,7 +5,7 @@
 ## 現役 Dev 上線基準（2026-12-26）
 
 - **Dev `janus-api`（100% 流量）**：`33bb0472`（Run `#52227190458` PASS；含 `portfolio_value_history_state.truncated` `NotNullViolation` 根因修補、Flutter 盤中 15 秒輪詢防護、MoneyDJ ETF `holdings.source` 透傳與 7 項資安／效能強化；前版可逆回退 `a604b9c3`）。
-- **Dev `shioaji-quote-proxy`（`asia-east1`）**：`052e8b64`（`/fetch` 逐跳重導向白名單驗證＋2 MB 串流上限，Run `#51895423536` PASS）。
+- **Dev `shioaji-quote-proxy`（`asia-east1`）**：`f32b66ac`（`/fetch` 逐跳重導向白名單驗證＋4 MB 串流上限修補櫃買 `dailyQuotes` 截斷，Run `#52327747051` PASS；實機補齊 `2026-12-28` 全 EOD 鏈 PASS）。
 - **Dev 四支盤後 Cloud Run Jobs**：`c7f72d6c`（Run `#52322301909` PASS；補齊 `batch_controller` `import sys` 與 `MarketVolumeAdapter` 非 JSON 退避重試 3 次、修補 `janus-private-pipeline` 重算佇列 `NOTNULLVIOLATION` 並補上 Telegram 失敗告警接線、常態 `pipeline deadline reached` 降級 `WARNING`、多通道 `janus-alert-bot-bundle` 告警與 MoneyDJ ETF 成分股管線；前版可逆回退 `33bb0472`）。
 - **盤後批次告警與巡檢**：GCP Cloud Monitoring Email 告警（`tommylin15@gmail.com`，Policy `4403311120149353584`，指標 `janus_batch_job_errors`）＋多通道 `janus-alert-bot-bundle`（Telegram `@tommylin15_bot` 實測 PASS、預留 LINE Messaging API）＋週一～五台灣時間 20:30 排程自動巡檢（`daily-batch-health-check.yml` 實測 `#51940442260` `OK`）。
 - **Dev `janus-ceo-analysis`**：**已於 2026-12-26 正式退場**（改由 4 大股市 Skill 隨選 AI 助理承接；歷史 `private.ceo_requests` 表與唯讀查詢端點保留不動）。
