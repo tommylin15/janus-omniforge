@@ -1390,6 +1390,42 @@ jobs:
           print(f"::notice title=replay-eod-today::{json.dumps({'status':'dispatched','target_date':target_s,'execution':name}, separators=(',',':'))}")
           PY
 
+      - name: Probe TPEx dailyQuotes & OpenAPI endpoints (read-only)
+        if: inputs.mode == 'probe-tpex-quotes'
+        run: |
+          python3 - <<'PY'
+          import json
+          from urllib.error import HTTPError
+          from urllib.request import Request, urlopen
+
+          URLS = {
+              "tpex_dailyQuotes_1228": "https://www.tpex.org.tw/www/zh-tw/afterTrading/dailyQuotes?date=2026/12/28&id=&response=json",
+              "tpex_dailyQuotes_1224": "https://www.tpex.org.tw/www/zh-tw/afterTrading/dailyQuotes?date=2026/12/24&id=&response=json",
+              "tpex_openapi_quotes": "https://www.tpex.org.tw/openapi/v1/tpex_mainboard_quotes",
+          }
+          out = {}
+          for key, url in URLS.items():
+              try:
+                  req = Request(url, headers={"User-Agent": "Mozilla/5.0 (compatible; Janus/1.0)", "Accept": "application/json,*/*"})
+                  with urlopen(req, timeout=20) as r:
+                      raw = r.read(200000)
+                      txt = raw.decode("utf-8", errors="replace")
+                      is_json = False
+                      sample = txt[:250]
+                      try:
+                          parsed = json.loads(txt.lstrip("\ufeff"))
+                          is_json = True
+                          sample = f"type={type(parsed).__name__} len={len(parsed)} keys={list(parsed.keys())[:5] if isinstance(parsed, dict) else (list(parsed[0].keys())[:6] if parsed and isinstance(parsed[0], dict) else None)}"
+                      except Exception as je:
+                          sample = f"non-json({type(je).__name__}): {txt[:200]}"
+                      out[key] = {"http": r.status, "len": len(raw), "is_json": is_json, "sample": sample}
+              except HTTPError as he:
+                  out[key] = {"http": he.code, "err": str(he)[:150]}
+              except Exception as exc:
+                  out[key] = {"err": f"{type(exc).__name__}: {str(exc)[:150]}"}
+          print(f"::notice title=probe-tpex-quotes::{json.dumps(out, ensure_ascii=False, separators=(',',':'))[:3200]}")
+          PY
+
       - name: Upload ops readback artifact
         if: always()
         uses: actions/upload-artifact@v4
