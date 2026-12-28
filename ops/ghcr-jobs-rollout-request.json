@@ -2,15 +2,15 @@
   "intent": "approved-dev-ghcr-jobs-rollout",
   "approved": true,
   "scope": "existing-dev-four-jobs",
-  "sha": "f447f5c72d4d8d82c857f17f12d1d64d0778786a",
-  "release_run": "51968046196",
+  "sha": "33bb04724b949992fb11a449bdcf9aeddbbc86dd",
+  "release_run": "52226027248",
   "rollback_mode": "reversible_ghcr",
   "accept_no_old_image_rollback": false,
   "rollback_images": {
-    "janus-private-pipeline": "ghcr.io/tommylin15/janus-private-pipeline@sha256:40957a25a88291c824e79503e74321c26e159650461eafcdab793595328a13df",
-    "janus-intelligence-mart": "ghcr.io/tommylin15/janus-intelligence-mart@sha256:3c79a2b5a3f0effacc1b292743ed0ef2588e371078f2cf580de4c0e8d473ca18",
-    "janus-ingestion-core": "ghcr.io/tommylin15/janus-ingestion-core@sha256:8228217e5cd1021309fdbff39349477eed6427bedf3dfa4ee3220837a4a70690",
-    "janus-batch-controller": "ghcr.io/tommylin15/janus-ingestion-core@sha256:8228217e5cd1021309fdbff39349477eed6427bedf3dfa4ee3220837a4a70690"
+    "janus-private-pipeline": "ghcr.io/tommylin15/janus-private-pipeline@sha256:167d92043b70c026c860744b9e6219b38ef87ac7a9db0878f99afd936cebfe12",
+    "janus-intelligence-mart": "ghcr.io/tommylin15/janus-intelligence-mart@sha256:f9ed9fd42726635c84ff49692e54e73c4362b1884b6dc8c808e3ac508459a7df",
+    "janus-ingestion-core": "ghcr.io/tommylin15/janus-ingestion-core@sha256:bbf46eceadb6f613674c221df33e95101b277e12658e4be480cc2d760cd6243e",
+    "janus-batch-controller": "ghcr.io/tommylin15/janus-ingestion-core@sha256:bbf46eceadb6f613674c221df33e95101b277e12658e4be480cc2d760cd6243e"
   },
   "rollback_config_hashes": {
     "janus-private-pipeline": "23e6449577d7db081cd416824a60d25bb90c3253f762843d68b4f17deabd4a6f",
@@ -18,15 +18,15 @@
     "janus-ingestion-core": "ebd88ff9aabca00b8f248473ea2b3f16a908be4a463333e3e1535a2c66ad8863",
     "janus-batch-controller": "2a12f1d6ae5d2dc3dc3c208b12bfc1e32e2ac87f02ff68462a935bc056b19acc"
   },
-  "auth_boundary_run": "51969158374",
-  "request_attempt": 94,
+  "auth_boundary_run": "52226976827",
+  "request_attempt": 95,
   "safety": "保留單一兩小時Scheduler、共同Git-ref lease、全分頁在途fence、8次唯讀canary與固定映像失敗回復；只更新映像，完整Job設定hash維持不變。",
-  "authorization": "User 2026-12-26 explicitly approved downgrading scheduled batch-controller pipeline deadline continuation from ERROR alert to WARNING on existing Dev four Jobs (f447f5c7).",
+  "authorization": "User 2026-12-28 explicitly requested fixing repeating janus-private-pipeline NotNullViolation alerts and deploying to Dev four Jobs (33bb0472).",
   "rollback_source_shas": {
-    "janus-private-pipeline": "a604b9c3059ce823426d9f6b8e103f8744c0b980",
-    "janus-intelligence-mart": "a604b9c3059ce823426d9f6b8e103f8744c0b980",
-    "janus-ingestion-core": "a604b9c3059ce823426d9f6b8e103f8744c0b980",
-    "janus-batch-controller": "a604b9c3059ce823426d9f6b8e103f8744c0b980"
+    "janus-private-pipeline": "f447f5c72d4d8d82c857f17f12d1d64d0778786a",
+    "janus-intelligence-mart": "f447f5c72d4d8d82c857f17f12d1d64d0778786a",
+    "janus-ingestion-core": "f447f5c72d4d8d82c857f17f12d1d64d0778786a",
+    "janus-batch-controller": "f447f5c72d4d8d82c857f17f12d1d64d0778786a"
   },
-  "purpose": "2026-12-26 batch-controller deadline continuation WARNING downgrade (f447f5c7) rollout on existing Dev four Jobs (Release #51968046196, Candidate #51968926784, Auth Boundary #51969158374 PASS). Rollback images pinned to a604b9c3 exact GHCR digests (#51968050192) with existing config hashes preserved."
+  "purpose": "2026-12-28 fix(private-pipeline) portfolio_value_history_state.truncated NotNullViolation (33bb0472) rollout on existing Dev four Jobs (Release #52226027248, Candidate #52226762299, Auth Boundary #52226976827, API 100% Promote #52227190458 PASS). Rollback images pinned to f447f5c7 exact GHCR digests (#52224694465) with existing config hashes preserved."
 }
