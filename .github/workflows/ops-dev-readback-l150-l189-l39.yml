@@ -1333,6 +1333,31 @@ jobs:
           text = json.dumps({"count": len(summary), "entries": summary}, ensure_ascii=False, separators=(",", ":"))
           for idx, i in enumerate(range(0, max(1, len(text)), 3000), 1):
               print(f"::notice title=probe-error-logs-{idx}::{text[i:i+3000]}")
+          if summary and summary[0].get("exec"):
+              ex_name = summary[0]["exec"]
+              p2 = subprocess.run(
+                  [
+                      "gcloud", "logging", "read",
+                      f'resource.type="cloud_run_job" AND labels."run.googleapis.com/execution_name"="{ex_name}"',
+                      "--project=gen-lang-client-0593591102",
+                      "--freshness=12h",
+                      "--limit=20",
+                      "--format=json",
+                  ],
+                  capture_output=True, text=True, timeout=45,
+              )
+              if p2.returncode == 0:
+                  lines = [
+                      {
+                          "ts": x.get("timestamp"),
+                          "sev": x.get("severity"),
+                          "text": str(x.get("textPayload") or "")[:300],
+                          "json": x.get("jsonPayload") if isinstance(x.get("jsonPayload"), dict) else None,
+                      }
+                      for x in json.loads(p2.stdout or "[]")
+                  ]
+                  t2 = json.dumps({"exec": ex_name, "lines": lines}, ensure_ascii=False, separators=(",", ":"))
+                  print(f"::notice title=probe-exec-detail::{t2[:3200]}")
           PY
 
       - name: Upload ops readback artifact
