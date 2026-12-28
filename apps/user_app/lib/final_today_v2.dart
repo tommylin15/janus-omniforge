@@ -90,7 +90,7 @@ class _FinalTodayPageState extends State<FinalTodayPage> with WidgetsBindingObse
     // explicit user retry, never by the 60s quote timer. PG still limits 3/day
     // and enforces its cross-reader 30-minute cooldown.
     if (!widget.active || !foreground || todayTab != 0) return;
-    final taipei = DateTime.now().toUtc().add(const Duration(hours: 8));
+    final taipei = _now().toUtc().add(const Duration(hours: 8));
     final minute = taipei.hour * 60 + taipei.minute;
     if (taipei.weekday > 5 || minute < 560) return;
     final day = '${taipei.year}-${taipei.month}-${taipei.day}';

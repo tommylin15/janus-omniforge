@@ -77,7 +77,7 @@ class _FinalWatchlistPageState extends State<FinalWatchlistPage>
   }
 
   Future<void> refreshLiveQuotes({bool silent = false}) async {
-    if (quoteBusy) return;
+    if (quoteBusy || (silent && lastGoodData == null)) return;
     setState(() => quoteBusy = true);
     try {
       final response = await widget.api
