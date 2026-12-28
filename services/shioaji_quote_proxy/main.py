@@ -553,7 +553,7 @@ def fetch_external_intel(req: IntelFetchRequest) -> Dict[str, Any]:
                 req_headers[k] = v
 
     timeout_sec = max(2.0, min(25.0, float(req.timeout or 12.0)))
-    max_body_bytes = 2_000_000
+    max_body_bytes = 4_000_000
     max_redirects = 3
     current_url = raw_url
     current_host = host
