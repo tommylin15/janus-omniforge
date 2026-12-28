@@ -2076,7 +2076,7 @@ class PostgresWorkspaceRepository:
                         str(row.get("snapshot_id") or ""),
                         str(row.get("currency") or "TWD"),
                         row.get("market_value"),
-                        row.get("cost_basis"),
+                        row.get("cost_basis") if row.get("cost_basis") is not None else "0",
                         row.get("cash_balance"),
                         str(row.get("cash_status") or "unavailable"),
                         str(row.get("status") or "partial"),
@@ -2119,10 +2119,10 @@ class PostgresWorkspaceRepository:
                                private.portfolio_value_history_state.synced_change_version,
                                EXCLUDED.synced_change_version
                            ),
-                           truncated = COALESCE(
-                               EXCLUDED.truncated,
-                               private.portfolio_value_history_state.truncated
-                           ),
+                           truncated = CASE
+                               WHEN %s THEN EXCLUDED.truncated
+                               ELSE private.portfolio_value_history_state.truncated
+                           END,
                            last_checked_at = now(),
                            updated_at = now()""",
                     (
@@ -2131,7 +2131,8 @@ class PostgresWorkspaceRepository:
                         synced_through,
                         int(synced_ledger_version or 0),
                         int(synced_change_version or 0),
-                        truncated,
+                        bool(truncated) if truncated is not None else False,
+                        truncated is not None,
                     ),
                 )
 

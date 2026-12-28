@@ -121,4 +121,9 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as error:
+        from packages.alert_notifier import notify_batch_failure
+        notify_batch_failure("private-pipeline", "private_pipeline_runtime", error)
+        raise

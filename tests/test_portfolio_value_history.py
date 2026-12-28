@@ -353,3 +353,41 @@ def test_private_pipeline_write_through_guards_non_uuid_owner():
     assert calls[0][2]["synced_through"] == date(2026, 10, 23)
     assert calls[0][2]["synced_ledger_version"] == 4
     assert calls[0][2]["synced_change_version"] == 7
+
+
+def test_upsert_portfolio_value_history_daily_never_passes_null_truncated():
+    from contextlib import contextmanager
+    from uuid import UUID
+    from services.api.repository import PostgresWorkspaceRepository
+
+    executed = []
+
+    class FakeConn:
+        def execute(self, sql, params):
+            executed.append((sql, params))
+
+    repo = PostgresWorkspaceRepository.__new__(PostgresWorkspaceRepository)
+
+    @contextmanager
+    def fake_conn():
+        yield FakeConn()
+
+    repo._connection = fake_conn  # type: ignore[method-assign]
+    owner = UUID("00000000-0000-0000-0000-000000000030")
+    repo.upsert_portfolio_value_history_daily(
+        owner,
+        [{"date": "2026-12-28", "ledger_version": 5, "change_version": 2, "cost_basis": None}],
+        synced_through=date(2026, 12, 28),
+        synced_ledger_version=5,
+        synced_change_version=2,
+        truncated=None,
+    )
+    assert len(executed) == 2
+    daily_sql, daily_params = executed[0]
+    state_sql, state_params = executed[1]
+    assert "portfolio_value_history_daily" in daily_sql
+    assert daily_params[7] == "0"
+    assert "portfolio_value_history_state" in state_sql
+    assert state_params[5] is False  # NOT NULL boolean column never receives None
+    assert state_params[6] is False  # explicit truncated flag is False -> preserves existing on conflict
+
