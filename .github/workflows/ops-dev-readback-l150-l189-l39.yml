@@ -1360,6 +1360,36 @@ jobs:
                   print(f"::notice title=probe-exec-detail::{t2[:3200]}")
           PY
 
+      - name: Trigger controlled EOD replay on janus-batch-controller (2026-12-28 / latest completed day)
+        if: inputs.mode == 'replay-eod-today'
+        run: |
+          python3 - <<'PY'
+          from datetime import datetime, timedelta, timezone
+          import json
+          import subprocess
+
+          taipei = datetime.now(timezone(timedelta(hours=8)))
+          target = taipei.date() if taipei.hour >= 23 else (taipei.date() - timedelta(days=1))
+          target_s = target.isoformat()
+          proc = subprocess.run(
+              [
+                  "gcloud", "run", "jobs", "execute", "janus-batch-controller",
+                  "--project=gen-lang-client-0593591102",
+                  "--region=us-central1",
+                  f"--update-env-vars=BATCH_ACCEPTANCE_GROUP=eod,BATCH_ACCEPTANCE_DATE={target_s}",
+                  "--async",
+                  "--format=json",
+              ],
+              capture_output=True, text=True, timeout=60,
+          )
+          if proc.returncode != 0:
+              print(f"::notice title=replay-eod-today::failed exit={proc.returncode} err={(proc.stderr or '')[:300]}")
+              raise SystemExit(1)
+          data = json.loads(proc.stdout or "{}")
+          name = (data.get("metadata") or {}).get("name") or data.get("name")
+          print(f"::notice title=replay-eod-today::{json.dumps({'status':'dispatched','target_date':target_s,'execution':name}, separators=(',',':'))}")
+          PY
+
       - name: Upload ops readback artifact
         if: always()
         uses: actions/upload-artifact@v4
