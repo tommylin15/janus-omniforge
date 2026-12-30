@@ -1706,7 +1706,7 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
                   .entries)
                 ChoiceChip(
                   key: Key(
-                    'visual-tab-${entry.key.replaceAll('_', '-')}',
+                    'visual-tab-${entry.key.endsWith('_river') ? entry.key.replaceAll('_', '-') : entry.key}',
                   ),
                   label: Text(entry.value),
                   selected: selectedVisual == entry.key,
