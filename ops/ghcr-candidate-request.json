@@ -1,12 +1,12 @@
 {
   "intent": "dev-api-zero-traffic",
-  "sha": "6ec688e29b5991cc0496de5d723d4985e711b209",
+  "sha": "0707842fe6ea534bf5399ce898894368fa4a104a",
   "digest": "",
-  "release_run": "52673964049",
+  "release_run": "52745292757",
   "promotion": false,
   "scope": "janus-api-only",
   "allow_service_traffic_promotion": false,
   "allow_job_image_update": false,
-  "purpose": "2026-12-30 feat(charts) smooth cubic pastel P/E, P/B & Yield river charts + default valuation tab to P/E river (6ec688e2): Release #52673964049 PASS; deploy 0% candidate only.",
-  "request_attempt": 115
+  "purpose": "2026-12-30 feat(portfolio-report) broad sector classification allocation tab (0707842f): Release #52745292757 PASS; deploy 0% candidate only.",
+  "request_attempt": 116
 }
