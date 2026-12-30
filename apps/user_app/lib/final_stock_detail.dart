@@ -410,6 +410,9 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
     if (overview['safety_v1'] is Map) {
       values['safety-v1'] = fvMap(overview['safety_v1']);
     }
+    if (overview['valuation_v1'] is Map) {
+      values['valuation-v1'] = fvMap(overview['valuation_v1']);
+    }
     if (overview['etf_profile_v1'] is Map) {
       values['etf-profile-v1'] = fvMap(overview['etf_profile_v1']);
     }
@@ -1240,6 +1243,11 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
                   style: const TextStyle(color: fvInk, fontSize: 12, fontWeight: FontWeight.w700),
                 ),
               ],
+            ),
+            const SizedBox(height: 3),
+            Text(
+              '日K／技術指標基準日：${latestBar.day.toIso8601String().substring(0, 10)}',
+              style: const TextStyle(color: fvMuted, fontSize: 10),
             ),
             const SizedBox(height: 10),
           ],
@@ -2162,6 +2170,10 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
                                   financialRatios: fvMap(detailV2['financial_ratios_v1']),
                                   conferences: fvMap(detailV2['investor_conferences_v1']),
                                   safety: fvMap(values['safety-v1']),
+                                  peerPe: fvMap(detailV2['peer_pe']),
+                                  valuation: fvMap(values['valuation-v1']),
+                                  dividends: fvMap(values['dividends-v1']),
+                                  priceAsOfDate: fvText(header['trade_date'], missing: ''),
                                   latestClose: latestCloseNum,
                                 )
                         else

@@ -1111,6 +1111,11 @@ def create_app(repository: Any | None = None, store: Any | None = None,
                 "schema_version": "etf-profile.v1",
                 "symbol": normalized,
                 "name": header.get("stock_name") or normalized,
+                "as_of_date": (
+                    (pub_etf.get("as_of_date") if pub_etf else None)
+                    or pub_holdings.get("as_of_date")
+                    or prof.get("as_of_date")
+                ),
                 "data_status": "available" if pub_etf else "partial",
                 "strategy": {
                     "tracking_index": pub_strategy.get("tracking_index"),
@@ -1134,6 +1139,41 @@ def create_app(repository: Any | None = None, store: Any | None = None,
                 },
             }
 
+        valuation_v1: dict[str, Any] | None = None
+        if not is_etf:
+            peer_pe_obj = detail_v2.get("peer_pe") if isinstance(detail_v2, dict) and isinstance(detail_v2.get("peer_pe"), dict) else {}
+            pe_ratio_val = peer_pe_obj.get("symbol_pe")
+            pe_as_of = peer_pe_obj.get("as_of_date")
+            pe_source = "peer_pe_v1" if pe_ratio_val is not None else None
+            if pe_ratio_val is None:
+                visual_reader = getattr(query_core, "visual_series", None)
+                if callable(visual_reader):
+                    try:
+                        pe_series = visual_reader(normalized, "pe", limit=2)
+                        pts = pe_series.get("points") if isinstance(pe_series, dict) else None
+                        if isinstance(pts, list):
+                            for pt in reversed(pts):
+                                if not isinstance(pt, dict) or pt.get("value") is None:
+                                    continue
+                                try:
+                                    v = float(pt["value"])
+                                except (TypeError, ValueError):
+                                    continue
+                                if v > 0:
+                                    pe_ratio_val = round(v, 2)
+                                    pe_as_of = pt.get("date") or pe_series.get("data_as_of")
+                                    pe_source = "valuation_series"
+                                    break
+                    except (QueryValidationError, RuntimeError):
+                        pass
+            if pe_ratio_val is not None or pe_as_of is not None:
+                valuation_v1 = {
+                    "schema_version": "valuation-latest.v1",
+                    "pe_ratio": pe_ratio_val,
+                    "as_of_date": pe_as_of,
+                    "source": pe_source,
+                }
+
         return jsonable_encoder({
             "schema_version": "stock-overview.v1",
             "symbol": normalized,
@@ -1142,6 +1182,7 @@ def create_app(repository: Any | None = None, store: Any | None = None,
             "price_day": price_day,
             "dividends_v1": dividends_v1,
             "safety_v1": safety_v1,
+            "valuation_v1": valuation_v1,
             "etf_profile_v1": etf_profile_v1,
         })
 

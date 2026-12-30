@@ -310,11 +310,11 @@ class FvDividendTab extends StatelessWidget {
                 ),
               ),
             ),
-          const Padding(
-            padding: EdgeInsets.fromLTRB(12, 8, 12, 12),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
             child: Text(
-              '來源：TWSE/TPEx 官方除權息紀錄與已發布日 K（以除息前一日收盤價認定填息）。',
-              style: TextStyle(color: fvMuted, fontSize: 10.5),
+              '資料基準日：${fvText(dividends['as_of_date'])} · 來源：TWSE/TPEx 官方除權息紀錄與已發布日 K（以除息前一日收盤價認定填息）。',
+              style: const TextStyle(color: fvMuted, fontSize: 10.5),
             ),
           ),
         ],
@@ -361,6 +361,10 @@ class FvCompanyProfileTable extends StatelessWidget {
     required this.financialRatios,
     required this.conferences,
     required this.safety,
+    this.peerPe = const <String, dynamic>{},
+    this.valuation = const <String, dynamic>{},
+    this.dividends = const <String, dynamic>{},
+    this.priceAsOfDate,
     this.latestClose,
     super.key,
   });
@@ -369,6 +373,10 @@ class FvCompanyProfileTable extends StatelessWidget {
   final Map<String, dynamic> financialRatios;
   final Map<String, dynamic> conferences;
   final Map<String, dynamic> safety;
+  final Map<String, dynamic> peerPe;
+  final Map<String, dynamic> valuation;
+  final Map<String, dynamic> dividends;
+  final String? priceAsOfDate;
   final double? latestClose;
 
   @override
@@ -400,21 +408,80 @@ class FvCompanyProfileTable extends StatelessWidget {
     final pb = (latestClose != null && bvps != null && bvps > 0)
         ? (latestClose! / bvps)
         : null;
+    final peerPeNum = fvNumber(peerPe['symbol_pe']);
+    final valPeNum = fvNumber(valuation['pe_ratio']);
+    final pe = (peerPeNum != null && peerPeNum > 0)
+        ? peerPeNum
+        : ((valPeNum != null && valPeNum > 0) ? valPeNum : null);
     final yieldCheck = fvRows(safety['checks'])
         .map(fvMap)
         .firstWhere((c) => c['rule_id'] == 'cash_yield_gt_4', orElse: () => {});
     final yieldText = fvText(yieldCheck['display_value'], missing: '—');
 
-    final rows = <(String, String)>[
-      ('產業', fvText(profile['industry_name'])),
-      ('營業項目', fvText(profile['business_summary'], missing: '—')),
-      ('上市/上櫃', marketLabel),
-      ('上市上櫃年數', yearsListed),
-      ('股本', capitalYi),
-      ('市值', marketCapYi),
-      ('淨值', bvps == null ? '—' : '${bvps.toStringAsFixed(2)} 元'),
-      ('股價淨值比', pb == null ? '—' : '${pb.toStringAsFixed(2)} 倍'),
-      ('最新殖利率', yieldText),
+    final profileAsOf = fvText(profile['as_of_date'], missing: '');
+    final priceAsOf = fvText(priceAsOfDate, missing: '');
+    final peAsOf = fvText(peerPe['as_of_date'], missing: '').isNotEmpty
+        ? fvText(peerPe['as_of_date'], missing: '')
+        : fvText(valuation['as_of_date'], missing: '');
+    final finPeriod = fvText(latestRatio['period'], missing: '');
+    final finAsOf = fvText(financialRatios['as_of_date'], missing: '');
+    final divAsOf = fvText(dividends['as_of_date'], missing: '').isNotEmpty
+        ? fvText(dividends['as_of_date'], missing: '')
+        : fvText(safety['as_of_date'], missing: '');
+    final pbDateHint = [
+      if (priceAsOf.isNotEmpty) priceAsOf,
+      if (finPeriod.isNotEmpty) finPeriod,
+    ].join(' / ');
+    final yieldDateHint = priceAsOf.isNotEmpty
+        ? '基準日 $priceAsOf'
+        : (divAsOf.isNotEmpty ? '基準日 $divAsOf' : '');
+
+    final rows = <(String, String, String)>[
+      ('產業', fvText(profile['industry_name']), ''),
+      ('營業項目', fvText(profile['business_summary'], missing: '—'), ''),
+      ('上市/上櫃', marketLabel, ''),
+      (
+        '上市上櫃年數',
+        yearsListed,
+        listingRaw.isNotEmpty ? '$listingRaw 掛牌' : '',
+      ),
+      (
+        '股本',
+        capitalYi,
+        profileAsOf.isNotEmpty ? '基準日 $profileAsOf' : '',
+      ),
+      (
+        '市值',
+        marketCapYi,
+        priceAsOf.isNotEmpty ? '收盤日 $priceAsOf' : '',
+      ),
+      (
+        '本益比',
+        pe == null ? '—' : '${pe.toStringAsFixed(2)} 倍',
+        peAsOf.isNotEmpty ? '基準日 $peAsOf' : '',
+      ),
+      (
+        '淨值',
+        bvps == null ? '—' : '${bvps.toStringAsFixed(2)} 元',
+        finPeriod.isNotEmpty
+            ? '財報 $finPeriod'
+            : (finAsOf.isNotEmpty ? '基準日 $finAsOf' : ''),
+      ),
+      (
+        '股價淨值比',
+        pb == null ? '—' : '${pb.toStringAsFixed(2)} 倍',
+        pbDateHint,
+      ),
+      ('最新殖利率', yieldText, yieldDateHint),
+    ];
+
+    final baselineParts = <String>[
+      if (profileAsOf.isNotEmpty) '基本資料 $profileAsOf',
+      if (priceAsOf.isNotEmpty) '股價 $priceAsOf',
+      if (peAsOf.isNotEmpty) '本益比 $peAsOf',
+      if (finPeriod.isNotEmpty || finAsOf.isNotEmpty)
+        '財報 ${finPeriod.isNotEmpty ? finPeriod : finAsOf}${finPeriod.isNotEmpty && finAsOf.isNotEmpty ? '（同步 $finAsOf）' : ''}',
+      if (divAsOf.isNotEmpty) '股利 $divAsOf',
     ];
     final confEvents = fvRows(conferences['events']).map(fvMap).toList();
 
@@ -429,19 +496,36 @@ class FvCompanyProfileTable extends StatelessWidget {
             border: Border.all(color: _borderLight),
           ),
           child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               for (var i = 0; i < rows.length; i++) ...[
                 if (i > 0) const Divider(height: 1, color: _borderLight),
                 Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       SizedBox(
-                        width: 112,
-                        child: Text(
-                          rows[i].$1,
-                          style: const TextStyle(color: fvMuted, fontSize: 13),
+                        width: 122,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              rows[i].$1,
+                              style: const TextStyle(color: fvMuted, fontSize: 13),
+                            ),
+                            if (rows[i].$3.isNotEmpty) ...[
+                              const SizedBox(height: 2),
+                              Text(
+                                rows[i].$3,
+                                style: const TextStyle(
+                                  color: fvMuted,
+                                  fontSize: 10,
+                                  height: 1.2,
+                                ),
+                              ),
+                            ],
+                          ],
                         ),
                       ),
                       Expanded(
@@ -456,6 +540,21 @@ class FvCompanyProfileTable extends StatelessWidget {
                         ),
                       ),
                     ],
+                  ),
+                ),
+              ],
+              if (baselineParts.isNotEmpty) ...[
+                const Divider(height: 1, color: _borderLight),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 9, 14, 11),
+                  child: Text(
+                    '各類資料基準日：${baselineParts.join(' · ')}',
+                    key: const Key('stock-profile-baseline-dates'),
+                    style: const TextStyle(
+                      color: fvMuted,
+                      fontSize: 10,
+                      height: 1.45,
+                    ),
                   ),
                 ),
               ],
@@ -625,6 +724,19 @@ class FvEtfProfileView extends StatelessWidget {
                 const Text(
                   '官方追蹤指數與選股策略待接入盤後同步（來源：TWSE t187ap47_L／投信官方）。',
                   style: TextStyle(color: fvMuted, fontSize: 11.5, height: 1.4),
+                ),
+              ],
+              if (fvText(etfProfile['as_of_date'], missing: '').isNotEmpty ||
+                  fvText(dividends['as_of_date'], missing: '').isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Text(
+                  '資料基準日：${[
+                    if (fvText(etfProfile['as_of_date'], missing: '').isNotEmpty)
+                      '基本資料 ${fvText(etfProfile['as_of_date'])}',
+                    if (fvText(dividends['as_of_date'], missing: '').isNotEmpty)
+                      '股利 ${fvText(dividends['as_of_date'])}',
+                  ].join(' · ')}',
+                  style: const TextStyle(color: fvMuted, fontSize: 10),
                 ),
               ],
             ],

@@ -467,7 +467,7 @@ class FvFinancialRatiosCard extends StatelessWidget {
           ),
           const SizedBox(height: 6),
           Text(
-            fvText(ratios['basis_note'], missing: '來源：TWSE/TPEx 官方 OpenAPI 損益與資產負債表'),
+            '${fvText(ratios['as_of_date'], missing: '').isNotEmpty ? '基準日 ${fvText(ratios['as_of_date'])} · ' : ''}${fvText(ratios['basis_note'], missing: '來源：TWSE/TPEx 官方 OpenAPI 損益與資產負債表')}',
             style: const TextStyle(color: fvMuted, fontSize: 10),
           ),
         ],

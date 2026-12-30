@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:janus_user_app/final_stock_detail.dart';
 import 'package:janus_user_app/model_timeline.dart';
+import 'package:janus_user_app/stock_detail_sections.dart';
 import 'final_visual_test.dart' show FinalFakeApi, stockSection, stockScroll;
 
 Map<String, dynamic> timeline() => {
@@ -216,6 +217,97 @@ void main() {
         api.reads.where((p) => p.contains('/notes?') || p.contains('/events/')),
         isEmpty);
     expect(api.posts, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('FvCompanyProfileTable shows PE ratio and small baseline dates',
+      (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: FvCompanyProfileTable(
+              profile: {
+                'industry_name': '半導體業',
+                'business_summary': '晶圓代工',
+                'market': 'TWSE',
+                'listing_date': '1994-09-05',
+                'paid_in_capital_twd': 259330000000,
+                'issued_shares': 25933000000,
+                'as_of_date': '2026-12-26',
+              },
+              financialRatios: {
+                'as_of_date': '2026-11-15',
+                'latest': {
+                  'period': '2026Q3',
+                  'book_value_per_share': 156.8,
+                },
+              },
+              conferences: {'events': []},
+              safety: {
+                'as_of_date': '2026-12-28',
+                'checks': [
+                  {
+                    'rule_id': 'cash_yield_gt_4',
+                    'display_value': '1.65%',
+                    'status': 'fail',
+                  },
+                ],
+              },
+              peerPe: {
+                'symbol_pe': 24.5,
+                'as_of_date': '2026-12-28',
+              },
+              dividends: {
+                'as_of_date': '2026-12-28',
+              },
+              priceAsOfDate: '2026-12-28',
+              latestClose: 1100.0,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('本益比'), findsOneWidget);
+    expect(find.text('24.50 倍'), findsOneWidget);
+    expect(find.text('財報 2026Q3'), findsOneWidget);
+    expect(find.text('收盤日 2026-12-28'), findsOneWidget);
+    final baselineFinder = find.byKey(const Key('stock-profile-baseline-dates'));
+    expect(baselineFinder, findsOneWidget);
+    final baselineText = tester.widget<Text>(baselineFinder);
+    expect(baselineText.data, contains('基本資料 2026-12-26'));
+    expect(baselineText.data, contains('本益比 2026-12-28'));
+    expect(baselineText.data, contains('財報 2026Q3（同步 2026-11-15）'));
+    expect(baselineText.style?.fontSize, lessThanOrEqualTo(10.5));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('FvCompanyProfileTable falls back to valuation PE when peerPe empty',
+      (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: FvCompanyProfileTable(
+              profile: {'industry_name': '電子零組件', 'market': 'TPEX'},
+              financialRatios: {},
+              conferences: {},
+              safety: {},
+              valuation: {'pe_ratio': 18.65, 'as_of_date': '2026-12-28'},
+              priceAsOfDate: '2026-12-28',
+              latestClose: 100.0,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('本益比'), findsOneWidget);
+    expect(find.text('18.65 倍'), findsOneWidget);
+    expect(find.textContaining('本益比 2026-12-28'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

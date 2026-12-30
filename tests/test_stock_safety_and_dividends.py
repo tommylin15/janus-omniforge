@@ -122,6 +122,10 @@ def test_stock_overview_endpoint_aggregates_all_sections() -> None:
                  "open": "100", "high": "102", "low": "99", "close": "100", "volume_shares": "1000"}
                 for i in range(5)
             ]
+        if dataset == "valuation":
+            return [
+                {"symbol": symbol, "observed_date": "2026-07-13", "pe_ratio": "18.65", "pb_ratio": "2.40"},
+            ]
         return []
 
     def fake_detail_v2(symbol):
@@ -175,6 +179,10 @@ def test_stock_overview_endpoint_aggregates_all_sections() -> None:
     assert body["safety_v1"]["schema_version"] == "safety-assessment.v1"
     assert body["safety_v1"]["total_count"] == 7
     assert body["safety_v1"]["passed_count"] >= 3
+    assert body["valuation_v1"]["schema_version"] == "valuation-latest.v1"
+    assert body["valuation_v1"]["pe_ratio"] == 18.65
+    assert body["valuation_v1"]["as_of_date"] == "2026-07-13"
+    assert body["valuation_v1"]["source"] == "valuation_series"
     assert body["etf_profile_v1"] is None
 
 
