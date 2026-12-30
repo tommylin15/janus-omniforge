@@ -1,12 +1,12 @@
 {
   "intent": "dev-api-zero-traffic",
-  "sha": "0707842fe6ea534bf5399ce898894368fa4a104a",
+  "sha": "a7664bcb7f2fd2ad5446c864c23b686a61f12e4e",
   "digest": "",
-  "release_run": "52745292757",
+  "release_run": "52752554214",
   "promotion": false,
   "scope": "janus-api-only",
   "allow_service_traffic_promotion": false,
   "allow_job_image_update": false,
-  "purpose": "2026-12-30 feat(portfolio-report) broad sector classification allocation tab (0707842f): Release #52745292757 PASS; deploy 0% candidate only.",
-  "request_attempt": 116
+  "purpose": "2026-12-30 fix(portfolio-report) query stock industries via publication DB role janus_public_api (a7664bcb): Release #52752554214 PASS; deploy 0% candidate only.",
+  "request_attempt": 117
 }
