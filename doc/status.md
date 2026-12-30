@@ -1,10 +1,10 @@
 # Janus 目前狀態入口
 
-更新：2026-12-26。本頁只做狀態總覽與導航；詳細交付收據、殘項與下一步集中維護在 [唯一 TODO](todo.md)，避免多處複製造成版本衝突。
+更新：2026-12-30。本頁只做狀態總覽與導航；詳細交付收據、殘項與下一步集中維護在 [唯一 TODO](todo.md)，避免多處複製造成版本衝突。
 
-## 現役 Dev 上線基準（2026-12-26）
+## 現役 Dev 上線基準（2026-12-30）
 
-- **Dev `janus-api`（100% 流量）**：`33bb0472`（Run `#52227190458` PASS；含 `portfolio_value_history_state.truncated` `NotNullViolation` 根因修補、Flutter 盤中 15 秒輪詢防護、MoneyDJ ETF `holdings.source` 透傳與 7 項資安／效能強化；前版可逆回退 `a604b9c3`）。
+- **Dev `janus-api`（100% 流量）**：`dc1f4e3d`（Run `#52668376435` PASS；個股「基本資料」分頁新增本益比與各類資訊小字資料基準日、`/overview` 新增 `valuation_v1` 備援與 `etf_profile_v1.as_of_date`；前版可逆回退 `33bb0472`）。
 - **Dev `shioaji-quote-proxy`（`asia-east1`）**：`f32b66ac`（`/fetch` 逐跳重導向白名單驗證＋4 MB 串流上限修補櫃買 `dailyQuotes` 截斷，Run `#52327747051` PASS；實機補齊 `2026-12-28` 全 EOD 鏈 PASS）。
 - **Dev 四支盤後 Cloud Run Jobs**：`c7f72d6c`（Run `#52322301909` PASS；補齊 `batch_controller` `import sys` 與 `MarketVolumeAdapter` 非 JSON 退避重試 3 次、修補 `janus-private-pipeline` 重算佇列 `NOTNULLVIOLATION` 並補上 Telegram 失敗告警接線、常態 `pipeline deadline reached` 降級 `WARNING`、多通道 `janus-alert-bot-bundle` 告警與 MoneyDJ ETF 成分股管線；前版可逆回退 `33bb0472`）。
 - **盤後批次告警與巡檢**：GCP Cloud Monitoring Email 告警（`tommylin15@gmail.com`，Policy `4403311120149353584`，指標 `janus_batch_job_errors`）＋多通道 `janus-alert-bot-bundle`（Telegram `@tommylin15_bot` 實測 PASS、預留 LINE Messaging API）＋週一～五台灣時間 20:30 排程自動巡檢（`daily-batch-health-check.yml` 實測 `#51940442260` `OK`）。
