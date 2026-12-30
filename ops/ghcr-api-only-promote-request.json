@@ -4,15 +4,15 @@
   "scope": "existing-dev-janus-api-only",
   "source_sha": "dc1f4e3dbb7b3f4dd6a45d1b1040367d114bb0c3",
   "release_run": "52666380071",
-  "candidate_run": "52667168796",
-  "auth_boundary_run": "52667326532",
+  "candidate_run": "52667902271",
+  "auth_boundary_run": "52668218206",
   "prior_serving_sha": "33bb04724b949992fb11a449bdcf9aeddbbc86dd",
   "rollback_mode": "reversible_ghcr",
   "no_jobs_mutation": true,
   "no_scheduler_mutation": true,
   "no_storage_mutation": true,
   "no_iam_mutation": true,
-  "purpose": "2026-12-30 feat(stock-detail) P/E ratio in profile tab + small-font data baseline dates (dc1f4e3d): Release #52666380071, Candidate #52667168796, Auth Boundary #52667326532 all PASS; API/UI promotion keeping 33bb0472 rollback.",
+  "purpose": "2026-12-30 feat(stock-detail) P/E ratio in profile tab + small-font data baseline dates (dc1f4e3d): Release #52666380071, Candidate #52667902271, Auth Boundary #52668218206 all PASS; API/UI promotion keeping 33bb0472 rollback.",
   "traffic_validation_mode": "direct",
-  "request_attempt": 77
+  "request_attempt": 78
 }
