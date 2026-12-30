@@ -1,12 +1,12 @@
 {
   "intent": "dev-api-zero-traffic",
-  "sha": "c7f72d6cfc110f1f42b5b10b209c5cf48276f76a",
+  "sha": "dc1f4e3dbb7b3f4dd6a45d1b1040367d114bb0c3",
   "digest": "",
-  "release_run": "52320170814",
+  "release_run": "52666380071",
   "promotion": false,
   "scope": "janus-api-only",
   "allow_service_traffic_promotion": false,
   "allow_job_image_update": false,
-  "purpose": "2026-12-28 fix(ingestion-core) batch_controller import sys + MarketVolumeAdapter non-JSON retry (c7f72d6c): Release #52320170814 PASS; deploy 0% candidate only.",
-  "request_attempt": 113
+  "purpose": "2026-12-30 feat(stock-detail) P/E ratio in profile tab + small-font data baseline dates (dc1f4e3d): Release #52666380071 PASS; deploy 0% candidate only.",
+  "request_attempt": 114
 }
