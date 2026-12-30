@@ -1,10 +1,10 @@
 {
   "intent": "verify-ghcr-candidate-boundary",
-  "sha": "c7f72d6cfc110f1f42b5b10b209c5cf48276f76a",
+  "sha": "dc1f4e3dbb7b3f4dd6a45d1b1040367d114bb0c3",
   "scope": "read-only",
   "no_gcp_mutation": true,
-  "purpose": "2026-12-28 fix(ingestion-core) batch_controller import sys + MarketVolumeAdapter non-JSON retry (c7f72d6c): Release #52320170814 & 0% Candidate #52321547252 PASS; auth boundary check.",
-  "request_attempt": 107,
+  "purpose": "2026-12-30 feat(stock-detail) P/E ratio in profile tab + small-font data baseline dates (dc1f4e3d): Release #52666380071 & 0% Candidate #52667902271 PASS; auth boundary check.",
+  "request_attempt": 108,
   "personal_strategy_access_check": true,
   "market_index_quote_check": true
 }
