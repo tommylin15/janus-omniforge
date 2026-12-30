@@ -1,10 +1,10 @@
 {
   "intent": "verify-ghcr-candidate-boundary",
-  "sha": "6ec688e29b5991cc0496de5d723d4985e711b209",
+  "sha": "0707842fe6ea534bf5399ce898894368fa4a104a",
   "scope": "read-only",
   "no_gcp_mutation": true,
-  "purpose": "2026-12-30 feat(charts) smooth cubic pastel P/E, P/B & Yield river charts + default valuation tab to P/E river (6ec688e2): Release #52673964049 & 0% Candidate #52674770005 PASS; auth boundary check.",
-  "request_attempt": 109,
+  "purpose": "2026-12-30 feat(portfolio-report) broad sector classification allocation tab (0707842f): Release #52745292757 & 0% Candidate #52746445101 PASS; auth boundary check.",
+  "request_attempt": 110,
   "personal_strategy_access_check": true,
   "market_index_quote_check": true
 }
