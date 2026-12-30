@@ -1,10 +1,10 @@
 {
   "intent": "verify-ghcr-candidate-boundary",
-  "sha": "dc1f4e3dbb7b3f4dd6a45d1b1040367d114bb0c3",
+  "sha": "6ec688e29b5991cc0496de5d723d4985e711b209",
   "scope": "read-only",
   "no_gcp_mutation": true,
-  "purpose": "2026-12-30 feat(stock-detail) P/E ratio in profile tab + small-font data baseline dates (dc1f4e3d): Release #52666380071 & 0% Candidate #52667902271 PASS; auth boundary check.",
-  "request_attempt": 108,
+  "purpose": "2026-12-30 feat(charts) smooth cubic pastel P/E, P/B & Yield river charts + default valuation tab to P/E river (6ec688e2): Release #52673964049 & 0% Candidate #52674770005 PASS; auth boundary check.",
+  "request_attempt": 109,
   "personal_strategy_access_check": true,
   "market_index_quote_check": true
 }
