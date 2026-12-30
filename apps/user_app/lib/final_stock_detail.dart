@@ -2,7 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import 'final_charts.dart' show FvPeRiverChart, fvChartNumber;
+import 'final_charts.dart'
+    show FvPbRiverChart, FvPeRiverChart, FvYieldRiverChart, fvChartNumber;
 import 'final_perf.dart';
 import 'final_stock_detail_v2.dart';
 import 'final_stock_fundamentals.dart';
