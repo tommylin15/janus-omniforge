@@ -1,10 +1,10 @@
 {
   "intent": "verify-ghcr-candidate-boundary",
-  "sha": "0707842fe6ea534bf5399ce898894368fa4a104a",
+  "sha": "a7664bcb7f2fd2ad5446c864c23b686a61f12e4e",
   "scope": "read-only",
   "no_gcp_mutation": true,
-  "purpose": "2026-12-30 feat(portfolio-report) broad sector classification allocation tab (0707842f): Release #52745292757 & 0% Candidate #52746445101 PASS; auth boundary check.",
-  "request_attempt": 110,
+  "purpose": "2026-12-30 fix(portfolio-report) query stock industries via publication DB role janus_public_api (a7664bcb): Release #52752554214 & 0% Candidate #52753691960 PASS; auth boundary check.",
+  "request_attempt": 111,
   "personal_strategy_access_check": true,
   "market_index_quote_check": true
 }
