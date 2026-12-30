@@ -89,7 +89,50 @@ class _FvPortfolioReportState extends State<FvPortfolioReport> {
           fvText(row['symbol'], missing: '未命名'));
 
   bool _etf(Map<String, dynamic> row) =>
-      fvText(row['instrument_kind'], missing: '').toUpperCase().contains('ETF');
+      fvText(row['instrument_kind'], missing: '').toUpperCase().contains('ETF') ||
+      RegExp(r'^00\d{2,4}[A-Z]?$').hasMatch(fvText(row['symbol'], missing: '').toUpperCase());
+
+  String _sectorGroup(Map<String, dynamic> row) {
+    final explicit = fvText(row['sector_group'], missing: '');
+    if (explicit.isNotEmpty) return explicit;
+    if (_etf(row)) return 'ETF';
+    final code = fvText(row['industry_code'], missing: '').padLeft(2, '0');
+    final name = fvText(row['industry_name'], missing: '');
+    if (code == '17' || name.contains('金融') || name.contains('保險')) {
+      return '金融業';
+    }
+    if (const {'13', '24', '25', '26', '27', '28', '29', '30', '31', '34', '36'}.contains(code) ||
+        const ['半導體', '電子', '電腦', '光電', '通信', '網路', '資訊', '雲端', '軟體']
+            .any(name.contains)) {
+      return '科技業';
+    }
+    if (const {'07', '22'}.contains(code) || name.contains('生技') || name.contains('醫療')) {
+      return '生技醫療';
+    }
+    if (const {
+          '01', '02', '03', '04', '05', '06', '08', '09', '10', '11', '12',
+          '14', '15', '16', '18', '21', '23', '33', '35', '37', '38',
+        }.contains(code) ||
+        const [
+          '水泥', '食品', '塑膠', '紡織', '電機', '電器', '玻璃', '造紙', '鋼鐵',
+          '橡膠', '汽車', '建材', '營造', '航運', '觀光', '貿易', '百貨', '化學',
+          '油電', '燃氣', '綠能', '環保', '運動', '居家', '農業',
+        ].any(name.contains)) {
+      return '傳產／工業';
+    }
+    return '其他';
+  }
+
+  static Color _sectorColor(String sector, int fallbackIndex) => switch (sector) {
+        '科技業' => const Color(0xFF2DBEC4),
+        '金融業' => const Color(0xFFE5A93C),
+        'ETF' => const Color(0xFF9C84D6),
+        '傳產／工業' => const Color(0xFF55AEE3),
+        '生技醫療' => const Color(0xFFD57C81),
+        '現金' => const Color(0xFF7CA882),
+        '其他' => const Color(0xFF8A9CBC),
+        _ => palette[fallbackIndex % palette.length],
+      };
 
   bool _picked(Map<String, dynamic> row) {
     final symbol = fvText(row['symbol'], missing: '');
@@ -115,6 +158,7 @@ class _FvPortfolioReportState extends State<FvPortfolioReport> {
         ),
         segments: const [
           ButtonSegment(value: 0, label: Text('持股市值占比')),
+          ButtonSegment(value: 2, label: Text('產業分類')),
           ButtonSegment(value: 1, label: Text('持股市值走勢')),
         ],
         selected: {tab},
@@ -151,7 +195,7 @@ class _FvPortfolioReportState extends State<FvPortfolioReport> {
               selected: etfs,
               onSelected: (selected) => setState(() { etfs = selected; inspected = null; }),
             ),
-            if (tab == 0)
+            if (tab == 0 || tab == 2)
               FilterChip(
                 key: const Key('portfolio-report-cash'),
                 label: const Text('現金'),
@@ -183,7 +227,7 @@ class _FvPortfolioReportState extends State<FvPortfolioReport> {
                 excluded.clear();
                 equities = true;
                 etfs = true;
-                if (tab == 0) includeCash = true;
+                if (tab == 0 || tab == 2) includeCash = true;
                 inspected = null;
               }),
               child: const Text('全選'),
@@ -551,6 +595,164 @@ class _FvPortfolioReportState extends State<FvPortfolioReport> {
     );
   }
 
+  Widget _sectorAllocation() {
+    final totalsBySector = <String, double>{};
+    final membersBySector = <String, List<String>>{};
+    final withoutPrices = <String>[];
+    for (final row in positions) {
+      if (!_picked(row)) continue;
+      final value = fvChartNumber(row['market_value']);
+      if (row['price_status'] != 'available' || value == null || value < 0) {
+        withoutPrices.add(_name(row));
+        continue;
+      }
+      if (value > 0) {
+        final sector = _sectorGroup(row);
+        totalsBySector[sector] = (totalsBySector[sector] ?? 0.0) + value;
+        membersBySector.putIfAbsent(sector, () => <String>[]).add(_name(row));
+      }
+    }
+    final cashBalance = _cashBalance;
+    final cashIncluded = includeCash && cashBalance != null && cashBalance > 0;
+    final negativeCash = includeCash && cashBalance != null && cashBalance < 0;
+    if (cashIncluded) {
+      totalsBySector['現金'] = cashBalance;
+    }
+
+    final slices = <_Slice>[
+      for (final entry in totalsBySector.entries)
+        _Slice(entry.key, entry.key, entry.value),
+    ]..sort((a, b) => b.value.compareTo(a.value));
+
+    final colors = <Color>[
+      for (var i = 0; i < slices.length; i++) _sectorColor(slices[i].name, i),
+    ];
+    final total = slices.fold<double>(0, (sum, item) => sum + item.value);
+    final priceDates = positions
+        .where(_picked)
+        .where((row) => row['price_status'] == 'available')
+        .map((row) => fvText(row['price_date'], missing: ''))
+        .where((day) => DateTime.tryParse(day) != null && day.length == 10)
+        .toSet()
+        .toList()
+      ..sort();
+    final cashNote = cashIncluded
+        ? '已計入可用現金部位'
+        : (includeCash && cashBalance == 0
+            ? '可用現金為 0'
+            : (includeCash && cashBalance == null
+                ? '尚未設定現金，僅顯示持股產業占比'
+                : '僅顯示持股產業占比，不包含現金'));
+
+    return Column(
+      key: const Key('portfolio-sector-allocation-view'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          cashIncluded
+              ? '產業配置（含現金） TWD ${_amount(total)}'
+              : '產業配置 TWD ${_amount(total)}',
+          style: const TextStyle(color: fvInk, fontSize: 19, fontWeight: FontWeight.w800),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          priceDates.isEmpty
+              ? '大類歸納：科技業／金融業／ETF／生技醫療／傳產／其他 · $cashNote'
+              : '報價日 ${priceDates.join('／')} · $cashNote',
+          style: const TextStyle(color: fvMuted, fontSize: 11),
+        ),
+        const SizedBox(height: 14),
+        if (slices.isEmpty || total <= 0)
+          fvBoundedState('沒有可繪製的產業配置資料；請選擇持股或檢查報價')
+        else
+          LayoutBuilder(builder: (context, constraints) {
+            final narrow = constraints.maxWidth < 310;
+            final pieSize = narrow
+                ? math.min(220.0, constraints.maxWidth)
+                : math.min(175.0, constraints.maxWidth * .46);
+            final pie = SizedBox(
+              width: pieSize,
+              height: pieSize,
+              child: Semantics(
+                label: '持股產業分類占比圓餅圖，${slices.length} 類',
+                child: CustomPaint(
+                  key: const Key('portfolio-sector-allocation-pie'),
+                  painter: _AllocationPainter(slices, total, colors),
+                ),
+              ),
+            );
+            final legend = Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (var i = 0; i < slices.length; i++) ...[
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 9),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Container(
+                          width: 10,
+                          height: 10,
+                          margin: const EdgeInsets.only(top: 4, right: 7),
+                          decoration: BoxDecoration(
+                            color: colors[i],
+                            borderRadius: BorderRadius.circular(3),
+                          ),
+                        ),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '${(slices[i].value / total * 100).toStringAsFixed(1)}%  ${slices[i].name}'
+                                '${membersBySector[slices[i].name] != null ? '（${membersBySector[slices[i].name]!.length} 檔）' : ''}',
+                                softWrap: true,
+                                style: const TextStyle(
+                                  color: fvInk,
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              Text(
+                                membersBySector[slices[i].name] != null
+                                    ? 'TWD ${_amount(slices[i].value)} · ${membersBySector[slices[i].name]!.join('、')}'
+                                    : 'TWD ${_amount(slices[i].value)}',
+                                softWrap: true,
+                                style: const TextStyle(color: fvMuted, fontSize: 10.5),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ],
+            );
+            if (narrow) return Column(children: [pie, const SizedBox(height: 12), legend]);
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                pie,
+                const SizedBox(width: 12),
+                Expanded(child: legend),
+              ],
+            );
+          }),
+        if (negativeCash) ...[
+          const SizedBox(height: 12),
+          fvBoundedState('現金餘額為負（TWD ${_amount(cashBalance)}），無法繪製於圓餅圖占比'),
+        ],
+        if (withoutPrices.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          fvBoundedState('未計價：${withoutPrices.join('、')}；缺價不以 0 填入'),
+        ],
+        const SizedBox(height: 18),
+        _filters(),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) => Material(
         type: MaterialType.transparency,
@@ -561,6 +763,8 @@ class _FvPortfolioReportState extends State<FvPortfolioReport> {
           const SizedBox(height: 15),
           if (tab == 0)
             _allocation()
+          else if (tab == 2)
+            _sectorAllocation()
           else
             FutureBuilder<dynamic>(
               future: _activeHistory,

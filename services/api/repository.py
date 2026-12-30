@@ -442,6 +442,24 @@ class PostgresWorkspaceRepository:
             ).fetchall()
         return {str(row["symbol"]):dict(row) for row in rows}
 
+    def stock_industries(self, symbols: set[str]) -> dict[str, dict[str, Any]]:
+        requested = sorted({str(symbol).upper() for symbol in symbols if str(symbol).strip()})
+        if not requested:
+            return {}
+        with self._connection() as connection:
+            reg = connection.execute(
+                "SELECT to_regclass('publication.stock_company_profiles') AS tbl"
+            ).fetchone()
+            if not reg or not reg.get("tbl"):
+                return {}
+            rows = connection.execute(
+                """SELECT symbol, industry_code, industry_name
+                   FROM publication.stock_company_profiles
+                   WHERE symbol = ANY(%s)""",
+                (requested,),
+            ).fetchall()
+        return {str(row["symbol"]).upper(): dict(row) for row in rows}
+
     def latest_ledger_version(self, user_id: UUID) -> int:
         with self._connection() as connection:
             return connection.execute(

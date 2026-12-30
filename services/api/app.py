@@ -1600,6 +1600,36 @@ def create_app(repository: Any | None = None, store: Any | None = None,
         if rows and any(int(row.get("ledger_version", 0)) != latest_version for row in rows):
             raise HTTPException(status_code=409, detail="交易已儲存，等待投資組合批次更新")
         identities = repository.stock_identities({str(row["symbol"]) for row in rows}) if rows else {}
+        industries: dict[str, dict[str, Any]] = {}
+        industry_reader = getattr(repository, "stock_industries", None)
+        if rows and callable(industry_reader):
+            try:
+                loaded_ind = industry_reader({str(row["symbol"]) for row in rows})
+                if isinstance(loaded_ind, dict):
+                    industries = loaded_ind
+            except Exception:
+                industries = {}
+
+        def _classify_sector(instrument_kind: str, industry_code: str | None, industry_name: str | None) -> str:
+            kind = str(instrument_kind or "").strip().upper()
+            if "ETF" in kind or kind in {"ETN", "FUND"}:
+                return "ETF"
+            code = str(industry_code or "").strip().zfill(2) if industry_code else ""
+            name = str(industry_name or "").strip()
+            if code == "17" or "金融" in name or "保險" in name:
+                return "金融業"
+            if code in {"13", "24", "25", "26", "27", "28", "29", "30", "31", "34", "36"} or any(
+                k in name for k in ("半導體", "電子", "電腦", "光電", "通信", "網路", "資訊", "雲端", "軟體")
+            ):
+                return "科技業"
+            if code in {"07", "22"} or "生技" in name or "醫療" in name:
+                return "生技醫療"
+            if code in {"01", "02", "03", "04", "05", "06", "08", "09", "10", "11", "12", "14", "15", "16", "18", "21", "23", "33", "35", "37", "38"} or any(
+                k in name for k in ("水泥", "食品", "塑膠", "紡織", "電機", "電器", "玻璃", "造紙", "鋼鐵", "橡膠", "汽車", "建材", "營造", "航運", "觀光", "貿易", "百貨", "化學", "油電", "燃氣", "綠能", "環保", "運動", "居家", "農業")
+            ):
+                return "傳產／工業"
+            return "其他"
+
         # Strictly owner-scoped: unresolved ledger-held securities still receive
         # a read-model lookup, without admitting them to research stock_master.
         # B-suffix is only a TPEx *candidate*. The source must confirm a match.
@@ -1611,17 +1641,27 @@ def create_app(repository: Any | None = None, store: Any | None = None,
                     "market": ("TPEX_UNVERIFIED" if symbol.endswith("B") and
                                symbol[:-1].isdigit() else "UNKNOWN"),
                 }
-        rows = [
-            {**row,
-             "stock_name": stock_identity(identities.get(str(row["symbol"])))[0],
-             # UI-only classification: verified identity wins; code-shaped ETF
-             # fallback does not register it in the canonical research universe.
-             "instrument_kind": (
-                 identities.get(str(row["symbol"]), {}).get("instrument_kind")
-                 or ("ETF" if looks_like_etf_code(str(row["symbol"])) else "EQUITY")
-             )}
-            for row in rows
-        ]
+        enriched_rows = []
+        for row in rows:
+            sym = str(row["symbol"]).upper()
+            inst_kind = (
+                identities.get(str(row["symbol"]), {}).get("instrument_kind")
+                or ("ETF" if looks_like_etf_code(str(row["symbol"])) else "EQUITY")
+            )
+            ind = industries.get(sym) or {}
+            ind_code = ind.get("industry_code")
+            ind_name = ind.get("industry_name")
+            enriched_rows.append({
+                **row,
+                "stock_name": stock_identity(identities.get(str(row["symbol"])))[0],
+                # UI-only classification: verified identity wins; code-shaped ETF
+                # fallback does not register it in the canonical research universe.
+                "instrument_kind": inst_kind,
+                "industry_code": ind_code,
+                "industry_name": ind_name,
+                "sector_group": _classify_sector(inst_kind, ind_code, ind_name),
+            })
+        rows = enriched_rows
         try:
             if persisted_only:
                 current_time, phase = quote_session()

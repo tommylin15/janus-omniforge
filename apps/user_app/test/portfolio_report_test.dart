@@ -278,4 +278,79 @@ void main() {
     expect(find.byKey(const Key('portfolio-value-trend-chart')), findsNothing);
     expect(find.textContaining('至少兩期正式估值'), findsOneWidget);
   });
+
+  testWidgets('sector allocation tab groups holdings into broad categories', (tester) async {
+    phone(tester);
+    final api = ReportApi(history());
+    final snap = <String, dynamic>{
+      'positions': [
+        {
+          'symbol': '2330',
+          'stock_name': '台積電',
+          'currency': 'TWD',
+          'instrument_kind': 'EQUITY',
+          'industry_code': '24',
+          'industry_name': '半導體業',
+          'sector_group': '科技業',
+          'shares': '10',
+          'price_status': 'available',
+          'price_date': '2026-12-30',
+          'market_value': '10000',
+        },
+        {
+          'symbol': '2881',
+          'stock_name': '富邦金',
+          'currency': 'TWD',
+          'instrument_kind': 'EQUITY',
+          'industry_code': '17',
+          'industry_name': '金融保險業',
+          'shares': '100',
+          'price_status': 'available',
+          'price_date': '2026-12-30',
+          'market_value': '5000',
+        },
+        {
+          'symbol': '0050',
+          'stock_name': '元大台灣50',
+          'currency': 'TWD',
+          'instrument_kind': 'ETF',
+          'shares': '20',
+          'price_status': 'available',
+          'price_date': '2026-12-30',
+          'market_value': '5000',
+        },
+      ],
+      'cash': {
+        'cash_status': 'available',
+        'cash_balance': '5000',
+        'currency': 'TWD',
+      },
+    };
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: SafeArea(
+          child: SingleChildScrollView(
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: FvPortfolioReport(api: api, snapshot: snap),
+            ),
+          ),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('產業分類'));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('portfolio-sector-allocation-view')), findsOneWidget);
+    expect(find.byKey(const Key('portfolio-sector-allocation-pie')), findsOneWidget);
+    expect(find.textContaining('40.0%  科技業（1 檔）'), findsOneWidget);
+    expect(find.textContaining('20.0%  金融業（1 檔）'), findsOneWidget);
+    expect(find.textContaining('20.0%  ETF（1 檔）'), findsOneWidget);
+    expect(find.textContaining('20.0%  現金'), findsOneWidget);
+    expect(find.textContaining('台積電'), findsWidgets);
+    expect(find.textContaining('富邦金'), findsWidgets);
+    expect(tester.takeException(), isNull);
+  });
 }
