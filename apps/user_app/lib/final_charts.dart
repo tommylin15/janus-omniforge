@@ -1013,12 +1013,12 @@ class FvYieldRiverChart extends StatelessWidget {
     }
 
     final cashByYear = <int, double>{};
-    final today = DateTime.now();
+    final cutoff = daily.last.$1;
     for (final raw in fvRows(dividends['history'])) {
       final item = fvMap(raw);
       final exDate = DateTime.tryParse(fvText(item['ex_date'], missing: ''));
       final cash = fvChartNumber(item['cash_dividend_per_share']);
-      if (exDate != null && !exDate.isAfter(today) && cash != null && cash > 0) {
+      if (exDate != null && !exDate.isAfter(cutoff) && cash != null && cash > 0) {
         cashByYear[exDate.year] = (cashByYear[exDate.year] ?? 0.0) + cash;
       }
     }

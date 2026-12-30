@@ -2005,6 +2005,9 @@ void main() {
     expect(find.byKey(const Key('fv-yield-river-chart')), findsOneWidget);
     expect(find.textContaining('殖利率河流圖'), findsOneWidget);
     await tester.tap(find.byKey(const Key('fv-pb-river-chart')));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const Key('fv-yield-river-chart')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('fv-yield-river-chart')));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
