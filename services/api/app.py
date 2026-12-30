@@ -1601,14 +1601,25 @@ def create_app(repository: Any | None = None, store: Any | None = None,
             raise HTTPException(status_code=409, detail="交易已儲存，等待投資組合批次更新")
         identities = repository.stock_identities({str(row["symbol"]) for row in rows}) if rows else {}
         industries: dict[str, dict[str, Any]] = {}
-        industry_reader = getattr(repository, "stock_industries", None)
-        if rows and callable(industry_reader):
-            try:
-                loaded_ind = industry_reader({str(row["symbol"]) for row in rows})
-                if isinstance(loaded_ind, dict):
-                    industries = loaded_ind
-            except Exception:
-                industries = {}
+        if rows:
+            held_symbols = sorted({str(row["symbol"]).upper() for row in rows})
+            pub_ind_reader = getattr(query_core, "stock_industries", None)
+            if callable(pub_ind_reader):
+                try:
+                    loaded_ind = pub_ind_reader(held_symbols)
+                    if isinstance(loaded_ind, dict):
+                        industries = loaded_ind
+                except Exception as error:
+                    LOGGER.warning("publication stock_industries lookup failed: %s", type(error).__name__)
+            if not industries:
+                repo_ind_reader = getattr(repository, "stock_industries", None)
+                if callable(repo_ind_reader):
+                    try:
+                        loaded_ind = repo_ind_reader(set(held_symbols))
+                        if isinstance(loaded_ind, dict):
+                            industries = loaded_ind
+                    except Exception:
+                        industries = {}
 
         def _classify_sector(instrument_kind: str, industry_code: str | None, industry_name: str | None) -> str:
             kind = str(instrument_kind or "").strip().upper()

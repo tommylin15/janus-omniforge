@@ -138,7 +138,8 @@ class CoreQueryService:
                  serving_series: Callable[[str, str, int], Sequence[Mapping[str, Any]] | None] | None = None,
                  serving_home_market_snapshot: Callable[[], Mapping[str, Any] | None] | None = None,
                  serving_valuation_profile: Callable[[str, str], Mapping[str, Any] | None] | None = None,
-                 serving_stock_detail_v2: Callable[[str], Mapping[str, Any] | None] | None = None) -> None:
+                 serving_stock_detail_v2: Callable[[str], Mapping[str, Any] | None] | None = None,
+                 serving_stock_industries: Callable[[Sequence[str]], Mapping[str, Mapping[str, Any]] | None] | None = None) -> None:
         if not 1 <= max_limit <= 10_000:
             raise ValueError("max_limit must be between 1 and 10000")
         self._query = query
@@ -146,6 +147,7 @@ class CoreQueryService:
         self._serving_home_market_snapshot = serving_home_market_snapshot
         self._serving_valuation_profile = serving_valuation_profile
         self._serving_stock_detail_v2 = serving_stock_detail_v2
+        self._serving_stock_industries = serving_stock_industries
         self.max_limit = max_limit
 
     def page(self, dataset_id: str, symbol: str, *, limit: int = 50, offset: int = 0) -> QueryPage:
@@ -657,6 +659,30 @@ class CoreQueryService:
                 present += 1
         result["data_status"] = "available" if present == 7 else ("partial" if present > 0 else "missing")
         return result
+
+    def stock_industries(self, symbols: Sequence[str]) -> dict[str, dict[str, Any]]:
+        """Read-only batch lookup of official industry_code/industry_name from publication DB."""
+        requested = sorted({str(s).strip().upper() for s in symbols if str(s).strip()})
+        if not requested:
+            return {}
+        if self._serving_stock_industries is not None:
+            raw = self._serving_stock_industries(requested)
+            if isinstance(raw, Mapping):
+                return {str(k).upper(): _safe_record(v) for k, v in raw.items() if isinstance(v, Mapping)}
+            return {}
+        if self._serving_stock_detail_v2 is not None:
+            out: dict[str, dict[str, Any]] = {}
+            for sym in requested:
+                detail = self._serving_stock_detail_v2(sym)
+                prof = detail.get("company_profile") if isinstance(detail, Mapping) else None
+                if isinstance(prof, Mapping):
+                    out[sym] = {
+                        "symbol": sym,
+                        "industry_code": prof.get("industry_code"),
+                        "industry_name": prof.get("industry_name"),
+                    }
+            return out
+        return {}
 
     @classmethod
     def _dataset(cls, dataset_id: str) -> str:

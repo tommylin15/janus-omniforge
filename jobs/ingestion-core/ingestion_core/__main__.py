@@ -141,11 +141,21 @@ def _control_plane() -> PostgreSQLControlPlane:
         raise RuntimeError("PostgreSQL runtime dependency is unavailable") from error
 
     def connect():
-        return psycopg.connect(
-            host=os.environ["CONTROL_DB_HOST"], dbname=os.environ["CONTROL_DB_NAME"],
-            user=os.environ["CONTROL_DB_USER"], password=os.environ["CONTROL_DB_PASSWORD"],
-            sslmode=os.environ.get("CONTROL_DB_SSLMODE", "require"), connect_timeout=5,
-        )
+        import time as _time
+        last_error: Exception | None = None
+        for attempt in range(3):
+            try:
+                return psycopg.connect(
+                    host=os.environ["CONTROL_DB_HOST"], dbname=os.environ["CONTROL_DB_NAME"],
+                    user=os.environ["CONTROL_DB_USER"], password=os.environ["CONTROL_DB_PASSWORD"],
+                    sslmode=os.environ.get("CONTROL_DB_SSLMODE", "require"), connect_timeout=15,
+                )
+            except psycopg.OperationalError as error:
+                last_error = error
+                if attempt < 2:
+                    _time.sleep(2 * (attempt + 1))
+        assert last_error is not None
+        raise last_error
 
     return PostgreSQLControlPlane(connect)
 

@@ -368,11 +368,57 @@ def build_core_service() -> CoreQueryService:
         with serving_lock:
             return read_stock_detail_v2(symbol)
 
+    def read_stock_industries(symbols: Sequence[str]) -> dict[str, dict[str, Any]]:
+        nonlocal serving_connection, detail_v2_tables_ready
+        requested = sorted({str(s).strip().upper() for s in symbols if str(s).strip()})
+        if not requested:
+            return {}
+        for attempt in range(2):
+            try:
+                serving_connection = serving_connection or connect_serving()
+                with serving_connection.cursor() as cursor:
+                    if not detail_v2_tables_ready:
+                        cursor.execute("SELECT to_regclass('publication.stock_company_profiles')")
+                        reg = cursor.fetchone()
+                        if not reg or reg[0] is None:
+                            return {}
+                    cursor.execute(
+                        """SELECT symbol, industry_code, industry_name
+                           FROM publication.stock_company_profiles
+                           WHERE symbol = ANY(%s)""",
+                        (requested,),
+                    )
+                    return {
+                        str(row[0]).upper(): {
+                            "symbol": str(row[0]).upper(),
+                            "industry_code": row[1],
+                            "industry_name": row[2],
+                        }
+                        for row in cursor.fetchall()
+                    }
+            except Exception as error:
+                disconnected = bool(getattr(serving_connection, "closed", False)) or str(
+                    getattr(error, "sqlstate", "")).startswith("08")
+                if serving_connection is not None:
+                    try:
+                        serving_connection.close()
+                    except Exception:
+                        pass
+                    serving_connection = None
+                if attempt or not disconnected:
+                    return {}
+        return {}
+
+    def serving_stock_industries(symbols: Sequence[str]) -> dict[str, dict[str, Any]]:
+        with serving_lock:
+            return read_stock_industries(symbols)
+
     return CoreQueryService(query, max_limit=int(os.environ.get("WEB_QUERY_MAX_ROWS", "200")),
                             serving_series=serving_series,
                             serving_home_market_snapshot=serving_home_market_snapshot,
                             serving_valuation_profile=serving_valuation_profile,
-                            serving_stock_detail_v2=serving_stock_detail_v2)
+                            serving_stock_detail_v2=serving_stock_detail_v2,
+                            serving_stock_industries=serving_stock_industries)
 
 
 def build_public_service() -> PublicMartService:
