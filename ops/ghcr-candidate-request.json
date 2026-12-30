@@ -1,12 +1,12 @@
 {
   "intent": "dev-api-zero-traffic",
-  "sha": "dc1f4e3dbb7b3f4dd6a45d1b1040367d114bb0c3",
+  "sha": "6ec688e29b5991cc0496de5d723d4985e711b209",
   "digest": "",
-  "release_run": "52666380071",
+  "release_run": "52673964049",
   "promotion": false,
   "scope": "janus-api-only",
   "allow_service_traffic_promotion": false,
   "allow_job_image_update": false,
-  "purpose": "2026-12-30 feat(stock-detail) P/E ratio in profile tab + small-font data baseline dates (dc1f4e3d): Release #52666380071 PASS; deploy 0% candidate only.",
-  "request_attempt": 114
+  "purpose": "2026-12-30 feat(charts) smooth cubic pastel P/E, P/B & Yield river charts + default valuation tab to P/E river (6ec688e2): Release #52673964049 PASS; deploy 0% candidate only.",
+  "request_attempt": 115
 }
