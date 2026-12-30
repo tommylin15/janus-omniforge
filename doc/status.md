@@ -4,7 +4,7 @@
 
 ## 現役 Dev 上線基準（2026-12-30）
 
-- **Dev `janus-api`（100% 流量）**：`dc1f4e3d`（Run `#52668376435` PASS；個股「基本資料」分頁新增本益比與各類資訊小字資料基準日、`/overview` 新增 `valuation_v1` 備援與 `etf_profile_v1.as_of_date`；前版可逆回退 `33bb0472`）。
+- **Dev `janus-api`（100% 流量）**：`6ec688e2`（Run `#52675197422` PASS；柔和曲線粉彩三河流圖—本益比／股價淨值比／殖利率、`估值` 分頁預設開啟本益比河流圖，並延續 `dc1f4e3d` 基本資料本益比與小字基準日；前版可逆回退 `dc1f4e3d`）。
 - **Dev `shioaji-quote-proxy`（`asia-east1`）**：`f32b66ac`（`/fetch` 逐跳重導向白名單驗證＋4 MB 串流上限修補櫃買 `dailyQuotes` 截斷，Run `#52327747051` PASS；實機補齊 `2026-12-28` 全 EOD 鏈 PASS）。
 - **Dev 四支盤後 Cloud Run Jobs**：`c7f72d6c`（Run `#52322301909` PASS；補齊 `batch_controller` `import sys` 與 `MarketVolumeAdapter` 非 JSON 退避重試 3 次、修補 `janus-private-pipeline` 重算佇列 `NOTNULLVIOLATION` 並補上 Telegram 失敗告警接線、常態 `pipeline deadline reached` 降級 `WARNING`、多通道 `janus-alert-bot-bundle` 告警與 MoneyDJ ETF 成分股管線；前版可逆回退 `33bb0472`）。
 - **盤後批次告警與巡檢**：GCP Cloud Monitoring Email 告警（`tommylin15@gmail.com`，Policy `4403311120149353584`，指標 `janus_batch_job_errors`）＋多通道 `janus-alert-bot-bundle`（Telegram `@tommylin15_bot` 實測 PASS、預留 LINE Messaging API）＋週一～五台灣時間 20:30 排程自動巡檢（`daily-batch-health-check.yml` 實測 `#51940442260` `OK`）。
