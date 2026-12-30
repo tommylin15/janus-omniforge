@@ -1603,23 +1603,23 @@ def create_app(repository: Any | None = None, store: Any | None = None,
         industries: dict[str, dict[str, Any]] = {}
         if rows:
             held_symbols = sorted({str(row["symbol"]).upper() for row in rows})
-            pub_ind_reader = getattr(query_core, "stock_industries", None)
-            if callable(pub_ind_reader):
-                try:
+            try:
+                pub_ind_reader = getattr(query_core, "stock_industries", None)
+                if callable(pub_ind_reader):
                     loaded_ind = pub_ind_reader(held_symbols)
                     if isinstance(loaded_ind, dict):
                         industries = loaded_ind
-                except Exception as error:
-                    LOGGER.warning("publication stock_industries lookup failed: %s", type(error).__name__)
+            except Exception as error:
+                LOGGER.warning("publication stock_industries lookup unavailable: %s", type(error).__name__)
             if not industries:
-                repo_ind_reader = getattr(repository, "stock_industries", None)
-                if callable(repo_ind_reader):
-                    try:
+                try:
+                    repo_ind_reader = getattr(repository, "stock_industries", None)
+                    if callable(repo_ind_reader):
                         loaded_ind = repo_ind_reader(set(held_symbols))
                         if isinstance(loaded_ind, dict):
                             industries = loaded_ind
-                    except Exception:
-                        industries = {}
+                except Exception:
+                    industries = {}
 
         def _classify_sector(instrument_kind: str, industry_code: str | None, industry_name: str | None) -> str:
             kind = str(instrument_kind or "").strip().upper()
