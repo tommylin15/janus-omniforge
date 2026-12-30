@@ -693,11 +693,16 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
         unawaited(openVisual(selectedVisual!, setVisual: false));
       case 'valuation':
         selectedVisual =
-            const {'pe', 'pb', 'yield', 'pe_river'}.contains(selectedVisual)
+            const {'pe_river', 'pb_river', 'yield_river', 'pe', 'pb', 'yield'}
+                    .contains(selectedVisual)
                 ? selectedVisual
-                : 'pe';
+                : 'pe_river';
         if (selectedVisual == 'pe_river') {
           unawaited(openPeRiver());
+        } else if (selectedVisual == 'pb_river') {
+          unawaited(openPbRiver());
+        } else if (selectedVisual == 'yield_river') {
+          unawaited(openYieldRiver());
         } else {
           unawaited(openVisual(selectedVisual!, setVisual: false));
         }
@@ -725,6 +730,24 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
       unawaited(loadKline(force: false));
     }
     await openVisual('eps', setVisual: false);
+  }
+
+  Future<void> openPbRiver() async {
+    setState(() => selectedVisual = 'pb_river');
+    if (_dailyBars.length < 100) {
+      unawaited(loadKline(force: false));
+    }
+    final finRatios = fvMap(fvMap(values['detail-v2'])['financial_ratios_v1']);
+    if (fvRows(finRatios['quarters']).isEmpty) {
+      await openVisual('pb', setVisual: false);
+    }
+  }
+
+  Future<void> openYieldRiver() async {
+    setState(() => selectedVisual = 'yield_river');
+    if (_dailyBars.length < 100) {
+      unawaited(loadKline(force: false));
+    }
   }
 
   Future<void> openVisual(String metric, {bool setVisual = true}) async {
@@ -1673,6 +1696,8 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
                         }
                       : const {
                           'pe_river': '本益比河流圖',
+                          'pb_river': '淨值比河流圖',
+                          'yield_river': '殖利率河流圖',
                           'pe': '本益比',
                           'pb': '股價淨值比',
                           'yield': '殖利率',
@@ -1680,13 +1705,16 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
                   .entries)
                 ChoiceChip(
                   key: Key(
-                    'visual-tab-${entry.key == 'pe_river' ? 'pe-river' : entry.key}',
+                    'visual-tab-${entry.key.replaceAll('_', '-')}',
                   ),
                   label: Text(entry.value),
                   selected: selectedVisual == entry.key,
-                  onSelected: (_) => entry.key == 'pe_river'
-                      ? openPeRiver()
-                      : openVisual(entry.key),
+                  onSelected: (_) => switch (entry.key) {
+                    'pe_river' => openPeRiver(),
+                    'pb_river' => openPbRiver(),
+                    'yield_river' => openYieldRiver(),
+                    _ => openVisual(entry.key),
+                  },
                 ),
             ],
           ),
@@ -1879,6 +1907,16 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
 
   Widget _buildVisualSeriesSection() {
     if (selectedVisual == null) return const SizedBox.shrink();
+    List<dynamic> buildRiverKline() => fvRows(values['kline']).isNotEmpty
+        ? fvRows(values['kline'])
+        : [
+            for (final b in _dailyBars)
+              {
+                'trade_date': b.day.toIso8601String().substring(0, 10),
+                'close': b.close,
+              },
+          ];
+
     if (selectedVisual == 'pe_river') {
       if ((klineLoading && _dailyBars.isEmpty) ||
           loadingVisual.contains('visual-eps')) {
@@ -1895,18 +1933,33 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
           ),
         );
       }
-      final riverKline = fvRows(values['kline']).isNotEmpty
-          ? fvRows(values['kline'])
-          : [
-              for (final b in _dailyBars)
-                {
-                  'trade_date': b.day.toIso8601String().substring(0, 10),
-                  'close': b.close,
-                },
-            ];
       return FvPeRiverChart(
-        klineRows: riverKline,
+        klineRows: buildRiverKline(),
         epsRows: fvRows(fvMap(values['visual-eps'])['points']),
+      );
+    }
+
+    if (selectedVisual == 'pb_river') {
+      final finRatios = fvMap(fvMap(values['detail-v2'])['financial_ratios_v1']);
+      if ((klineLoading && _dailyBars.isEmpty) ||
+          (fvRows(finRatios['quarters']).isEmpty &&
+              loadingVisual.contains('visual-pb'))) {
+        return fvBoundedState('股價淨值比河流圖載入中...', icon: Icons.waves);
+      }
+      return FvPbRiverChart(
+        klineRows: buildRiverKline(),
+        financialRatios: finRatios,
+        pbSeriesRows: fvRows(fvMap(values['visual-pb'])['points']),
+      );
+    }
+
+    if (selectedVisual == 'yield_river') {
+      if (klineLoading && _dailyBars.isEmpty) {
+        return fvBoundedState('殖利率河流圖載入中...', icon: Icons.waves);
+      }
+      return FvYieldRiverChart(
+        klineRows: buildRiverKline(),
+        dividends: fvMap(values['dividends-v1']),
       );
     }
 
@@ -2128,9 +2181,13 @@ class _FinalStockDetailPageState extends State<FinalStockDetailPage>
                         _refreshIntradayPoints();
                       } else if ((section == 'chips_valuation' || section == 'financials') &&
                           !nonEquity &&
-                          selectedVisual != null) {
-                        final metric =
-                            selectedVisual == 'pe_river' ? 'eps' : selectedVisual!;
+                          selectedVisual != null &&
+                          selectedVisual != 'yield_river') {
+                        final metric = switch (selectedVisual) {
+                          'pe_river' => 'eps',
+                          'pb_river' => 'pb',
+                          _ => selectedVisual!,
+                        };
                         values.remove('visual-$metric');
                         await openVisual(metric, setVisual: false);
                       }

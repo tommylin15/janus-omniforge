@@ -1956,4 +1956,56 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('FvPbRiverChart and FvYieldRiverChart render smooth valuation rivers',
+      (tester) async {
+    final klineRows = [
+      for (var i = 0; i < 60; i++)
+        {
+          'trade_date': DateTime(2026, 7, 1).add(Duration(days: i)).toIso8601String().substring(0, 10),
+          'close': (100 + (i % 15) * 1.5).toStringAsFixed(2),
+        }
+    ];
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: SingleChildScrollView(
+          child: Column(
+            children: [
+              FvPbRiverChart(
+                klineRows: klineRows,
+                financialRatios: {
+                  'latest': {'period': '2026Q3'},
+                  'quarters': [
+                    {'period': '2026Q1', 'book_value_per_share': 48.0},
+                    {'period': '2026Q2', 'book_value_per_share': 50.0},
+                    {'period': '2026Q3', 'book_value_per_share': 52.5},
+                  ],
+                },
+              ),
+              FvYieldRiverChart(
+                klineRows: klineRows,
+                dividends: {
+                  'as_of_date': '2026-08-30',
+                  'history': [
+                    {'ex_date': '2024-07-10', 'cash_dividend_per_share': 4.5},
+                    {'ex_date': '2025-07-10', 'cash_dividend_per_share': 5.0},
+                    {'ex_date': '2026-07-10', 'cash_dividend_per_share': 5.5},
+                  ],
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('fv-pb-river-chart')), findsOneWidget);
+    expect(find.textContaining('股價淨值比河流圖'), findsOneWidget);
+    expect(find.byKey(const Key('fv-yield-river-chart')), findsOneWidget);
+    expect(find.textContaining('殖利率河流圖'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('fv-pb-river-chart')));
+    await tester.tap(find.byKey(const Key('fv-yield-river-chart')));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
 }
