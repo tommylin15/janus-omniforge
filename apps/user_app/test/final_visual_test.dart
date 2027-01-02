@@ -975,11 +975,11 @@ void main() {
     expect(find.text('年度已實現損益 TWD 150'), findsOneWidget);
     expect(find.text('按月份'), findsOneWidget);
     expect(find.text('按個股'), findsOneWidget);
-    expect(find.text('2026 年 10 月'), findsOneWidget);
+    expect(find.text('$year 年 10 月'), findsOneWidget);
     expect(find.text('已實現損益 TWD 150'), findsOneWidget);
     expect(find.textContaining('買進 · 台積電（2330）'), findsNothing);
 
-    await tester.tap(find.text('2026 年 10 月'));
+    await tester.tap(find.text('$year 年 10 月'));
     await tester.pumpAndSettle();
     expect(find.textContaining('買進 · 台積電（2330）'), findsOneWidget);
 
