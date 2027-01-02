@@ -1,12 +1,12 @@
 # Janus 目前狀態入口
 
-更新：2026-12-30。本頁只做狀態總覽與導航；詳細交付收據、殘項與下一步集中維護在 [唯一 TODO](todo.md)，避免多處複製造成版本衝突。
+更新：2027-01-02。本頁只做狀態總覽與導航；詳細交付收據、殘項與下一步集中維護在 [唯一 TODO](todo.md)，避免多處複製造成版本衝突。
 
-## 現役 Dev 上線基準（2026-12-30）
+## 現役 Dev 上線基準（2027-01-02）
 
 - **Dev `janus-api`（100% 流量）**：`a7664bcb`（Run `#52754322990` PASS；修正持股報表「產業分類」改由 `PUBLICATION_DB` `janus_public_api` 批次讀回官方產業別以正確呈現科技業／金融業／ETF／生技醫療／傳產等大類，並強化 `batch-controller` PG 連線逾時重試；前版可逆回退 `0707842f`）。
 - **Dev `shioaji-quote-proxy`（`asia-east1`）**：`f32b66ac`（`/fetch` 逐跳重導向白名單驗證＋4 MB 串流上限修補櫃買 `dailyQuotes` 截斷，Run `#52327747051` PASS；實機補齊 `2026-12-28` 全 EOD 鏈 PASS）。
-- **Dev 四支盤後 Cloud Run Jobs**：`c7f72d6c`（Run `#52322301909` PASS；補齊 `batch_controller` `import sys` 與 `MarketVolumeAdapter` 非 JSON 退避重試 3 次、修補 `janus-private-pipeline` 重算佇列 `NOTNULLVIOLATION` 並補上 Telegram 失敗告警接線、常態 `pipeline deadline reached` 降級 `WARNING`、多通道 `janus-alert-bot-bundle` 告警與 MoneyDJ ETF 成分股管線；前版可逆回退 `33bb0472`）。
+- **Dev 四支盤後 Cloud Run Jobs**：`d39e93f6`（Run `#53230493381` PASS；補齊 TWSE 民國 116 年／2027 年官方 19 個平日休市日與全年 242 交易日基準 — **Migration `087_twse_2027_holiday_overrides`** Run `#53228791065` PASS＋`packages/market_sessions.py` `CLOSED_2027`，修復 2027-01-01 元旦休市誤跑與 Flutter 跨年測試；前版可逆回退 `c7f72d6c`）。
 - **盤後批次告警與巡檢**：GCP Cloud Monitoring Email 告警（`tommylin15@gmail.com`，Policy `4403311120149353584`，指標 `janus_batch_job_errors`）＋多通道 `janus-alert-bot-bundle`（Telegram `@tommylin15_bot` 實測 PASS、預留 LINE Messaging API）＋週一～五台灣時間 20:30 排程自動巡檢（`daily-batch-health-check.yml` 實測 `#51940442260` `OK`）。
 - **Dev `janus-ceo-analysis`**：**已於 2026-12-26 正式退場**（改由 4 大股市 Skill 隨選 AI 助理承接；歷史 `private.ceo_requests` 表與唯讀查詢端點保留不動）。
 - **GCS Object Storage**：2026-12-26 已清理 438 個過期四模型／研究／CEO／舊種子物件（釋放 `304.40 MB`，Run `#51915952898`），並將 `dev-private/pilot-ledger-backups/` 一次性安全收斂至最終穩態 `7 daily + 4 weekly + 4 monthly`（`1,143.80 MB`，Runs `#51919966275`／`#51920271938` PASS）；今日累計釋放 **`3,465.93 MB`（~3.38 GB）**，全 6 桶總容量由 `5.23 GB` 降至 **`~1.85 GB`**（-64.7%）。
