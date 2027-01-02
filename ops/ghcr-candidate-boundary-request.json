@@ -1,10 +1,10 @@
 {
   "intent": "verify-ghcr-candidate-boundary",
-  "sha": "a7664bcb7f2fd2ad5446c864c23b686a61f12e4e",
+  "sha": "d39e93f669da38028e877009c71a346d46603500",
   "scope": "read-only",
   "no_gcp_mutation": true,
-  "purpose": "2026-12-30 fix(portfolio-report) query stock industries via publication DB role janus_public_api (a7664bcb): Release #52752554214 & 0% Candidate #52753691960 PASS; auth boundary check.",
-  "request_attempt": 111,
+  "purpose": "2027-01-02 fix(calendar) TWSE 2027 holiday overrides + CLOSED_2027 (d39e93f6): Release #53229280875 & 0% Candidate #53230125062 PASS; auth boundary check.",
+  "request_attempt": 112,
   "personal_strategy_access_check": true,
   "market_index_quote_check": true
 }
